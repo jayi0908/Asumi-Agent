@@ -12,7 +12,9 @@
 //! animation, so a peek is a CSS transform rather than a window being moved
 //! frame by frame.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use tauri::{AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
 
@@ -29,6 +31,22 @@ const MARGIN: f64 = 18.0;
 
 /// The presence mode last applied to the window.
 static PRESENCE: Mutex<Option<String>> = Mutex::new(None);
+
+/// The click-through preference, cached for the hit-test loop.
+static CLICK_THROUGH: AtomicBool = AtomicBool::new(false);
+
+/// The character's interactive rectangle inside the window, in logical pixels
+/// `(x, y, width, height)`, as reported by the pet page. While click-through is
+/// on, the pointer only reaches the window inside this rectangle, so she can be
+/// right-clicked and dragged without blocking the transparent area around her.
+static HIT_RECT: Mutex<Option<(f64, f64, f64, f64)>> = Mutex::new(None);
+
+/// How often the hit-test loop samples the pointer while click-through is on.
+const HIT_TEST_INTERVAL: Duration = Duration::from_millis(24);
+
+/// Slack around the character rectangle, so jitter at the edge does not make
+/// the window flip state on every sample.
+const HIT_TEST_MARGIN: f64 = 6.0;
 
 /// The presence mode in force, defaulting to 常駐.
 pub fn presence() -> String {
@@ -50,12 +68,19 @@ pub fn ensure(app: &AppHandle) {
     // the page's own scripts. `convertFileSrc` lets the sprite form load the
     // layered art the shell allowed into the asset scope.
     let init = format!(
-        "window.asumi = {{ convertFileSrc: (path) => window.__TAURI_INTERNALS__.convertFileSrc(path) }};\n\
+        "window.asumi = {{ \
+             invoke: (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args ?? {{}}), \
+             convertFileSrc: (path) => window.__TAURI_INTERNALS__.convertFileSrc(path) \
+         }};\n\
          window.__ASUMI_INIT = {};",
         serde_json::json!({
             "presence": current.presence,
             "appearance": current.appearance,
             "sprite": sprite_config(),
+            "caption": {
+                "bgColor": current.caption_bg_color,
+                "bgOpacity": current.caption_bg_opacity,
+            },
         })
     );
 
@@ -66,36 +91,35 @@ pub fn ensure(app: &AppHandle) {
         .inner_size(WIDTH, HEIGHT)
         .decorations(false)
         .transparent(true)
-        .always_on_top(true)
+        .always_on_top(current.on_top)
+        .visible_on_all_workspaces(current.all_spaces)
         .skip_taskbar(true)
         .resizable(false)
         .shadow(false)
         .initialization_script(&init)
         .build()
     {
-        Ok(window) => {
-            let _ = window.set_ignore_cursor_events(current.click_through);
-            park(app);
+        Ok(_) => {
+            apply_click_through(app, current.click_through);
+            apply_position(app);
             apply_presence(app, &current.presence);
+            // One sampler lets the pointer through everywhere except the
+            // character while click-through is on, which is what keeps
+            // right-click and drag available in that mode.
+            let sampling = app.clone();
+            std::thread::spawn(move || hit_test_loop(sampling));
             eprintln!("[asumi] pet window created");
         }
         Err(error) => eprintln!("[asumi] pet window failed: {error}"),
     }
 }
 
-/// Park the window in the corner the appearance module uses.
+/// The bottom-right parked position, in physical pixels.
 ///
-/// The work area excludes the menu bar and the Dock, which matters for the
-/// top-right module: a window placed at the raw screen origin would sit under
-/// the menu bar.
-fn park(app: &AppHandle) {
-    let Some(window) = app.get_webview_window(LABEL) else {
-        return;
-    };
-    let Ok(Some(monitor)) = app.primary_monitor() else {
-        return;
-    };
-
+/// The work area excludes the menu bar and the Dock, so a window placed at the
+/// raw screen origin would sit under the menu bar.
+fn parked_position(app: &AppHandle) -> Option<PhysicalPosition<i32>> {
+    let monitor = app.primary_monitor().ok().flatten()?;
     let scale = monitor.scale_factor();
     let area = monitor.work_area();
     let width = WIDTH * scale;
@@ -105,7 +129,28 @@ fn park(app: &AppHandle) {
     let x = area.position.x as f64 + area.size.width as f64 - width - margin;
     let y = area.position.y as f64 + area.size.height as f64 - height - margin;
 
-    let _ = window.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
+    Some(PhysicalPosition::new(x.round() as i32, y.round() as i32))
+}
+
+/// Park the window in the bottom-right corner, the fallback home when no
+/// default position has been saved.
+fn park(app: &AppHandle) {
+    if let (Some(window), Some(position)) = (app.get_webview_window(LABEL), parked_position(app)) {
+        let _ = window.set_position(position);
+    }
+}
+
+/// Move to the saved default position, or park in the corner when none is set.
+pub fn apply_position(app: &AppHandle) {
+    let current = settings::get();
+    match (current.pet_x, current.pet_y) {
+        (Some(x), Some(y)) => {
+            if let Some(window) = app.get_webview_window(LABEL) {
+                let _ = window.set_position(PhysicalPosition::new(x, y));
+            }
+        }
+        _ => park(app),
+    }
 }
 
 /// The sprite settings plus the layer catalog the page composites from.
@@ -119,6 +164,15 @@ fn sprite_config() -> serde_json::Value {
         "bodies": current.sprite_bodies,
         "catalog": crate::sprite::catalog(),
     })
+}
+
+/// Switch the pet form and remember it.
+pub fn set_form(app: &AppHandle, form: &str) {
+    let mut next = settings::get();
+    next.pet_form = form.to_string();
+    let saved = settings::put(app, next);
+    apply_form(app, &saved.pet_form);
+    apply_sprite(app);
 }
 
 /// Tell the pet which form to wear (SD sticker or layered sprite).
@@ -137,6 +191,22 @@ pub fn apply_sprite(app: &AppHandle) {
         &format!(
             "window.__asumiSetSpriteConfig && window.__asumiSetSpriteConfig({})",
             config
+        ),
+    );
+}
+
+/// Push the user's subtitle background color and opacity to the pet.
+pub fn apply_caption_style(app: &AppHandle) {
+    let current = settings::get();
+    let payload = serde_json::json!({
+        "bgColor": current.caption_bg_color,
+        "bgOpacity": current.caption_bg_opacity,
+    });
+    eval(
+        app,
+        &format!(
+            "window.__asumiSetCaptionStyle && window.__asumiSetCaptionStyle({})",
+            payload
         ),
     );
 }
@@ -208,7 +278,10 @@ pub fn set_presence(app: &AppHandle, mode: &str) {
     crate::tray::refresh(app);
 }
 
-/// Apply the appearance module: re-park and tell the page how to animate.
+/// Apply the appearance module: tell the page how to animate.
+///
+/// The window is deliberately left where it is: a dragged position should not
+/// snap back just because the arrival animation changed.
 pub fn apply_appearance(app: &AppHandle, module: &str) {
     eval(
         app,
@@ -217,7 +290,6 @@ pub fn apply_appearance(app: &AppHandle, module: &str) {
             literal(module)
         ),
     );
-    park(app);
 }
 
 /// Switch appearance module and remember it.
@@ -230,9 +302,171 @@ pub fn set_appearance(app: &AppHandle, module: &str) {
 }
 
 /// Apply the click-through preference.
+///
+/// The cached flag is what the hit-test loop reads; when click-through is off
+/// the whole window is interactive, and when it is on the loop only makes the
+/// character rectangle interactive.
 pub fn apply_click_through(app: &AppHandle, enabled: bool) {
+    CLICK_THROUGH.store(enabled, Ordering::SeqCst);
     if let Some(pet) = app.get_webview_window(LABEL) {
         let _ = pet.set_ignore_cursor_events(enabled);
+    }
+}
+
+/// Sample the pointer and keep the window interactive only over the character
+/// while click-through is on.
+fn hit_test_loop(app: AppHandle) {
+    let mut last_ignore: Option<bool> = None;
+    loop {
+        std::thread::sleep(HIT_TEST_INTERVAL);
+        let Some(window) = app.get_webview_window(LABEL) else {
+            continue;
+        };
+        let ignore = if CLICK_THROUGH.load(Ordering::SeqCst) {
+            !pointer_over_character(&app, &window)
+        } else {
+            false
+        };
+        if last_ignore != Some(ignore) {
+            let _ = window.set_ignore_cursor_events(ignore);
+            last_ignore = Some(ignore);
+        }
+    }
+}
+
+/// Whether the pointer is over the character rectangle reported by the page.
+fn pointer_over_character(app: &AppHandle, window: &tauri::WebviewWindow) -> bool {
+    let (Ok(cursor), Ok(origin), Ok(scale)) =
+        (app.cursor_position(), window.outer_position(), window.scale_factor())
+    else {
+        return false;
+    };
+    let x = (cursor.x - origin.x as f64) / scale;
+    let y = (cursor.y - origin.y as f64) / scale;
+
+    let reported = HIT_RECT.lock().ok().and_then(|guard| *guard);
+    let (rx, ry, rw, rh) = match reported {
+        Some(rect) => rect,
+        // No character rect yet: treat the whole window as hers.
+        None => match window.inner_size() {
+            Ok(size) => (
+                0.0,
+                0.0,
+                size.width as f64 / scale,
+                size.height as f64 / scale,
+            ),
+            Err(_) => (0.0, 0.0, WIDTH, HEIGHT),
+        },
+    };
+    x >= rx - HIT_TEST_MARGIN
+        && y >= ry - HIT_TEST_MARGIN
+        && x < rx + rw + HIT_TEST_MARGIN
+        && y < ry + rh + HIT_TEST_MARGIN
+}
+
+/// The pet page reports the character's on-screen rectangle, in logical pixels.
+#[tauri::command]
+pub fn pet_set_hit_rect(x: f64, y: f64, width: f64, height: f64) {
+    if let Ok(mut guard) = HIT_RECT.lock() {
+        *guard = Some((x, y, width, height));
+    }
+}
+
+/// Toggle click-through and remember it.
+pub fn set_click_through(app: &AppHandle, enabled: bool) {
+    let mut next = settings::get();
+    next.click_through = enabled;
+    settings::put(app, next);
+    apply_click_through(app, enabled);
+    crate::tray::refresh(app);
+}
+
+/// Apply the always-on-top preference.
+pub fn apply_on_top(app: &AppHandle, enabled: bool) {
+    if let Some(pet) = app.get_webview_window(LABEL) {
+        let _ = pet.set_always_on_top(enabled);
+    }
+}
+
+/// Toggle always-on-top and remember it.
+pub fn set_on_top(app: &AppHandle, enabled: bool) {
+    let mut next = settings::get();
+    next.on_top = enabled;
+    settings::put(app, next);
+    apply_on_top(app, enabled);
+    crate::tray::refresh(app);
+}
+
+/// Apply the follow-across-desktops preference.
+pub fn apply_all_spaces(app: &AppHandle, enabled: bool) {
+    if let Some(pet) = app.get_webview_window(LABEL) {
+        let _ = pet.set_visible_on_all_workspaces(enabled);
+    }
+}
+
+/// Toggle follow-across-desktops and remember it.
+pub fn set_all_spaces(app: &AppHandle, enabled: bool) {
+    let mut next = settings::get();
+    next.all_spaces = enabled;
+    settings::put(app, next);
+    apply_all_spaces(app, enabled);
+    crate::tray::refresh(app);
+}
+
+/// Toggle the movement lock and remember it.
+///
+/// Nothing has to be applied: the pet page asks before starting a drag, so the
+/// lock is read at the moment of the gesture.
+pub fn set_no_move(app: &AppHandle, enabled: bool) {
+    let mut next = settings::get();
+    next.no_move = enabled;
+    settings::put(app, next);
+    crate::tray::refresh(app);
+}
+
+/// Remember where she is now as the default (startup) position.
+pub fn set_default_position(app: &AppHandle) {
+    let Some(window) = app.get_webview_window(LABEL) else {
+        return;
+    };
+    let Ok(position) = window.outer_position() else {
+        return;
+    };
+    let mut next = settings::get();
+    next.pet_x = Some(position.x);
+    next.pet_y = Some(position.y);
+    settings::put(app, next);
+}
+
+/// Move back to the saved default position, falling back to the bottom-right
+/// corner while no default has been set.
+pub fn return_default(app: &AppHandle) {
+    apply_position(app);
+}
+
+/// Begin an OS window drag; the pet page calls this on a left press.
+///
+/// Kept as a command instead of a `data-tauri-drag-region` attribute so the
+/// movement lock is enforced in the shell, and no window permission has to be
+/// granted to the page.
+#[tauri::command]
+pub fn pet_start_drag(window: tauri::Window) {
+    if settings::get().no_move {
+        return;
+    }
+    if let Err(error) = window.start_dragging() {
+        eprintln!("[asumi] start_dragging failed: {error}");
+    }
+}
+
+/// Handle a double-click on the pet: interrupt active speech if speaking,
+/// otherwise summon DeepSeek Harness Desktop.
+#[tauri::command]
+pub fn pet_double_click(app: AppHandle) {
+    if crate::tts::is_speaking() {
+        crate::tts::stop(&app);
+    } else {
+        crate::menu::open_dsh();
     }
 }
 

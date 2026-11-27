@@ -16,6 +16,9 @@ pnpm-debug.log*
 # Local environment overrides
 *.local
 
+# User-supplied copyrighted audio assets
+assets/audio/
+
 # Host-package links generated for the in-repo Asumi plugins (postinstall).
 asumi-plugins/node_modules
 

@@ -12,15 +12,15 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 use crate::settings::{
-    self, ShellSettings, APPEARANCES, PET_FORMS, PRESENCES, SPRITE_MODES, SPRITE_PACKS,
-    VOICE_BACKENDS,
+    self, ShellSettings, APPEARANCES, PERSONA_MODES, PET_FORMS, PRESENCES, SPRITE_MODES,
+    SPRITE_PACKS, VOICE_BACKENDS,
 };
-use crate::{pet, sprite, tray, voice};
+use crate::{audio, mcp, pet, sprite, tray, voice};
 
 /// Window label of the settings window.
 pub const LABEL: &str = "settings";
 
-const WIDTH: f64 = 520.0;
+const WIDTH: f64 = 780.0;
 const HEIGHT: f64 = 620.0;
 
 /// Open the settings window, creating it on first use.
@@ -40,9 +40,10 @@ pub fn open(app: &AppHandle) {
     // Served from the app's own origin: a file:// page counts as a remote
     // origin, and the IPC layer refuses custom commands to remote content.
     match WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("settings/index.html".into()))
-        .title("Asumi Agent 设置")
+        .title("Asumi Desktop 设置")
         .inner_size(WIDTH, HEIGHT)
-        .resizable(false)
+        .min_inner_size(680.0, 520.0)
+        .resizable(true)
         .center()
         .initialization_script(init)
         .build()
@@ -61,6 +62,7 @@ pub fn shell_settings() -> Value {
     let current = settings::get();
     json!({
         "settings": current,
+        "mcpUrl": mcp::endpoint_url(),
         "options": {
             "presences": PRESENCES,
             "appearances": APPEARANCES,
@@ -68,6 +70,8 @@ pub fn shell_settings() -> Value {
             "petForms": PET_FORMS,
             "spritePacks": SPRITE_PACKS,
             "spriteModes": SPRITE_MODES,
+            "personaModes": PERSONA_MODES,
+            "harnesses": settings::detected_harnesses(),
             "voices": voice::selectable(),
         },
     })
@@ -86,19 +90,66 @@ pub fn test_pet_sprite(app: AppHandle) {
     pet::preview_sprite(&app);
 }
 
+/// Remember the pet's current position as the default (settings button).
+#[tauri::command]
+pub fn set_default_pet_position(app: AppHandle) {
+    pet::set_default_position(&app);
+}
+
+/// Move the pet back to her saved default position (settings window button).
+#[tauri::command]
+pub fn return_default_position(app: AppHandle) {
+    pet::return_default(&app);
+}
+
+/// Discovered local audio tracks for the settings window.
+#[tauri::command]
+pub fn audio_catalog() -> Value {
+    json!({
+        "dir": audio::dir().to_string_lossy(),
+        "tracks": audio::list_tracks(),
+    })
+}
+
+/// Play one audio track from the settings window.
+#[tauri::command]
+pub fn audio_play(name: String, looping: Option<bool>) -> Value {
+    match audio::play(&name, None, looping.unwrap_or(false)) {
+        Ok(track) => json!({ "ok": true, "track": track }),
+        Err(error) => json!({ "ok": false, "error": error }),
+    }
+}
+
+/// Stop any active ambient audio from the settings window.
+#[tauri::command]
+pub fn audio_stop() {
+    audio::stop();
+}
+
 /// Persist a settings change and apply it everywhere it matters.
 #[tauri::command]
-pub fn save_shell_settings(app: AppHandle, settings: ShellSettings) -> Value {
+pub fn save_shell_settings(app: AppHandle, mut settings: ShellSettings) -> Value {
+    // The window position belongs to the shell (drag and "回到默认位置"), not to
+    // the page. The page holds a snapshot from when it opened, so trusting its
+    // copy would drag the pet back to a stale spot whenever any other setting
+    // was saved.
+    let live = crate::settings::get();
+    settings.pet_x = live.pet_x;
+    settings.pet_y = live.pet_y;
+
     let saved = settings::put(&app, settings);
 
     pet::apply_presence(&app, &saved.presence);
     pet::apply_appearance(&app, &saved.appearance);
     pet::apply_click_through(&app, saved.click_through);
+    pet::apply_on_top(&app, saved.on_top);
+    pet::apply_all_spaces(&app, saved.all_spaces);
     // The sprite root may have moved, so re-allow it before the page reloads a
     // layer, then hand over the new form and catalog.
     sprite::allow(&app);
     pet::apply_form(&app, &saved.pet_form);
     pet::apply_sprite(&app);
+    pet::apply_caption_style(&app);
     // Voice settings are read at each utterance, so nothing to apply here.
     tray::refresh(&app);
 

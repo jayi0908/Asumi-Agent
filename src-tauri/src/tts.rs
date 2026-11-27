@@ -54,6 +54,21 @@ const LINE_GAP: Duration = Duration::from_millis(1000);
 /// How long a caption waits when its line has no voice to time it against.
 const SILENT_DWELL: Duration = Duration::from_millis(1800);
 
+/// Stop any in-progress speech immediately and let the caption withdraw.
+pub fn stop(app: &AppHandle) {
+    let _ = begin_speech();
+    pet::speech_done(app);
+}
+
+/// Whether a TTS playback child process is currently active.
+pub fn is_speaking() -> bool {
+    PLAYER
+        .lock()
+        .ok()
+        .map(|guard| guard.is_some())
+        .unwrap_or(false)
+}
+
 /// Speak one bilingual reply, line by line.
 ///
 /// The model splits its reply into short lines — one galgame beat each. This
@@ -162,6 +177,14 @@ pub fn say(app: &AppHandle, lines: &[(String, String, String)]) {
         if index + 1 < lines.len() {
             std::thread::sleep(LINE_GAP);
         }
+    }
+
+    // The face returns to neutral once the last line lands, so she does not
+    // freeze on the emotion of her closing sentence. The outfit is untouched:
+    // `set_emotion` swaps only the face diff, never the body. Skipped when a
+    // newer utterance already owns the face.
+    if is_current(generation) {
+        pet::set_emotion(app, "default");
     }
 }
 

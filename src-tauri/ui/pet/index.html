@@ -4,6 +4,29 @@
     <meta charset="UTF-8" />
     <title>Asumi</title>
     <style>
+      @font-face {
+        font-family: "AsumiSansCN";
+        src: url("./fonts/SourceHanSansCN-Bold.otf") format("opentype");
+        font-weight: 700;
+        font-style: normal;
+        font-display: swap;
+      }
+
+      @font-face {
+        font-family: "AsumiSkipJP";
+        src: url("./fonts/KleeOne-SemiBold.ttf") format("truetype");
+        font-weight: 600 700;
+        font-style: normal;
+        font-display: swap;
+      }
+
+      :root {
+        --cap-r: 24;
+        --cap-g: 12;
+        --cap-b: 46;
+        --cap-a: 0.76;
+      }
+
       html,
       body {
         margin: 0;
@@ -66,15 +89,14 @@
         opacity: 0;
       }
 
-      /* 字幕容器。撑满整个窗口（留一圈边距），文字贴底排布，超出就靠缩字号消化，
-         不裁切。 */
+      /* 字幕容器：参考 Dracu-Riot! 双语 galgame 样式，贴底排布，深紫半透底条增强可读性。 */
       .caption {
         position: absolute;
         left: 0;
         right: 0;
         top: 6px;
-        bottom: 6px;
-        /* 立绘带 transform（漂浮）与 filter，会自成层叠上下文，而且在文档里更靠后，
+        bottom: 0;
+        /* 立绘带 transform（呼吸）与 filter，会自成层叠上下文，而且在文档里更靠后，
            不加这个就会被画在字幕上面。 */
         z-index: 2;
         display: flex;
@@ -83,27 +105,35 @@
         pointer-events: none;
       }
 
-      /* 字幕本体：白字 + 深色描边，不画气泡（参考 MurasamePet 的呈现）。
-         描边用八向 text-shadow，这是所有 WebKit 版本都认的做法。 */
+      /* 字幕本体：Dracu-Riot! 风格 —— 中文思源黑体 B + 日文 Fontworks Skip/Klee + 深色描边与投影 + 悬挂引号对齐。 */
       .lines {
         width: 100%;
-        padding: 0 12px;
-        text-align: center;
+        padding: 10px 14px 10px;
+        text-align: left;
+        font-family: "AsumiSansCN", "PingFang SC", "Hiragino Sans GB", sans-serif;
         font-weight: 700;
-        font-size: 13px;
-        line-height: 1.5;
-        color: #fff;
+        font-size: 14px;
+        line-height: 1.55;
+        letter-spacing: 0.02em;
+        color: #ffffff;
         word-break: break-word;
+        background: linear-gradient(
+          to bottom,
+          rgba(var(--cap-r), var(--cap-g), var(--cap-b), 0) 0%,
+          rgba(var(--cap-r), var(--cap-g), var(--cap-b), calc(var(--cap-a) * 0.82)) 22%,
+          rgba(var(--cap-r), var(--cap-g), var(--cap-b), var(--cap-a)) 100%
+        );
+        border-radius: 0 0 10px 10px;
         text-shadow:
-          -1.5px -1.5px 0 #2c161c,
-          1.5px -1.5px 0 #2c161c,
-          -1.5px 1.5px 0 #2c161c,
-          1.5px 1.5px 0 #2c161c,
-          -1.5px 0 0 #2c161c,
-          1.5px 0 0 #2c161c,
-          0 -1.5px 0 #2c161c,
-          0 1.5px 0 #2c161c,
-          0 2px 4px rgba(0, 0, 0, 0.4);
+          -1px -1px 0 #160a24,
+          1px -1px 0 #160a24,
+          -1px 1px 0 #160a24,
+          1px 1px 0 #160a24,
+          -1px 0 0 #160a24,
+          1px 0 0 #160a24,
+          0 -1px 0 #160a24,
+          0 1px 0 #160a24,
+          1.5px 2px 3px rgba(0, 0, 0, 0.85);
         opacity: 0;
         transform: translateY(4px);
         transition:
@@ -116,9 +146,29 @@
         transform: none;
       }
 
-      /* 中文一行、日语一行，各自流式浮出。 */
+      /* 一行中文、一行日文；带「」时首行悬挂缩进，换行后与第一个字对齐（同 Dracu-Riot!）。 */
       .line {
         display: block;
+        padding-left: 1em;
+        text-indent: -1em;
+      }
+
+      /* 中文行：严格使用思源黑体 B（同 datasc.ksd: langUserFontFace2 = 思源黑体B）。 */
+      .line-zh {
+        font-family: "AsumiSansCN", "Source Han Sans SC", "PingFang SC", sans-serif;
+        font-weight: 700;
+      }
+
+      /* 日文行：优先使用本机已安装的 Fontworks スキップ，缺省回退至内置 Fontworks Klee One SemiBold。 */
+      .line-ja {
+        font-family:
+          "FOT-Skip Pro B", "FOT-Skip Std B", "FOT-スキップ Pro B", "FOT-スキップ Std B",
+          "Skip", "スキップ", "AsumiSkipJP", "Hiragino Kaku Gothic ProN", sans-serif;
+        font-weight: 700;
+      }
+
+      .line + .line {
+        margin-top: 2px;
       }
 
       /* ── 形态：SD 贴纸 / 游戏立绘（只露上半身）─────────────────────────
@@ -138,6 +188,18 @@
         width: 100%;
         height: 100%;
         display: block;
+        transform-origin: bottom center;
+        animation: breathe 4.6s ease-in-out infinite;
+      }
+
+      @keyframes breathe {
+        0%,
+        100% {
+          transform: translateY(0) scaleY(1);
+        }
+        50% {
+          transform: translateY(-1.5px) scaleY(1.006);
+        }
       }
 
       .asumi {
@@ -202,6 +264,25 @@
       let hideTimer = null
       let streams = []
 
+      // 壳侧更新字幕背景颜色与透明度时调用。
+      window.__asumiSetCaptionStyle = (style) => {
+        if (!style) return
+        const hex = String(style.bgColor || '#180c2e').trim()
+        if (/^#[0-9a-fA-F]{6}$/.test(hex)) {
+          const r = Number.parseInt(hex.slice(1, 3), 16)
+          const g = Number.parseInt(hex.slice(3, 5), 16)
+          const b = Number.parseInt(hex.slice(5, 7), 16)
+          document.documentElement.style.setProperty('--cap-r', String(r))
+          document.documentElement.style.setProperty('--cap-g', String(g))
+          document.documentElement.style.setProperty('--cap-b', String(b))
+        }
+        const alpha = Number(style.bgOpacity)
+        if (Number.isFinite(alpha)) {
+          const clamped = Math.max(0, Math.min(1, alpha))
+          document.documentElement.style.setProperty('--cap-a', clamped.toFixed(2))
+        }
+      }
+
       // 壳侧切换存在方式时调用。
       window.__asumiSetPresence = (next) => {
         presence = next || 'always'
@@ -240,10 +321,13 @@
       }
 
       let emotion = 'default'
+      let preferBlush = false
+      let pokeResetTimer = null
 
       // 壳侧切换情绪时调用。
       window.__asumiSetState = (state) => {
         emotion = state && EMOTIONS[state] ? state : 'default'
+        preferBlush = false
         document.body.dataset.state = EMOTIONS[emotion].pose
         // 只换表情，身体保持不变。
         if (form === 'tachie') refreshSprite(false)
@@ -305,12 +389,13 @@
         stopStreams()
         fitFont(lines)
         linesEl.replaceChildren()
-        for (const line of lines) {
+        lines.forEach((line, index) => {
           const node = document.createElement('div')
-          node.className = 'line'
+          const isJa = index > 0 || /[\u3040-\u30ff]/.test(line)
+          node.className = 'line ' + (isJa ? 'line-ja' : 'line-zh')
           linesEl.append(node)
           streams.push({ node, glyphs: Array.from(line), timer: null })
-        }
+        })
 
         const longest = streams.reduce((most, stream) => Math.max(most, stream.glyphs.length), 1)
         const total = longest * MS_PER_CHAR
@@ -339,12 +424,13 @@
       function fitFont(lines) {
         linesEl.style.fontSize = MAX_FONT + 'px'
         linesEl.replaceChildren()
-        for (const line of lines) {
+        lines.forEach((line, index) => {
           const node = document.createElement('div')
-          node.className = 'line'
+          const isJa = index > 0 || /[\u3040-\u30ff]/.test(line)
+          node.className = 'line ' + (isJa ? 'line-ja' : 'line-zh')
           node.textContent = line
           linesEl.append(node)
-        }
+        })
         let size = MAX_FONT
         while (size > MIN_FONT && linesEl.getBoundingClientRect().height > caption.clientHeight) {
           size -= 0.5
@@ -366,6 +452,7 @@
         form = next === 'tachie' ? 'tachie' : 'sd'
         if (form === 'sd') {
           document.body.dataset.form = 'sd'
+          reportHitRect()
           return
         }
         refreshSprite(true)
@@ -402,8 +489,15 @@
         return pool[Math.floor(Math.random() * pool.length)]
       }
 
+      const imageCache = new Map()
+
       function pickFace(pack, body) {
-        const wanted = body.group + (EMOTIONS[emotion] ? EMOTIONS[emotion].face : '0004')
+        const base = EMOTIONS[emotion] ? EMOTIONS[emotion].face : '0004'
+        if (preferBlush) {
+          const blush = pack.faces.find((face) => face.id === body.group + base + 'g')
+          if (blush) return blush
+        }
+        const wanted = body.group + base
         return (
           pack.faces.find((face) => face.id === wanted) ||
           pack.faces.find((face) => face.id === body.group + '0004') ||
@@ -418,9 +512,15 @@
       }
 
       function loadImage(url) {
+        const cached = imageCache.get(url)
+        if (cached) return Promise.resolve(cached)
         return new Promise((resolve, reject) => {
           const image = new Image()
-          image.onload = () => resolve(image)
+          image.onload = () => {
+            if (imageCache.size > 120) imageCache.clear()
+            imageCache.set(url, image)
+            resolve(image)
+          }
           image.onerror = reject
           image.src = url
         })
@@ -471,6 +571,39 @@
         )
       }
 
+      // 把角色在窗口里的矩形（逻辑像素）报给壳侧。开启「点击穿透」时，壳侧
+      // 只让这块区域接收鼠标：她可以右键/拖动，周围的透明区照常穿透。
+      function reportHitRect() {
+        if (!(window.asumi && window.asumi.invoke)) return
+        const full = { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight }
+        if (document.body.dataset.form === 'tachie') {
+          // 立绘盖满窗口且只取上半，跨源图层读不了像素，按整窗算。
+          window.asumi.invoke('pet_set_hit_rect', full)
+          return
+        }
+        const image = document.getElementById('asumi')
+        if (!image || !image.naturalWidth || !image.naturalHeight) {
+          window.asumi.invoke('pet_set_hit_rect', full)
+          return
+        }
+        // object-fit: contain + object-position: bottom，算出真正画出来的框。
+        const boxWidth = image.clientWidth
+        const boxHeight = image.clientHeight
+        const ratio = image.naturalWidth / image.naturalHeight
+        let drawWidth = boxWidth
+        let drawHeight = drawWidth / ratio
+        if (drawHeight > boxHeight) {
+          drawHeight = boxHeight
+          drawWidth = drawHeight * ratio
+        }
+        window.asumi.invoke('pet_set_hit_rect', {
+          x: image.offsetLeft + (boxWidth - drawWidth) / 2,
+          y: image.offsetTop + (boxHeight - drawHeight),
+          width: drawWidth,
+          height: drawHeight
+        })
+      }
+
       // repick = true 换一具身体（每次开口 / 切换设置）；false 只换表情。
       function refreshSprite(repick) {
         const pack =
@@ -478,6 +611,7 @@
         if (!pack || !pack.bodies || pack.bodies.length === 0) {
           // No usable art: wear the sticker rather than stand there invisible.
           document.body.dataset.form = 'sd'
+          reportHitRect()
           return
         }
         document.body.dataset.form = 'tachie'
@@ -491,6 +625,7 @@
         if (!currentBody) return
         composeBusy = true
         drawBust(tachie, pack, currentBody, pickFace(pack, currentBody))
+          .then(() => reportHitRect())
           .catch(() => {})
           .finally(() => {
             composeBusy = false
@@ -503,11 +638,137 @@
           })
       }
 
+      // 右键：交给壳侧弹原生菜单。页面内菜单会被 360×420 的窗口裁掉，原生
+      // 菜单可以超出窗口，并自带子菜单/勾选/键盘语义。
+      document.addEventListener('contextmenu', (event) => {
+        event.preventDefault()
+        if (window.asumi && window.asumi.invoke) {
+          window.asumi.invoke('pet_context_menu', { x: event.clientX, y: event.clientY })
+        }
+      })
+
+      // 零 Token 本地轻触互动台词（一行中文、一行日文，优先搭配 g 脸红差分）。
+      const POKE_REACTIONS = [
+        {
+          emotion: 'embarrassed',
+          blush: true,
+          text: '「呀……那个、先輩，突然戳我我会吓一跳的啦……」\n「はひ……っ、あの、先輩……急につつかれるとびっくりします……」'
+        },
+        {
+          emotion: 'glad',
+          blush: true,
+          text: '「诶嘿……如果是先輩的话，摸摸头也没关系哦。」\n「えへ……先輩でしたら、頭をなでられても大丈夫ですよ」'
+        },
+        {
+          emotion: 'surprised',
+          blush: false,
+          text: '「啊、先輩！那个，有什么需要我帮忙整理的吗？」\n「あっ、先輩！　あの、何かお手伝いできることはありますか？」'
+        },
+        {
+          emotion: 'relieved',
+          blush: true,
+          text: '「有先輩在身边……感觉特别安心呢。」\n「先輩がそばにいてくれて……すごく安心できます」'
+        },
+        {
+          emotion: 'pout',
+          blush: true,
+          text: '「那个……虽然很开心，但再戳的话书記的工作要做不完了哦。」\n「その……嬉しいんですけど、書記のお仕事が終わらなくなってしまいますよ？」'
+        },
+        {
+          emotion: 'grin',
+          blush: true,
+          text: '「先輩，等下休息的时候……要不要一起去买肉包呢？」\n「先輩、休憩のときに……一緒に肉まんを買いに行きませんか？」'
+        },
+        {
+          emotion: 'confident',
+          blush: false,
+          text: '「先輩肩膀酸了吗？我的按摩技术可是很拿手的哦。」\n「先輩、肩が凝っていませんか？　私、マッサージは得意なんですよ」'
+        }
+      ]
+      let lastPokeIndex = -1
+      let clickTimer = null
+      let dragOrigin = null
+      let dragging = false
+
+      function triggerPoke() {
+        let idx = Math.floor(Math.random() * POKE_REACTIONS.length)
+        if (idx === lastPokeIndex) idx = (idx + 1) % POKE_REACTIONS.length
+        lastPokeIndex = idx
+        const reaction = POKE_REACTIONS[idx]
+        emotion = reaction.emotion
+        preferBlush = reaction.blush
+        document.body.dataset.state = EMOTIONS[emotion].pose
+        if (form === 'tachie') refreshSprite(false)
+        window.__asumiSay(reaction.text)
+        if (pokeResetTimer) clearTimeout(pokeResetTimer)
+        pokeResetTimer = setTimeout(() => {
+          window.__asumiSpeechDone()
+          emotion = 'default'
+          preferBlush = false
+          document.body.dataset.state = 'neutral'
+          if (form === 'tachie') refreshSprite(false)
+        }, 2200)
+      }
+
+      // 左键：移动 ≥ 5px 触发拖窗；单击触发轻触互动；双击打断朗读或唤起 DSH。
+      document.addEventListener('mousedown', (event) => {
+        if (event.button !== 0) return
+        event.preventDefault()
+        dragOrigin = { x: event.screenX, y: event.screenY }
+        dragging = false
+      })
+
+      document.addEventListener('mousemove', (event) => {
+        if (!dragOrigin || dragging) return
+        const dx = event.screenX - dragOrigin.x
+        const dy = event.screenY - dragOrigin.y
+        if (Math.hypot(dx, dy) >= 5) {
+          dragging = true
+          dragOrigin = null
+          if (clickTimer) {
+            clearTimeout(clickTimer)
+            clickTimer = null
+          }
+          if (window.asumi && window.asumi.invoke) {
+            window.asumi.invoke('pet_start_drag')
+          }
+        }
+      })
+
+      document.addEventListener('mouseup', (event) => {
+        if (event.button !== 0) return
+        if (dragging) {
+          dragging = false
+          dragOrigin = null
+          return
+        }
+        if (!dragOrigin) return
+        dragOrigin = null
+        if (clickTimer) {
+          clearTimeout(clickTimer)
+          clickTimer = null
+          if (window.asumi && window.asumi.invoke) {
+            window.asumi.invoke('pet_double_click')
+          }
+        } else {
+          clickTimer = setTimeout(() => {
+            clickTimer = null
+            triggerPoke()
+          }, 230)
+        }
+      })
+
+      // SD 贴纸加载完后把命中框报出去（立绘在 drawBust 完成后报）。
+      const asumiImage = document.getElementById('asumi')
+      if (asumiImage.complete) reportHitRect()
+      else asumiImage.addEventListener('load', reportHitRect)
+
       // 采纳壳侧在本脚本之前注入的状态。放在最后很重要：上面是赋值，不是
       // 会被提升的函数声明。
       const init = window.__ASUMI_INIT || {}
       window.__asumiSetPresence(init.presence || presence)
       window.__asumiSetAppearance(init.appearance || appearance)
+      window.__asumiSetCaptionStyle(init.caption || null)
       window.__asumiSetSpriteConfig(init.sprite || null)
       window.__asumiSetForm((init.sprite && init.sprite.form) || 'sd')
     </script>

@@ -22,30 +22,25 @@
 目前项目处于构思阶段，从 macOS 开始设计，计划实现以下功能：
 
 - [x] **Menu Bar**：在菜单栏显示与あすみ有关的图标，点击后提供相关功能。
-- [x] **模型接入**：支持接入多种模型（API / 本地），以支持不同的对话和交互需求。
-- [x] **桌宠**：可在桌面上显示あすみ的形象，提供文本互动功能。
-- [x] **语音输出**：通过 TTS 技术实现あすみ的语音输出，增强互动体验。
-- [x] **透明陪伴**：支持常驻和透明两种模式，常驻模式下あすみ始终在屏幕上，透明模式下仅在特定条件下出现。
-- [x] **屏幕理解**：定时截取屏幕内容并上传给多模态模型，返回分析结果供あすみ进行反馈和互动。
-- [ ] **快捷指令执行**：用户可设计快捷指令或脚本供あすみ执行，以提供实用功能。
-- [ ] **音频播放**：内置一部分与あすみ相关的音频素材，用户可选择播放以增加氛围。
-- [x] **快捷呼出**：用户可通过快捷键呼出一个小窗口与あすみ进行快速互动。
-- [ ] **文件处理**：用户可拖拽文件给作为书记的あすみ进行处理，可以通过撰写脚本或 skill 来进行文件的分类操作，以提高效率。
-- [ ] **信息获取**：用户可指定信息源，如网站/社交媒体等，让あすみ定期获取并总结相关信息，以便用户了解最新动态。
-- [x] **Asumi Skill**：用户可指定あすみ输出的语气和风格来格式化输出。
-- [ ] **Third Party Skill**：用户可引入第三方 skill 来扩展あすみ的功能。
+- [x] **模型接入**：由官方 DeepSeek Harness 统一管理多模型（API / 本地）。
+- [x] **桌宠**：可在桌面上显示あすみ的形象（SD 贴纸 / 游戏分层立绘），提供表情与双语字幕互动。
+- [x] **语音输出**：通过 Style-Bert-VITS2 本地 TTS 服务或系统语音实现あすみ的逐句语音输出。
+- [x] **透明陪伴**：支持常驻、透明（仅开口浮现）和隐藏模式，搭配淡入淡出 / 右下角探头模组。
+- [x] **屏幕理解**：截取当前屏幕并以标准 MCP 图像返回给多模态模型，供あすみ反馈与互动。
+- [x] **快捷指令执行**：用户可在设置中启用白名单 macOS 快捷指令或脚本供あすみ执行。
+- [x] **音频播放**：支持本地音频素材目录（BGM / 语音片段 / 音效），可通过托盘、设置页或 MCP 工具控制播放与循环。
+- [x] **快捷呼出**：可从托盘 / 桌宠右键快速唤起 DeepSeek Harness。
+- [x] **文件处理**：支持直接拖拽文件/文件夹到桌宠あすみ身上，进入书记收件箱后由 MCP（`asumi_inbox`）配合 `asumi-secretary` Skill 完成分类与整理。
+- [x] **信息获取**：支持在设置中配置订阅信息源（网站 / RSS / 社交媒体），由 MCP（`asumi_feeds` + `asumi_notify`）配合 `asumi-digest` Skill 及 DSH `/schedule` 定期汇总。
+- [x] **Asumi Skill**：声明式 `SKILL.md`（`asumi` / `asumi-secretary` / `asumi-digest`）定义人设、出声规范与工作流。
+- [x] **Third Party Skill**：自动发现并展示 `~/.dsh/skills/` 与 `~/.agents/skills/` 中的所有第三方 Skill，一键打开目录即可扩展。
 
 ## 技术栈
 
-- **桌面宿主**：Tauri 2（Rust）——窗口、菜单栏、桌宠、托盘、桌面桥
-- **Agent 引擎**：[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)
-  ——负责对话、工具调用、所有模型请求，并以 web client 形式提供 UI
-- **能力**：`asumi-plugins/` 下的 DSH bundle（人设、桌面桥、工具）
+- **桌面伴侣宿主（Asumi Desktop）**：Tauri 2（Rust）——独立轻量应用（~10MB），负责桌宠渲染、立绘合成、TTS 语音流水线、本地音频播放、拖拽文件收件箱、截图、快捷指令与标准 **Streamable HTTP MCP Server**（`http://127.0.0.1:3099/mcp`）
+- **Agent 引擎**：官方 [DeepSeek Harness Desktop](https://github.com/deepseek-ai/deepseek-harness) ——通过标准 MCP 与声明式 `SKILL.md` 接入 Asumi，无需内嵌引擎，无惧 DSH 破坏性更新
 
-Tauri 壳不含任何 Agent 逻辑：它只把 webview 指向引擎，并做插件做不到的系统集成。
-
-> 本项目起点的 Cherry Studio（Electron → Tauri）移植代码只保留在 `migration-plan`
-> 分支上供参考与迁移，不属于本应用。
+详细设计见 [docs/architecture.md](./docs/architecture.md)。
 
 ## 从源码构建
 

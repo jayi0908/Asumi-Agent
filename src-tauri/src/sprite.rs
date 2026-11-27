@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Map, Value};
 use tauri::{AppHandle, Manager};
 
-use crate::{dsh, settings};
+use crate::settings;
 
 /// The resolution packs the game ships, largest last.
 pub const PACKS: [&str; 4] = ["no", "z1", "z2", "fa"];
@@ -26,13 +26,21 @@ pub const PACKS: [&str; 4] = ["no", "z1", "z2", "fa"];
 /// Expression used until the diff-to-face mapping exists.
 pub const DEFAULT_FACE: &str = "0004";
 
+/// The repository root, derived from this crate's manifest directory.
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
 /// Where the layered art lives: the setting when set, else `<repo>/assets`.
 pub fn root() -> PathBuf {
     let configured = settings::get().sprite_root.trim().to_string();
     if !configured.is_empty() {
         return PathBuf::from(configured);
     }
-    dsh::repo_root().join("assets")
+    repo_root().join("assets")
 }
 
 /// Let the webviews load files straight out of the sprite root.
@@ -84,12 +92,12 @@ fn layer(path: &Path) -> Option<(i64, i64, u32, u32)> {
     None
 }
 
-/// A face layer's name is a group letter plus four digits (`a0004`).
+/// A face layer's name is a group letter (`a`/`b`), four digits, and an
+/// optional single-letter variant suffix (`a0004`, `a0004g` blush, `a0032` blink).
 fn is_face(name: &str) -> bool {
     let bytes = name.as_bytes();
-    bytes.len() == 5
-        && matches!(bytes[0], b'a' | b'b')
-        && bytes[1..].iter().all(u8::is_ascii_digit)
+    let valid_len = bytes.len() == 5 || (bytes.len() == 6 && bytes[5].is_ascii_lowercase());
+    valid_len && matches!(bytes[0], b'a' | b'b') && bytes[1..5].iter().all(u8::is_ascii_digit)
 }
 
 /// The catalog the UI renders from: per pack, the body and face layers with the

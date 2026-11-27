@@ -92,7 +92,9 @@ function createBridge() {
       if (!line.trim()) continue
       try {
         const message = JSON.parse(line)
-        if (message.type === 'capture-screen-result') settle(message)
+        // Every reply to a request carries the requestId it answers; anything
+        // else is an unsolicited inbound command worth logging.
+        if (message.requestId !== undefined) settle(message)
         else console.log('[asumi-desktop] inbound', message.type)
       } catch {
         console.warn('[asumi-desktop] dropping malformed frame')
@@ -453,6 +455,67 @@ export function apply(ctx) {
             }
           ])
           return { attachment: admitted.attachment, question: args.question ?? '' }
+        }
+      })
+    )
+  )
+
+  ctx.effect(() =>
+    ctx.tools.register(
+      defineTool({
+        name: 'asumi_commands',
+        description:
+          '列出先輩已经交给你的快捷指令（macOS 快捷指令）和 shell 脚本。每个命令都有一个 `key`。' +
+          '先輩说「帮我运行 XX」而 XX 不在正文里时，先调用它看清可用命令，再决定调不调 `asumi_run`。',
+        parameters: {},
+        output: {
+          schema: { type: 'string' },
+          render: (_args, value) => [{ type: 'text', text: value }]
+        },
+        async execute() {
+          const result = await bridge.request({ type: 'list-commands' })
+          const commands = Array.isArray(result.commands) ? result.commands : []
+          if (commands.length === 0) {
+            return '先輩还没有启用任何快捷指令或脚本（在「设置 → 快捷指令」里启用）。'
+          }
+          const lines = commands.map(
+            (command) => `- [${command.kind}] ${command.name}（key: ${command.key}）`
+          )
+          return `可运行的命令：\n${lines.join('\n')}`
+        }
+      })
+    )
+  )
+
+  ctx.effect(() =>
+    ctx.tools.register(
+      defineTool({
+        name: 'asumi_run',
+        description:
+          '运行先輩启用的一条快捷指令或 shell 脚本。先用 `asumi_commands` 得到命令的 `key`，把 key 原样传进来。' +
+          '只在先輩明确要求运行时调用，不要自作主张。返回命令的合并输出和结束状态。',
+        parameters: {
+          key: {
+            type: 'string',
+            required: true,
+            description: '`asumi_commands` 给出的命令 key，例如 shortcut:番茄钟 或 script:/Users/me/bin/backup.sh'
+          }
+        },
+        output: {
+          schema: { type: 'string' },
+          render: (_args, value) => [{ type: 'text', text: value }]
+        },
+        async execute(args) {
+          const key = String(args.key || '').trim()
+          if (key === '') return '没有给 key：先用 asumi_commands 看有哪些命令。'
+          // Commands may be slow (a Shortcut can wait on UI); allow a little
+          // longer than the shell's own 120s kill so its timeout reply wins.
+          const result = await bridge.request({ type: 'run-command', key }, 130_000)
+          const output = String(result.output || '').trim()
+          const status = result.success ? '成功' : '失败'
+          const code =
+            result.code === undefined || result.code === null ? '' : `（退出码 ${result.code}）`
+          return `命令 ${key} 执行${status}${code}：\n${output || '（没有输出）'}`
         }
       })
     )

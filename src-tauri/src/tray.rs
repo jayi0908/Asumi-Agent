@@ -13,21 +13,14 @@
 use std::sync::Mutex;
 
 use tauri::image::Image;
-use tauri::menu::{
-    CheckMenuItem, CheckMenuItemBuilder, IsMenuItem, Menu, MenuBuilder, MenuItemBuilder,
-    MenuItemKind, PredefinedMenuItem, SubmenuBuilder,
-};
+use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, MenuItemKind, PredefinedMenuItem};
 use tauri::tray::{MouseButton, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Theme, Wry};
 
-use crate::settings::{self, APPEARANCES, PRESENCES};
-use crate::{labels, pet, prefs};
+use crate::menu::{self, ITEM_OPEN_DSH, ITEM_SETTINGS};
+use crate::pet;
 
 const TRAY_ID: &str = "asumi-tray";
-
-const ITEM_SHOW_MAIN: &str = "asumi.show-main";
-const ITEM_SETTINGS: &str = "asumi.settings";
-const ITEM_QUIT: &str = "asumi.quit";
 
 /// Snowflake grey levels: ink for a light menu bar, white for a dark one.
 const ICON_ON_LIGHT: u8 = 0;
@@ -38,57 +31,38 @@ const SNOWFLAKE_PNG: &[u8] = include_bytes!("../icons/menubar-22.png");
 
 static TRAY: Mutex<Option<TrayIcon<Wry>>> = Mutex::new(None);
 
-fn presence_id(mode: &str) -> String {
-    format!("asumi.presence.{mode}")
-}
-
-fn appearance_id(module: &str) -> String {
-    format!("asumi.appearance.{module}")
-}
-
-fn presence_label(mode: &str) -> &'static str {
-    match mode {
-        "ghost" => "透明",
-        "hidden" => "隐藏",
-        _ => "常驻",
-    }
-}
-
-fn appearance_label(module: &str) -> &'static str {
-    match module {
-        "peek-bottom" => "右下角探头",
-        _ => "淡入淡出",
-    }
-}
-
 /// Build the tray icon and its menu, reporting rather than propagating failure.
 pub fn install(app: &AppHandle) {
     if let Err(error) = build(app) {
         eprintln!("[asumi] tray failed: {error}");
     }
     install_app_menu(app);
+    // One global listener resolves every menu id. It must be registered here,
+    // not on the tray icon: a context menu popped from the pet window fires the
+    // same global event, and a tray that failed to build must not take the
+    // context menu down with it. Registering it once avoids handling one click
+    // from both the tray's listener and the app's.
+    app.on_menu_event(|app, event| menu::dispatch(app, event.id().as_ref()));
 }
 
 fn build(app: &AppHandle) -> tauri::Result<()> {
     let menu = menu(app)?;
-    let handle = app.clone();
 
     let tray = TrayIconBuilder::with_id(TRAY_ID)
-        .tooltip("Asumi Agent")
-        // Left click shows the window; the menu is on right click.
+        .tooltip("Asumi Desktop (MCP)")
+        // Left click opens DeepSeek Harness; the menu is on right click.
         .show_menu_on_left_click(false)
         .icon(snowflake(icon_color(app)))
         // Contrast is handled by recolouring, not by the system.
         .icon_as_template(false)
         .menu(&menu)
-        .on_menu_event(|app, event| handle_item(app, event.id().as_ref()))
         .on_tray_icon_event(move |_tray, event| {
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
                 ..
             } = event
             {
-                show_main(&handle);
+                menu::open_dsh();
             }
         })
         .build(app)?;
@@ -132,9 +106,9 @@ fn icon_color(app: &AppHandle) -> u8 {
     }
 }
 
-/// Whether the system is in dark mode, judged by the main window.
+/// Whether the system is in dark mode, judged by the pet window.
 fn is_dark(app: &AppHandle) -> bool {
-    app.get_webview_window(labels::MAIN)
+    app.get_webview_window(pet::LABEL)
         .and_then(|window| window.theme().ok())
         .map(|theme| theme == Theme::Dark)
         .unwrap_or(false)
@@ -156,51 +130,31 @@ fn snowflake(color: u8) -> Image<'static> {
 }
 
 fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
-    let current = settings::get();
-
-    let show_main = MenuItemBuilder::with_id(ITEM_SHOW_MAIN, "显示主窗口").build(app)?;
+    let app_label = format!("打开 {}", crate::settings::get().dsh_app);
+    let open_dsh = MenuItemBuilder::with_id(ITEM_OPEN_DSH, app_label).build(app)?;
+    let force_speak = menu::force_speak_item(app)?;
+    let shiki_mode = menu::shiki_mode_item(app)?;
     let settings_item = MenuItemBuilder::with_id(ITEM_SETTINGS, "设置…")
         .accelerator("CmdOrCtrl+,")
         .build(app)?;
-    let quit = MenuItemBuilder::with_id(ITEM_QUIT, "退出 Asumi Agent").build(app)?;
+    let quit = MenuItemBuilder::with_id(menu::ITEM_QUIT, "退出 Asumi").build(app)?;
 
-    let mut presence_options: Vec<CheckMenuItem<Wry>> = Vec::new();
-    for mode in PRESENCES {
-        presence_options.push(
-            CheckMenuItemBuilder::with_id(presence_id(mode), presence_label(mode))
-                .checked(current.presence == mode)
-                .build(app)?,
-        );
-    }
-    let presence_refs: Vec<&dyn IsMenuItem<Wry>> = presence_options
-        .iter()
-        .map(|item| item as &dyn IsMenuItem<Wry>)
-        .collect();
-    let presence = SubmenuBuilder::new(app, "出现方式")
-        .items(&presence_refs)
-        .build()?;
-
-    let mut appearance_options: Vec<CheckMenuItem<Wry>> = Vec::new();
-    for module in APPEARANCES {
-        appearance_options.push(
-            CheckMenuItemBuilder::with_id(appearance_id(module), appearance_label(module))
-                .checked(current.appearance == module)
-                .build(app)?,
-        );
-    }
-    let appearance_refs: Vec<&dyn IsMenuItem<Wry>> = appearance_options
-        .iter()
-        .map(|item| item as &dyn IsMenuItem<Wry>)
-        .collect();
-    let appearance = SubmenuBuilder::new(app, "出现模组")
-        .items(&appearance_refs)
-        .build()?;
+    let presence = menu::presence_submenu(app)?;
+    let appearance = menu::appearance_submenu(app)?;
+    let controls = menu::pet_controls_submenu(app)?;
+    let audio_menu = menu::audio_submenu(app)?;
+    let focus_menu = menu::focus_submenu(app)?;
 
     MenuBuilder::new(app)
-        .item(&show_main)
+        .item(&open_dsh)
+        .item(&force_speak)
+        .item(&shiki_mode)
         .item(&PredefinedMenuItem::separator(app)?)
         .item(&presence)
         .item(&appearance)
+        .item(&controls)
+        .item(&audio_menu)
+        .item(&focus_menu)
         .item(&PredefinedMenuItem::separator(app)?)
         .item(&settings_item)
         .item(&PredefinedMenuItem::separator(app)?)
@@ -213,9 +167,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 fn install_app_menu(app: &AppHandle) {
     if let Err(error) = try_install_app_menu(app) {
         eprintln!("[asumi] application menu: {error}");
-        return;
     }
-    app.on_menu_event(|app, event| handle_item(app, event.id().as_ref()));
 }
 
 fn try_install_app_menu(app: &AppHandle) -> tauri::Result<()> {
@@ -230,28 +182,4 @@ fn try_install_app_menu(app: &AppHandle) -> tauri::Result<()> {
     app_menu.prepend(&prefs)?;
     app.set_menu(menu)?;
     Ok(())
-}
-
-/// One place where every menu id is resolved.
-fn handle_item(app: &AppHandle, id: &str) {
-    if id == ITEM_SHOW_MAIN {
-        show_main(app);
-    } else if id == ITEM_SETTINGS {
-        prefs::open(app);
-    } else if id == ITEM_QUIT {
-        app.exit(0);
-    } else if let Some(mode) = id.strip_prefix("asumi.presence.") {
-        pet::set_presence(app, mode);
-    } else if let Some(module) = id.strip_prefix("asumi.appearance.") {
-        pet::set_appearance(app, module);
-    }
-}
-
-/// Bring the main window back into view.
-fn show_main(app: &AppHandle) {
-    if let Some(main) = app.get_webview_window(labels::MAIN) {
-        let _ = main.show();
-        let _ = main.unminimize();
-        let _ = main.set_focus();
-    }
 }

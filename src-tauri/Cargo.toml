@@ -1,7 +1,7 @@
 [package]
 name = "asumi-agent"
 version = "0.1.0"
-description = "Asumi Agent desktop shell: a Tauri host for the DeepSeek Harness engine"
+description = "Asumi Desktop companion: standalone Tauri pet, voice pipeline, and MCP server"
 authors = ["jayi0908"]
 edition = "2021"
 
@@ -13,9 +13,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-libc = "0.2"
 tauri = { version = "2", features = ["protocol-asset", "image-png", "macos-private-api", "tray-icon"] }
-tauri-plugin-global-shortcut = "2"
 tauri-plugin-notification = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

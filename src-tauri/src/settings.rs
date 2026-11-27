@@ -35,7 +35,48 @@ pub const SPRITE_PACKS: [&str; 3] = ["no", "z1", "z2"];
 /// How a sprite body is chosen for each appearance.
 pub const SPRITE_MODES: [&str; 3] = ["fixed", "subset", "all"];
 
+/// Companion persona mode: everyday Nishiki Asumi or Vtuber Yukigeshiki Shiki.
+pub const PERSONA_MODES: [&str; 2] = ["asumi", "shiki"];
+
+/// Known DeepSeek Harness desktop applications that Asumi can launch.
+pub const KNOWN_HARNESSES: [&str; 2] = ["DeepSeek Harness Uncensored", "DeepSeek Harness"];
+
+/// Check whether a macOS `.app` bundle with `name` exists in `/Applications` or `~/Applications`.
+pub fn harness_installed(name: &str) -> bool {
+    let bundle = format!("{name}.app");
+    if PathBuf::from("/Applications").join(&bundle).exists() {
+        return true;
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        if PathBuf::from(home).join("Applications").join(&bundle).exists() {
+            return true;
+        }
+    }
+    false
+}
+
+/// Scan `/Applications` (and `~/Applications`) for installed supported Harnesses.
+pub fn detected_harnesses() -> Vec<String> {
+    KNOWN_HARNESSES
+        .iter()
+        .filter(|name| harness_installed(name))
+        .map(|name| (*name).to_string())
+        .collect()
+}
+
 const FILE: &str = "shell-settings.json";
+
+/// One configured information source for periodic / on-demand digest.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct FeedSource {
+    /// Human-readable label, e.g. "Hacker News" or "DeepSeek Blog".
+    pub name: String,
+    /// Website, RSS/Atom feed, or social URL.
+    pub url: String,
+    /// Optional focus note, e.g. "关注 AI Agent 与 Rust 相关动态".
+    pub note: String,
+}
 
 /// Persisted shell settings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -54,8 +95,20 @@ pub struct ShellSettings {
     /// Voice for everything else.
     pub voice_en: String,
     /// When true the pet ignores the pointer, so clicks pass through to
-    /// whatever is behind her.
+    /// whatever is behind her. Turning it off is what lets the pet be dragged
+    /// and right-clicked.
     pub click_through: bool,
+    /// Whether the pet window floats above every other window.
+    pub on_top: bool,
+    /// Whether the pet follows the user across virtual desktops / Spaces.
+    pub all_spaces: bool,
+    /// When true the pet cannot be dragged; she stays where she is.
+    pub no_move: bool,
+    /// Saved top-left position of the pet in physical pixels. `None` means she
+    /// is parked in the bottom-right corner and should follow the work area.
+    pub pet_x: Option<i32>,
+    /// See [`pet_x`].
+    pub pet_y: Option<i32>,
     /// Voice backend: `asumi` (the cloned voice service) or `system` (`say`).
     pub voice_backend: String,
     /// Where the Asumi-TTS repository lives. Empty means "do not launch".
@@ -81,10 +134,42 @@ pub struct ShellSettings {
     pub sprite_body: String,
     /// The bodies eligible in `subset` mode.
     pub sprite_bodies: Vec<String>,
+    /// macOS Shortcuts the agent is allowed to run, by name.
+    pub shortcuts: Vec<String>,
+    /// Shell scripts the agent is allowed to run, as absolute paths.
+    pub scripts: Vec<String>,
+    /// Local port for the Streamable HTTP MCP server (`127.0.0.1:<port>/mcp`).
+    pub mcp_port: u16,
+    /// When true, `asumi_say` speaks even long replies (replaces `/asumi`).
+    pub force_speak: bool,
+    /// External agent app opened from the tray / pet context menu.
+    pub dsh_app: String,
+    /// Directory containing ambient/character audio files. Empty means `<repo>/assets/audio`.
+    pub audio_dir: String,
+    /// Default playback volume for `audio.rs` (0.05..=2.0).
+    pub audio_volume: f32,
+    /// Configured information sources for Asumi's digest skill.
+    pub feeds: Vec<FeedSource>,
+    /// Enable gentle local startup greetings, hourly stretch & late-night reminders.
+    pub companion_reminders: bool,
+    /// Copy a ready-to-paste DSH prompt when files are dropped onto Asumi.
+    pub inbox_auto_copy: bool,
+    /// Active persona mode: `asumi` (everyday gentle kouhai) or `shiki` (Vtuber stream vibe).
+    pub persona_mode: String,
+    /// Unix day (`secs / 86400`) when Asumi first met the user, for companionship day count.
+    pub first_met_day: u64,
+    /// Subtitle backdrop hex color, e.g. `#180c2e`.
+    pub caption_bg_color: String,
+    /// Subtitle backdrop opacity (`0.0` = transparent, `1.0` = opaque).
+    pub caption_bg_opacity: f32,
 }
 
 impl Default for ShellSettings {
     fn default() -> Self {
+        let default_harness = detected_harnesses()
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| "DeepSeek Harness Uncensored".to_string());
         Self {
             appearance: "fade".to_string(),
             presence: "always".to_string(),
@@ -92,7 +177,12 @@ impl Default for ShellSettings {
             voice_ja: crate::voice::default_voice("ja"),
             voice_zh: crate::voice::default_voice("zh"),
             voice_en: crate::voice::default_voice("en"),
-            click_through: true,
+            click_through: false,
+            on_top: true,
+            all_spaces: true,
+            no_move: false,
+            pet_x: None,
+            pet_y: None,
             voice_backend: "asumi".to_string(),
             tts_repo: String::new(),
             tts_url: "http://127.0.0.1:8077".to_string(),
@@ -105,6 +195,20 @@ impl Default for ShellSettings {
             sprite_mode: "all".to_string(),
             sprite_body: String::new(),
             sprite_bodies: Vec::new(),
+            shortcuts: Vec::new(),
+            scripts: Vec::new(),
+            mcp_port: crate::mcp::DEFAULT_PORT,
+            force_speak: false,
+            dsh_app: default_harness,
+            audio_dir: String::new(),
+            audio_volume: 0.8,
+            feeds: Vec::new(),
+            companion_reminders: true,
+            inbox_auto_copy: true,
+            persona_mode: "asumi".to_string(),
+            first_met_day: 0,
+            caption_bg_color: "#180c2e".to_string(),
+            caption_bg_opacity: 0.76,
         }
     }
 }
@@ -131,11 +235,39 @@ impl ShellSettings {
         if !SPRITE_MODES.contains(&self.sprite_mode.as_str()) {
             self.sprite_mode = ShellSettings::default().sprite_mode;
         }
+        if !PERSONA_MODES.contains(&self.persona_mode.as_str()) {
+            self.persona_mode = ShellSettings::default().persona_mode;
+        }
         // A rate outside this range is a hand-edit mistake; clamp rather than
         // let it reach the model.
         self.tts_length = self.tts_length.clamp(0.5, 2.0);
+        if self.mcp_port == 0 {
+            self.mcp_port = crate::mcp::DEFAULT_PORT;
+        }
+        // If the saved Harness app is empty or no longer installed, switch to an installed one.
+        let installed = detected_harnesses();
+        if self.dsh_app.trim().is_empty()
+            || (!installed.is_empty() && !harness_installed(self.dsh_app.trim()))
+        {
+            if let Some(first) = installed.into_iter().next() {
+                self.dsh_app = first;
+            } else if self.dsh_app.trim().is_empty() {
+                self.dsh_app = "DeepSeek Harness Uncensored".to_string();
+            }
+        }
+        self.audio_volume = self.audio_volume.clamp(0.05, 2.0);
+        self.caption_bg_opacity = self.caption_bg_opacity.clamp(0.0, 1.0);
+        if !is_hex_color(&self.caption_bg_color) {
+            self.caption_bg_color = "#180c2e".to_string();
+        }
+        self.feeds.retain(|f| !f.url.trim().is_empty());
         self
     }
+}
+
+fn is_hex_color(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 7 && bytes[0] == b'#' && bytes[1..].iter().all(u8::is_ascii_hexdigit)
 }
 
 static SETTINGS: Mutex<Option<ShellSettings>> = Mutex::new(None);

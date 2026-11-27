@@ -3,622 +3,1265 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="initial-scale=1, width=device-width" />
-    <title>Asumi Agent 设置</title>
+    <title>Asumi Desktop 设置</title>
     <style>
       :root {
         color-scheme: light dark;
-        --bg: #f6f6f8;
+        --bg: #f5f5f8;
+        --sidebar: #ececf2;
         --card: #ffffff;
-        --text: #1d1d24;
-        --muted: #6b6b7a;
-        --line: #e3e3ea;
-        --accent: #7c5cff;
+        --card-hover: #fafaff;
+        --input-bg: #f8f8fb;
+        --text: #18181f;
+        --text-secondary: #5e5e70;
+        --muted: #828296;
+        --line: rgba(24, 24, 31, 0.09);
+        --line-strong: rgba(24, 24, 31, 0.16);
+        --accent: #7456f6;
+        --accent-soft: rgba(116, 86, 246, 0.11);
+        --accent-ring: rgba(116, 86, 246, 0.28);
+        --ok: #16a34a;
+        --ok-soft: rgba(22, 163, 74, 0.12);
+        --danger: #dc2626;
+        --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
+        --radius: 12px;
+        --radius-sm: 8px;
       }
 
       @media (prefers-color-scheme: dark) {
         :root {
-          --bg: #17171d;
-          --card: #21212a;
-          --text: #ececf1;
-          --muted: #9a9aa8;
-          --line: #33333f;
-          --accent: #a68cff;
+          --bg: #141419;
+          --sidebar: #1b1b22;
+          --card: #1f1f28;
+          --card-hover: #262632;
+          --input-bg: #17171f;
+          --text: #f0f0f5;
+          --text-secondary: #a8a8ba;
+          --muted: #7c7c90;
+          --line: rgba(255, 255, 255, 0.08);
+          --line-strong: rgba(255, 255, 255, 0.16);
+          --accent: #9b82ff;
+          --accent-soft: rgba(155, 130, 255, 0.15);
+          --accent-ring: rgba(155, 130, 255, 0.32);
+          --ok: #4ade80;
+          --ok-soft: rgba(74, 222, 128, 0.14);
+          --danger: #f87171;
+          --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.24);
         }
+      }
+
+      * {
+        box-sizing: border-box;
       }
 
       html,
       body {
         margin: 0;
         height: 100%;
+        overflow: hidden;
       }
 
       body {
         background: var(--bg);
         color: var(--text);
-        font-family: -apple-system, "PingFang SC", system-ui, sans-serif;
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", system-ui,
+          sans-serif;
         font-size: 13px;
-        overflow-y: auto;
+        line-height: 1.45;
+        display: flex;
+        -webkit-font-smoothing: antialiased;
       }
 
-      header {
-        padding: 18px 22px 6px;
+      /* ── Sidebar ────────────────────────────────────────────────────── */
+      aside.sidebar {
+        width: 212px;
+        flex-shrink: 0;
+        background: var(--sidebar);
+        border-right: 1px solid var(--line);
+        display: flex;
+        flex-direction: column;
+        padding: 18px 12px 14px;
+        user-select: none;
+        -webkit-user-select: none;
       }
 
-      h1 {
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 4px 8px 16px;
+      }
+
+      .brand-mark {
+        width: 32px;
+        height: 32px;
+        border-radius: 9px;
+        background: linear-gradient(135deg, #7c5cff 0%, #c084fc 100%);
+        color: #fff;
+        display: grid;
+        place-items: center;
+        font-weight: 700;
+        font-size: 15px;
+        box-shadow: 0 4px 12px rgba(124, 92, 255, 0.3);
+        flex-shrink: 0;
+      }
+
+      .brand-text h1 {
         margin: 0;
-        font-size: 16px;
+        font-size: 14px;
+        font-weight: 650;
+        letter-spacing: -0.01em;
+      }
+
+      .brand-text span {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 11px;
+        color: var(--muted);
+        margin-top: 1px;
+      }
+
+      .dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--ok);
+        display: inline-block;
+      }
+
+      nav.nav {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        flex: 1;
+      }
+
+      .nav-item {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 8px 10px;
+        border-radius: var(--radius-sm);
+        border: none;
+        background: transparent;
+        color: var(--text-secondary);
+        font: inherit;
+        font-size: 13px;
+        font-weight: 500;
+        cursor: pointer;
+        text-align: left;
+        transition: background 0.14s ease, color 0.14s ease;
+      }
+
+      .nav-item svg {
+        width: 16px;
+        height: 16px;
+        flex-shrink: 0;
+        opacity: 0.78;
+      }
+
+      .nav-item:hover {
+        background: var(--line);
+        color: var(--text);
+      }
+
+      .nav-item.active {
+        background: var(--accent-soft);
+        color: var(--accent);
         font-weight: 600;
       }
 
-      header p {
-        margin: 6px 0 0;
+      .nav-item.active svg {
+        opacity: 1;
+      }
+
+      .sidebar-foot {
+        padding: 10px 8px 2px;
+        border-top: 1px solid var(--line);
+        font-size: 11px;
         color: var(--muted);
-        font-size: 12px;
-        line-height: 1.5;
+        line-height: 1.45;
       }
 
-      main {
-        padding: 12px 22px 24px;
-        display: flex;
+      /* ── Main Content ───────────────────────────────────────────────── */
+      .content {
+        flex: 1;
+        min-width: 0;
+        overflow-y: auto;
+        padding: 22px 26px 40px;
+      }
+
+      .tab-panel {
+        display: none;
+        max-width: 560px;
+        margin: 0 auto;
         flex-direction: column;
-        gap: 14px;
+        gap: 16px;
       }
 
-      section {
+      .tab-panel.active {
+        display: flex;
+      }
+
+      .panel-head {
+        margin-bottom: 2px;
+      }
+
+      .panel-head h2 {
+        margin: 0;
+        font-size: 18px;
+        font-weight: 650;
+        letter-spacing: -0.015em;
+      }
+
+      .panel-head p {
+        margin: 4px 0 0;
+        font-size: 12px;
+        color: var(--text-secondary);
+      }
+
+      .card {
         background: var(--card);
         border: 1px solid var(--line);
-        border-radius: 10px;
-        padding: 14px 16px;
+        border-radius: var(--radius);
+        padding: 16px 18px;
+        box-shadow: var(--shadow-sm);
       }
 
-      h2 {
-        margin: 0 0 4px;
-        font-size: 13px;
+      .card-title {
+        margin: 0 0 3px;
+        font-size: 13.5px;
         font-weight: 600;
       }
 
-      section > p {
-        margin: 0 0 10px;
-        color: var(--muted);
+      .card-desc {
+        margin: 0 0 12px;
         font-size: 11.5px;
+        color: var(--text-secondary);
         line-height: 1.5;
       }
 
-      .options {
+      /* ── Form Controls ──────────────────────────────────────────────── */
+      .row {
         display: flex;
-        flex-direction: column;
-        gap: 2px;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        padding: 9px 0;
+        border-top: 1px solid var(--line);
       }
 
-      label.option {
-        display: flex;
-        align-items: flex-start;
-        gap: 8px;
-        padding: 6px 8px;
-        border-radius: 7px;
-        cursor: pointer;
+      .row:first-of-type {
+        border-top: none;
+        padding-top: 2px;
       }
 
-      label.option:hover {
-        background: color-mix(in srgb, var(--accent) 8%, transparent);
+      .row:last-of-type {
+        padding-bottom: 2px;
       }
 
-      label.option input {
-        margin: 2px 0 0;
-        accent-color: var(--accent);
+      .row-label {
+        min-width: 0;
       }
 
-      .option .name {
+      .row-label .title {
         font-weight: 500;
+        font-size: 13px;
       }
 
-      .option .hint {
-        display: block;
-        color: var(--muted);
+      .row-label .sub {
         font-size: 11.5px;
-        margin-top: 1px;
+        color: var(--muted);
+        margin-top: 2px;
       }
 
       .field {
         display: flex;
         align-items: center;
-        justify-content: space-between;
         gap: 10px;
-        padding: 5px 0;
+        margin-top: 10px;
       }
 
       .field > span {
-        color: var(--muted);
+        width: 88px;
+        flex-shrink: 0;
+        font-size: 12px;
+        color: var(--text-secondary);
       }
 
       input[type="text"],
       input[type="number"],
       select {
-        min-width: 190px;
-        padding: 4px 6px;
-        border-radius: 6px;
-        border: 1px solid var(--line);
-        background: var(--bg);
+        flex: 1;
+        min-width: 0;
+        padding: 7px 10px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--line-strong);
+        background: var(--input-bg);
         color: var(--text);
         font: inherit;
+        font-size: 12.5px;
+        outline: none;
+        transition: border-color 0.14s ease, box-shadow 0.14s ease;
       }
 
-      .note {
-        margin: 10px 0 2px;
-        color: var(--muted);
-        font-size: 11.5px;
+      input[type="text"]:focus,
+      input[type="number"]:focus,
+      select:focus {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 3px var(--accent-ring);
       }
 
-      .bodies {
-        display: flex;
-        flex-direction: column;
-        gap: 2px;
-        margin-top: 6px;
-        max-height: 260px;
-        overflow-y: auto;
-      }
-
-      .body-row {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        padding: 4px 6px;
-        border-radius: 7px;
-        cursor: pointer;
-      }
-
-      .body-row:hover {
-        background: color-mix(in srgb, var(--accent) 8%, transparent);
-      }
-
-      .body-row input {
-        accent-color: var(--accent);
-      }
-
-      .body-row .thumb {
-        width: 40px;
-        height: 52px;
-        object-fit: contain;
-        object-position: top center;
-        flex: none;
-        border-radius: 4px;
-        background: color-mix(in srgb, var(--text) 6%, transparent);
-      }
-
-      .body-row .name {
+      input[readonly] {
+        opacity: 0.85;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
         font-size: 12px;
       }
 
-      button.test {
-        min-width: 190px;
-        padding: 4px 10px;
-        border-radius: 6px;
+      /* Segmented control */
+      .segmented {
+        display: inline-flex;
+        background: var(--input-bg);
         border: 1px solid var(--line);
-        background: var(--bg);
+        border-radius: 9px;
+        padding: 3px;
+        gap: 2px;
+      }
+
+      .segmented button {
+        border: none;
+        background: transparent;
+        color: var(--text-secondary);
+        font: inherit;
+        font-size: 12px;
+        font-weight: 500;
+        padding: 5px 12px;
+        border-radius: 6px;
+        cursor: pointer;
+        transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+      }
+
+      .segmented button:hover {
+        color: var(--text);
+      }
+
+      .segmented button.active {
+        background: var(--card);
+        color: var(--accent);
+        font-weight: 600;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+      }
+
+      /* Toggle switch */
+      .switch {
+        position: relative;
+        width: 38px;
+        height: 22px;
+        flex-shrink: 0;
+      }
+
+      .switch input {
+        opacity: 0;
+        width: 0;
+        height: 0;
+      }
+
+      .switch .track {
+        position: absolute;
+        inset: 0;
+        border-radius: 999px;
+        background: var(--line-strong);
+        cursor: pointer;
+        transition: background 0.18s ease;
+      }
+
+      .switch .track::after {
+        content: "";
+        position: absolute;
+        width: 18px;
+        height: 18px;
+        left: 2px;
+        top: 2px;
+        border-radius: 50%;
+        background: #fff;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+        transition: transform 0.18s ease;
+      }
+
+      .switch input:checked + .track {
+        background: var(--accent);
+      }
+
+      .switch input:checked + .track::after {
+        transform: translateX(16px);
+      }
+
+      /* Buttons */
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 6px 12px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--line-strong);
+        background: var(--card);
         color: var(--text);
         font: inherit;
+        font-size: 12px;
+        font-weight: 500;
         cursor: pointer;
+        transition: background 0.14s ease, border-color 0.14s ease;
+        white-space: nowrap;
       }
 
-      footer {
-        padding: 0 22px 20px;
+      .btn:hover {
+        background: var(--card-hover);
+        border-color: var(--accent);
+      }
+
+      .btn-primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #fff;
+      }
+
+      .btn-primary:hover {
+        background: var(--accent);
+        opacity: 0.92;
+      }
+
+      .btn-danger {
+        color: var(--danger);
+      }
+
+      .btn-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 10px;
+      }
+
+      /* Lists & grids */
+      .list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin-top: 10px;
+        max-height: 220px;
+        overflow-y: auto;
+      }
+
+      .list-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 8px 10px;
+        border-radius: var(--radius-sm);
+        background: var(--input-bg);
+        border: 1px solid var(--line);
+      }
+
+      .list-item .meta {
+        min-width: 0;
+        flex: 1;
+      }
+
+      .list-item .meta .primary {
+        font-size: 12.5px;
+        font-weight: 500;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .list-item .meta .secondary {
+        font-size: 11px;
         color: var(--muted);
-        font-size: 11.5px;
-        min-height: 16px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        margin-top: 1px;
       }
 
-      footer.saved {
+      .badge {
+        display: inline-block;
+        padding: 1px 6px;
+        border-radius: 999px;
+        font-size: 10.5px;
+        font-weight: 600;
+        background: var(--accent-soft);
         color: var(--accent);
+        margin-left: 6px;
+        vertical-align: middle;
+      }
+
+      .bodies-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+        margin-top: 10px;
+        max-height: 210px;
+        overflow-y: auto;
+        padding-right: 2px;
+      }
+
+      .body-card {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 8px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--line);
+        background: var(--input-bg);
+        cursor: pointer;
+        transition: border-color 0.14s ease;
+      }
+
+      .body-card:hover {
+        border-color: var(--accent);
+      }
+
+      .body-card input {
+        accent-color: var(--accent);
+        margin: 0;
+      }
+
+      .thumb {
+        width: 34px;
+        height: 44px;
+        border-radius: 5px;
+        background: var(--card);
+        flex-shrink: 0;
+      }
+
+      .body-card .name {
+        font-size: 11.5px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .empty {
+        font-size: 12px;
+        color: var(--muted);
+        padding: 10px 4px;
+        margin: 0;
+      }
+
+      .focus-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 12px 14px;
+        border-radius: 10px;
+        background: var(--accent-soft);
+        border: 1px solid var(--accent-ring);
+        margin-bottom: 10px;
+      }
+
+      .focus-banner .time {
+        font-size: 20px;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        color: var(--accent);
+      }
+
+      .hidden {
+        display: none !important;
+      }
+
+      /* Floating saved toast */
+      .toast {
+        position: fixed;
+        right: 20px;
+        bottom: 18px;
+        padding: 7px 14px;
+        border-radius: 999px;
+        background: var(--text);
+        color: var(--bg);
+        font-size: 12px;
+        font-weight: 500;
+        opacity: 0;
+        transform: translateY(8px);
+        pointer-events: none;
+        transition: opacity 0.2s ease, transform 0.2s ease;
+        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.2);
+      }
+
+      .toast.show {
+        opacity: 1;
+        transform: translateY(0);
+      }
+
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11.5px;
+        padding: 1px 5px;
+        border-radius: 4px;
+        background: var(--input-bg);
+        border: 1px solid var(--line);
       }
     </style>
   </head>
   <body>
-    <header>
-      <h1>Asumi Agent 设置</h1>
-      <p>
-        这里只放桌面侧的设置。模型、人格、Skill 属于引擎，请在主界面的设置里改。
-      </p>
-    </header>
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">あ</div>
+        <div class="brand-text">
+          <h1>Asumi Desktop</h1>
+          <span><i class="dot"></i>MCP 已就绪</span>
+        </div>
+      </div>
 
-    <main>
-      <section>
-        <h2>出现模组</h2>
-        <p>あすみ 登场与退场的方式。</p>
-        <div class="options" id="appearance"></div>
-      </section>
+      <nav class="nav" id="nav">
+        <button class="nav-item active" data-tab="appearance">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="8" r="4" />
+            <path d="M5 20a7 7 0 0 1 14 0" />
+          </svg>
+          外观与立绘
+        </button>
+        <button class="nav-item" data-tab="companion">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 21s-7-4.5-7-10a4 4 0 0 1 7-2.5A4 4 0 0 1 19 11c0 5.5-7 10-7 10z" />
+          </svg>
+          陪伴与专注
+        </button>
+        <button class="nav-item" data-tab="voice">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z" />
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+            <line x1="12" y1="19" x2="12" y2="22" />
+          </svg>
+          语音与音频
+        </button>
+        <button class="nav-item" data-tab="mcp">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="4" width="18" height="6" rx="2" />
+            <rect x="3" y="14" width="18" height="6" rx="2" />
+            <circle cx="7" cy="7" r="1" fill="currentColor" />
+            <circle cx="7" cy="17" r="1" fill="currentColor" />
+          </svg>
+          MCP 与连接
+        </button>
+        <button class="nav-item" data-tab="tools">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polyline points="4 17 10 11 4 5" />
+            <line x1="12" y1="19" x2="20" y2="19" />
+          </svg>
+          效率工具
+        </button>
+        <button class="nav-item" data-tab="skills">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polygon points="12 2 15 9 22 9.5 16.5 14 18 21 12 17.5 6 21 7.5 14 2 9.5 9 9" />
+          </svg>
+          Skills 扩展
+        </button>
+      </nav>
 
-      <section>
-        <h2>出现方式</h2>
-        <p>她平时在不在屏幕上，以及说完话之后是否收回。</p>
-        <div class="options" id="presence"></div>
-      </section>
+      <div class="sidebar-foot">
+        独立桌宠伴侣 · 适配 DeepSeek Harness Uncensored
+      </div>
+    </aside>
 
-      <section>
-        <h2>桌宠形态</h2>
-        <p>SD 贴纸，或游戏立绘（只露上半身）。两种形态共用「出现模组」。</p>
-        <div class="options" id="petForm"></div>
+    <main class="content">
+      <!-- 1. 外观与立绘 -->
+      <div class="tab-panel active" data-panel="appearance">
+        <div class="panel-head">
+          <h2>外观与立绘</h2>
+          <p>选择桌宠形态、分层立绘资源与默认停靠位置。</p>
+        </div>
 
-        <div id="tachieFields">
-          <div class="field">
-            <span>立绘素材目录</span>
-            <input id="spriteRoot" type="text" placeholder="留空 = 仓库的 assets/" />
+        <div class="card">
+          <div class="row">
+            <div class="row-label">
+              <div class="title">桌宠形态</div>
+              <div class="sub">SD 贴纸轻量可爱；游戏立绘支持呼吸感、脸红与 20 种差分表情</div>
+            </div>
+            <div class="segmented" id="petFormSeg"></div>
           </div>
-          <p class="note">分辨率包（列表缩略图取自 fa 半身包，它本身不出现在这里）</p>
-          <div class="options" id="spritePack"></div>
-          <p class="note">加载方式</p>
-          <div class="options" id="spriteMode"></div>
-          <p class="note">身体（a 配 a、b 配 b，不会交叉）</p>
-          <div class="bodies" id="spriteBodies"></div>
-          <div class="field">
-            <span>　</span>
-            <button id="testSprite" type="button" class="test">测试立绘</button>
+
+          <div id="tachieBlock">
+            <div class="field">
+              <span>素材目录</span>
+              <input id="spriteRoot" type="text" placeholder="留空使用 <repo>/assets（可填解包 imgs 目录）" />
+            </div>
+            <div class="row" style="margin-top: 8px">
+              <div class="row-label">
+                <div class="title">分辨率包</div>
+                <div class="sub">z1 清晰度与内存最均衡</div>
+              </div>
+              <div class="segmented" id="spritePackSeg"></div>
+            </div>
+            <div class="row">
+              <div class="row-label">
+                <div class="title">身体抽取</div>
+                <div class="sub">随机模式会在每次开口时自动换装</div>
+              </div>
+              <div class="segmented" id="spriteModeSeg"></div>
+            </div>
+            <div class="bodies-grid" id="spriteBodies"></div>
+            <div class="btn-row">
+              <button id="testSprite" type="button" class="btn btn-primary">测试立绘</button>
+            </div>
           </div>
         </div>
-      </section>
 
-      <section>
-        <h2>语音</h2>
-        <p>
-          あすみ 只说日语：台词里的日语行会被朗读，中文行不发声。模型是单独仓库里的
-          本地服务，这里指定它在哪；服务没应答就不出声，不会切换到别的嗓音。
-          选「手动启动」时应用只负责连接，只需填服务地址。
-        </p>
-        <div class="options" id="voiceBackend"></div>
+        <div class="card">
+          <div class="card-title">字幕样式（思源黑体 B + Fontworks 日文字体）</div>
+          <p class="card-desc">中文行内置思源黑体 Bold，日文行优先匹配本机 Skip（スキップ）并内置同厂 Fontworks Klee One；可自定义底部背景颜色与不透明度。</p>
+          <div class="field" style="margin-top: 4px">
+            <span>背景颜色</span>
+            <input
+              id="captionBgColor"
+              type="color"
+              style="width: 44px; height: 30px; padding: 2px; flex: 0 0 auto; cursor: pointer"
+            />
+            <div class="btn-row" style="margin-top: 0; gap: 6px" id="captionPresets">
+              <button type="button" class="btn" data-color="#180c2e">深紫</button>
+              <button type="button" class="btn" data-color="#0e0e14">玄黑</button>
+              <button type="button" class="btn" data-color="#0f1b33">夜蓝</button>
+              <button type="button" class="btn" data-color="#2c1422">樱褐</button>
+              <button type="button" class="btn" data-color="#232530">柔灰</button>
+            </div>
+          </div>
+          <div class="field">
+            <span>不透明度</span>
+            <input
+              id="captionBgOpacity"
+              type="range"
+              min="0"
+              max="1"
+              step="0.02"
+              style="flex: 1; accent-color: var(--accent)"
+            />
+            <span id="captionOpacityText" style="width: 42px; text-align: right">76%</span>
+          </div>
+        </div>
 
-        <div class="field" id="ttsRepoField">
-          <span>语音仓库</span>
-          <input id="ttsRepo" type="text" placeholder="/path/to/Asumi-TTS" />
+        <div class="card">
+          <div class="card-title">位置与停靠</div>
+          <p class="card-desc">按住左键拖拽可移动あすみ；单击可轻触互动，双击可打断朗读或唤起 DSH。</p>
+          <div class="btn-row">
+            <button id="setDefaultPos" type="button" class="btn">将当前位置设为默认</button>
+            <button id="returnDefault" type="button" class="btn">回到默认位置</button>
+          </div>
         </div>
-        <div class="field">
-          <span>服务地址</span>
-          <input id="ttsUrl" type="text" placeholder="http://127.0.0.1:8077" />
-        </div>
-        <div class="field" id="ttsPythonField">
-          <span>Python 路径</span>
-          <input id="ttsPython" type="text" placeholder="python3" />
-        </div>
-        <div class="field">
-          <span>语速</span>
-          <input id="ttsLength" type="number" step="0.05" min="0.5" max="2" />
-        </div>
-        <div class="options" id="ttsLazyStart"></div>
+      </div>
 
-        <p class="note">系统语音（后端选「系统语音」时使用；留空表示按文本语言自动选）</p>
-        <div class="field">
-          <span>统一使用</span>
-          <select id="voice"></select>
+      <!-- 2. 陪伴与专注 -->
+      <div class="tab-panel" data-panel="companion">
+        <div class="panel-head">
+          <h2>陪伴与专注</h2>
+          <p>调整存在方式、出现动画、本地提醒与番茄钟专注模式。</p>
         </div>
-        <div class="field">
-          <span>日语（假名）</span>
-          <select id="voiceJa"></select>
-        </div>
-        <div class="field">
-          <span>中文（汉字）</span>
-          <select id="voiceZh"></select>
-        </div>
-        <div class="field">
-          <span>其它语言</span>
-          <select id="voiceEn"></select>
-        </div>
-      </section>
 
-      <section>
-        <h2>交互</h2>
-        <div class="options" id="interaction"></div>
-      </section>
+        <div class="card">
+          <div class="card-title">番茄钟 · 专注陪伴</div>
+          <p class="card-desc">开启后あすみ会切到认真模式陪你倒计时，结束时弹出桌面通知夸奖先輩。</p>
+          <div id="focusBanner" class="focus-banner hidden">
+            <div>
+              <div style="font-weight: 600" id="focusLabel">专注时间</div>
+              <div style="font-size: 11.5px; color: var(--text-secondary)">正在陪先輩一起专注中…</div>
+            </div>
+            <div class="time" id="focusRemain">25:00</div>
+          </div>
+          <div class="btn-row">
+            <button id="startFocus25" type="button" class="btn btn-primary">开始 25 分钟番茄钟</button>
+            <button id="startFocus45" type="button" class="btn">开始 45 分钟深度专注</button>
+            <button id="stopFocus" type="button" class="btn btn-danger hidden">结束专注</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="row">
+            <div class="row-label">
+              <div class="title">人格模式</div>
+              <div class="sub">平时是温柔怕生的「錦 あすみ」；切换「雪景シキ」体验直播间元气反差</div>
+            </div>
+            <div class="segmented" id="personaModeSeg"></div>
+          </div>
+          <div class="row">
+            <div class="row-label">
+              <div class="title">存在方式</div>
+              <div class="sub">透明模式下只在说话或互动时短暂现身</div>
+            </div>
+            <div class="segmented" id="presenceSeg"></div>
+          </div>
+          <div class="row">
+            <div class="row-label">
+              <div class="title">出现模组</div>
+              <div class="sub">透明模式下的登场与退场动画</div>
+            </div>
+            <div class="segmented" id="appearanceSeg"></div>
+          </div>
+          <div class="row">
+            <div class="row-label">
+              <div class="title">窗口置顶</div>
+              <div class="sub">始终浮在其他窗口之上</div>
+            </div>
+            <label class="switch"><input id="onTop" type="checkbox" /><span class="track"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-label">
+              <div class="title">跨桌面显示</div>
+              <div class="sub">切换 macOS Space 时跟随出现</div>
+            </div>
+            <label class="switch"><input id="allSpaces" type="checkbox" /><span class="track"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-label">
+              <div class="title">点击穿透</div>
+              <div class="sub">透明背景穿透点击，仅角色身上可右键与拖拽</div>
+            </div>
+            <label class="switch"><input id="clickThrough" type="checkbox" /><span class="track"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-label">
+              <div class="title">锁定位置</div>
+              <div class="sub">防止误拖移动桌宠</div>
+            </div>
+            <label class="switch"><input id="noMove" type="checkbox" /><span class="track"></span></label>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="row">
+            <div class="row-label">
+              <div class="title">时段问候与久坐提醒</div>
+              <div class="sub">零 Token 本地心跳：启动问候、每小时提醒喝水与深夜早睡提醒</div>
+            </div>
+            <label class="switch"><input id="companionReminders" type="checkbox" /><span class="track"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-label">
+              <div class="title">拖拽文件后自动复制整理指令</div>
+              <div class="sub">将文件拖给あすみ后自动复制提示词，到 DSH 直接 ⌘V 即可开始整理</div>
+            </div>
+            <label class="switch"><input id="inboxAutoCopy" type="checkbox" /><span class="track"></span></label>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3. 语音与音频 -->
+      <div class="tab-panel" data-panel="voice">
+        <div class="panel-head">
+          <h2>语音与音频</h2>
+          <p>配置 Style-Bert-VITS2 角色语音与本地 BGM / 音效素材。</p>
+        </div>
+
+        <div class="card">
+          <div class="row">
+            <div class="row-label">
+              <div class="title">语音引擎</div>
+              <div class="sub">克隆语音仅朗读日语行；服务无应答时保持静默</div>
+            </div>
+            <div class="segmented" id="voiceBackendSeg"></div>
+          </div>
+
+          <div id="asumiTtsFields">
+            <div class="row">
+              <div class="row-label">
+                <div class="title">懒启动服务</div>
+                <div class="sub">首次说日语时自动拉起本地 uvicorn 服务</div>
+              </div>
+              <label class="switch"><input id="ttsLazyStart" type="checkbox" /><span class="track"></span></label>
+            </div>
+            <div class="field" id="ttsRepoField">
+              <span>语音仓库</span>
+              <input id="ttsRepo" type="text" placeholder="/path/to/Asumi-TTS" />
+            </div>
+            <div class="field">
+              <span>服务地址</span>
+              <input id="ttsUrl" type="text" placeholder="http://127.0.0.1:8077" />
+            </div>
+            <div class="field" id="ttsPythonField">
+              <span>Python 路径</span>
+              <input id="ttsPython" type="text" placeholder="python3" />
+            </div>
+            <div class="field">
+              <span>语速倍率</span>
+              <input id="ttsLength" type="number" step="0.05" min="0.5" max="2" />
+            </div>
+          </div>
+
+          <div id="systemVoiceFields">
+            <div class="field">
+              <span>统一嗓音</span>
+              <select id="voice"></select>
+            </div>
+            <div class="field">
+              <span>日语嗓音</span>
+              <select id="voiceJa"></select>
+            </div>
+            <div class="field">
+              <span>中文嗓音</span>
+              <select id="voiceZh"></select>
+            </div>
+            <div class="field">
+              <span>其他语言</span>
+              <select id="voiceEn"></select>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">本地音频素材（BGM / 音效）</div>
+          <p class="card-desc">放入 mp3 / wav / m4a / flac 等素材，可通过托盘、专注模式或 MCP 播放。</p>
+          <div class="field">
+            <span>音频目录</span>
+            <input id="audioDir" type="text" placeholder="留空使用 <repo>/assets/audio" />
+          </div>
+          <div class="field">
+            <span>默认音量</span>
+            <input id="audioVolume" type="number" step="0.05" min="0.05" max="2" />
+          </div>
+          <div class="btn-row">
+            <button id="refreshAudio" type="button" class="btn">刷新曲目</button>
+            <button id="stopAudio" type="button" class="btn btn-danger">停止播放</button>
+          </div>
+          <div class="list" id="audioList"></div>
+        </div>
+      </div>
+
+      <!-- 4. MCP 与连接 -->
+      <div class="tab-panel" data-panel="mcp">
+        <div class="panel-head">
+          <h2>MCP 与连接</h2>
+          <p>通过标准 Streamable HTTP MCP 接入官方 DeepSeek Harness 或其他 Agent。</p>
+        </div>
+
+        <div class="card">
+          <div class="field" style="margin-top: 0">
+            <span>MCP 地址</span>
+            <input id="mcpUrl" type="text" readonly />
+            <button id="copyMcpUrl" type="button" class="btn">复制</button>
+          </div>
+          <div class="field">
+            <span>监听端口</span>
+            <input id="mcpPort" type="number" min="1024" max="65535" step="1" />
+          </div>
+          <div class="field">
+            <span>触发的工作台</span>
+            <select id="dshApp"></select>
+          </div>
+          <div class="row" style="margin-top: 10px">
+            <div class="row-label">
+              <div class="title">强制出声</div>
+              <div class="sub">打开后即使长回复也允许调用语音播报（替代原 /asumi 指令）</div>
+            </div>
+            <label class="switch"><input id="forceSpeak" type="checkbox" /><span class="track"></span></label>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">外部 Hook 入口</div>
+          <p class="card-desc" style="margin-bottom: 0">
+            除 MCP 外，本服务还提供 <code>POST /event</code>（支持 <code>pet-state</code> /
+            <code>pet-mode</code> / <code>notify</code> / <code>say</code> / <code>audio</code>）与
+            <code>GET /health</code>，可用于 DSH 外部 Hook 联动思考表情。
+          </p>
+        </div>
+      </div>
+
+      <!-- 5. 效率工具 -->
+      <div class="tab-panel" data-panel="tools">
+        <div class="panel-head">
+          <h2>效率工具</h2>
+          <p>配置白名单快捷指令、脚本与定期汇总的信息源。</p>
+        </div>
+
+        <div class="card">
+          <div class="card-title">快捷指令与脚本白名单</div>
+          <p class="card-desc">只有在此勾选或添加的命令才允许あすみ通过 <code>asumi_run</code> 执行。</p>
+          <div class="btn-row" style="margin-top: 0">
+            <button id="refreshShortcuts" type="button" class="btn">刷新 macOS 快捷指令</button>
+          </div>
+          <div class="list" id="shortcutsList"></div>
+
+          <div class="field" style="margin-top: 14px">
+            <span>添加脚本</span>
+            <input id="scriptPath" type="text" placeholder="/path/to/script.sh" />
+            <button id="addScript" type="button" class="btn btn-primary">添加</button>
+          </div>
+          <div class="list" id="scriptsList"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">信息源订阅（定期汇总）</div>
+          <p class="card-desc">配置网站、RSS 或社交媒体，供 <code>asumi-digest</code> Skill 抓取汇总。</p>
+          <div class="field" style="margin-top: 0">
+            <span>名称</span>
+            <input id="feedName" type="text" placeholder="如：Hacker News" />
+          </div>
+          <div class="field">
+            <span>地址</span>
+            <input id="feedUrl" type="text" placeholder="https://news.ycombinator.com" />
+          </div>
+          <div class="field">
+            <span>关注重点</span>
+            <input id="feedNote" type="text" placeholder="（可选）如：AI Agent 与 Rust" />
+          </div>
+          <div class="btn-row">
+            <button id="addFeed" type="button" class="btn btn-primary">添加信息源</button>
+          </div>
+          <div class="list" id="feedsList"></div>
+        </div>
+      </div>
+
+      <!-- 6. Skills 扩展 -->
+      <div class="tab-panel" data-panel="skills">
+        <div class="panel-head">
+          <h2>Skills 扩展</h2>
+          <p>自动发现 <code>~/.dsh-uncensored/skills/</code>、<code>~/.dsh/skills/</code> 与 <code>~/.agents/skills/</code> 中的内置及第三方 Skill。</p>
+        </div>
+
+        <div class="card">
+          <div class="btn-row" style="margin-top: 0">
+            <button id="openSkillsDir" type="button" class="btn btn-primary">在 Finder 中打开 Skills 目录</button>
+            <button id="refreshSkills" type="button" class="btn">刷新列表</button>
+          </div>
+          <div class="list" id="skillsList" style="max-height: 360px"></div>
+        </div>
+      </div>
     </main>
 
-    <footer id="status"></footer>
+    <div class="toast" id="toast">已保存</div>
 
     <script>
-      const invoke = window.asumi.invoke
+      const invoke = (cmd, args) => window.asumi.invoke(cmd, args)
+      const toastEl = document.getElementById('toast')
+      let toastTimer = null
 
-      const APPEARANCE_HINTS = {
-        fade: '原地淡入淡出。',
-        'peek-bottom': '从屏幕右下角探头，说完收回。'
+      function showToast(msg = '已保存') {
+        toastEl.textContent = msg
+        toastEl.classList.add('show')
+        clearTimeout(toastTimer)
+        toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1600)
       }
 
-      const PRESENCE_HINTS = {
-        always: '一直留在屏幕上。',
-        ghost: '平时隐藏，开口时按上面的模组出现，5 秒后收回。',
-        hidden: '从桌面消失，只留菜单栏。'
-      }
-
-      const APPEARANCE_NAMES = {
-        fade: '淡入淡出',
-        'peek-bottom': '右下角探头'
-      }
-
-      const VOICE_BACKEND_NAMES = {
-        asumi: '亜澄模型',
-        system: '系统语音'
-      }
-
-      const VOICE_BACKEND_HINTS = {
-        asumi: '台词里的日语行交给训练好的声音朗读。',
-        system: '用 macOS 自带嗓音朗读所有语言。'
-      }
-
-      const PRESENCE_NAMES = {
-        always: '常驻',
-        ghost: '透明',
-        hidden: '隐藏'
-      }
-
-      const PET_FORM_NAMES = {
-        sd: 'SD 贴纸',
-        tachie: '游戏立绘'
-      }
-
-      const PET_FORM_HINTS = {
-        sd: '当前这张 Q 版贴纸。',
-        tachie: '按 pos 拼接的游戏立绘，只露上半身。'
-      }
-
-      const SPRITE_PACK_NAMES = {
-        no: 'no · 原始',
-        z1: 'z1 · 1.7×',
-        z2: 'z2 · 2.5×'
-      }
-
-      const SPRITE_PACK_HINTS = {
-        no: '最小，原尺寸。',
-        z1: '放大 1.7 倍。',
-        z2: '放大 2.5 倍，最大最清晰。'
-      }
-
-      const SPRITE_MODE_NAMES = {
-        fixed: '固定一具',
-        subset: '从勾选的里随机',
-        all: '全部随机'
-      }
-
-      const SPRITE_MODE_HINTS = {
-        fixed: '每次开口都用你选的那具。',
-        subset: '每次开口从你勾选的那几具里随机。',
-        all: '每次开口从全部身体里随机。'
-      }
+      // Sidebar tab switching
+      document.querySelectorAll('.nav-item').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const tab = btn.dataset.tab
+          document.querySelectorAll('.nav-item').forEach((b) => b.classList.toggle('active', b === btn))
+          document
+            .querySelectorAll('.tab-panel')
+            .forEach((p) => p.classList.toggle('active', p.dataset.panel === tab))
+        })
+      })
 
       let state = null
       let options = null
       let catalog = null
       const drawn = new Set()
-      const status = document.getElementById('status')
 
-      function radioGroup(container, values, current, names, hints, onPick) {
+      function renderSegmented(container, items, labels, current, onPick) {
         container.replaceChildren()
-        for (const value of values) {
-          const label = document.createElement('label')
-          label.className = 'option'
-
-          const input = document.createElement('input')
-          input.type = 'radio'
-          input.name = container.id
-          input.value = value
-          input.checked = value === current
-          input.addEventListener('change', () => {
-            if (input.checked) onPick(value)
-          })
-
-          const text = document.createElement('div')
-          const name = document.createElement('span')
-          name.className = 'name'
-          name.textContent = names[value] || value
-          text.append(name)
-          if (hints[value]) {
-            const hint = document.createElement('span')
-            hint.className = 'hint'
-            hint.textContent = hints[value]
-            text.append(hint)
-          }
-
-          label.append(input, text)
-          container.append(label)
+        for (const value of items) {
+          const btn = document.createElement('button')
+          btn.type = 'button'
+          btn.textContent = labels[value] || value
+          if (value === current) btn.classList.add('active')
+          btn.addEventListener('click', () => onPick(value))
+          container.append(btn)
         }
       }
 
-      function fillVoices(select, current) {
+      function populateVoices(select, value, voices) {
         select.replaceChildren()
-        const auto = document.createElement('option')
-        auto.value = ''
-        auto.textContent = '按语言自动'
-        select.append(auto)
-        for (const voice of options.voices) {
-          const option = document.createElement('option')
-          option.value = voice
-          option.textContent = voice
-          select.append(option)
+        const empty = document.createElement('option')
+        empty.value = ''
+        empty.textContent = '（自动）'
+        select.append(empty)
+        for (const v of voices || []) {
+          const opt = document.createElement('option')
+          opt.value = v.name
+          opt.textContent = `${v.name} (${v.locale})`
+          select.append(opt)
         }
-        // A configured voice the machine does not have still has to show, or
-        // saving would silently change it.
-        if (current && !options.voices.includes(current)) {
-          const missing = document.createElement('option')
-          missing.value = current
-          missing.textContent = current + '（未安裝）'
-          select.append(missing)
-        }
-        select.value = current || ''
+        select.value = value || ''
       }
 
       function render() {
-        radioGroup(
-          document.getElementById('appearance'),
-          options.appearances,
-          state.appearance,
-          APPEARANCE_NAMES,
-          APPEARANCE_HINTS,
-          (value) => update({ appearance: value })
-        )
-        radioGroup(
-          document.getElementById('presence'),
-          options.presences,
-          state.presence,
-          PRESENCE_NAMES,
-          PRESENCE_HINTS,
-          (value) => update({ presence: value })
-        )
-        radioGroup(
-          document.getElementById('petForm'),
+        if (!state || !options) return
+
+        renderSegmented(
+          document.getElementById('petFormSeg'),
           options.petForms,
+          { sd: 'SD 贴纸', tachie: '游戏立绘' },
           state.petForm,
-          PET_FORM_NAMES,
-          PET_FORM_HINTS,
-          (value) => update({ petForm: value })
+          (v) => update({ petForm: v })
         )
-        radioGroup(
-          document.getElementById('spritePack'),
+        document.getElementById('tachieBlock').classList.toggle('hidden', state.petForm !== 'tachie')
+        document.getElementById('spriteRoot').value = state.spriteRoot || ''
+
+        renderSegmented(
+          document.getElementById('spritePackSeg'),
           options.spritePacks,
+          { no: '原图 no', z1: '高清 z1', z2: '特写 z2' },
           state.spritePack,
-          SPRITE_PACK_NAMES,
-          SPRITE_PACK_HINTS,
-          (value) => update({ spritePack: value })
+          (v) => update({ spritePack: v })
         )
-        radioGroup(
-          document.getElementById('spriteMode'),
+        renderSegmented(
+          document.getElementById('spriteModeSeg'),
           options.spriteModes,
+          { all: '全部随机', subset: '子集随机', fixed: '固定' },
           state.spriteMode,
-          SPRITE_MODE_NAMES,
-          SPRITE_MODE_HINTS,
-          (value) => update({ spriteMode: value })
-        )
-        radioGroup(
-          document.getElementById('interaction'),
-          ['true', 'false'],
-          String(state.clickThrough),
-          { true: '点击穿透', false: '可交互' },
-          {
-            true: '鼠标点不到她，点击会落到后面的窗口。',
-            false: '她可以接收点击 —— 打开后才能拖文件给她。'
-          },
-          (value) => update({ clickThrough: value === 'true' })
+          (v) => update({ spriteMode: v })
         )
 
-        radioGroup(
-          document.getElementById('voiceBackend'),
+        renderSegmented(
+          document.getElementById('personaModeSeg'),
+          options.personaModes || ['asumi', 'shiki'],
+          { asumi: '錦 あすみ', shiki: '雪景シキ' },
+          state.personaMode || 'asumi',
+          (v) => update({ personaMode: v })
+        )
+        renderSegmented(
+          document.getElementById('presenceSeg'),
+          options.presences,
+          { always: '常驻', ghost: '透明', hidden: '隐藏' },
+          state.presence,
+          (v) => update({ presence: v })
+        )
+        renderSegmented(
+          document.getElementById('appearanceSeg'),
+          options.appearances,
+          { fade: '淡入淡出', 'peek-bottom': '右下探头' },
+          state.appearance,
+          (v) => update({ appearance: v })
+        )
+
+        document.getElementById('onTop').checked = !!state.onTop
+        document.getElementById('allSpaces').checked = !!state.allSpaces
+        document.getElementById('clickThrough').checked = !!state.clickThrough
+        document.getElementById('noMove').checked = !!state.noMove
+        document.getElementById('companionReminders').checked = state.companionReminders !== false
+        document.getElementById('inboxAutoCopy').checked = state.inboxAutoCopy !== false
+        document.getElementById('forceSpeak').checked = !!state.forceSpeak
+
+        renderSegmented(
+          document.getElementById('voiceBackendSeg'),
           options.voiceBackends,
+          { asumi: '克隆语音', system: '系统语音' },
           state.voiceBackend,
-          VOICE_BACKEND_NAMES,
-          VOICE_BACKEND_HINTS,
-          (value) => update({ voiceBackend: value })
+          (v) => update({ voiceBackend: v })
         )
-        radioGroup(
-          document.getElementById('ttsLazyStart'),
-          ['true', 'false'],
-          String(state.ttsLazyStart),
-          { true: '懒启动', false: '手动启动' },
-          {
-            true: '第一次说日语时自动把服务拉起来（首次要等模型加载）。',
-            false: '服务由你自己启动，应用只负责连接。'
-          },
-          (value) => update({ ttsLazyStart: value === 'true' })
-        )
+        const isAsumiVoice = state.voiceBackend === 'asumi'
+        document.getElementById('asumiTtsFields').classList.toggle('hidden', !isAsumiVoice)
+        document.getElementById('systemVoiceFields').classList.toggle('hidden', isAsumiVoice)
+        document.getElementById('ttsLazyStart').checked = !!state.ttsLazyStart
+        document.getElementById('ttsRepoField').classList.toggle('hidden', !state.ttsLazyStart)
+        document.getElementById('ttsPythonField').classList.toggle('hidden', !state.ttsLazyStart)
+        document.getElementById('ttsRepo').value = state.ttsRepo || ''
+        document.getElementById('ttsUrl').value = state.ttsUrl || ''
+        document.getElementById('ttsPython').value = state.ttsPython || ''
+        document.getElementById('ttsLength').value = state.ttsLength ?? 1.0
 
-        setValue('ttsRepo', state.ttsRepo)
-        setValue('ttsUrl', state.ttsUrl)
-        setValue('ttsPython', state.ttsPython)
-        setValue('ttsLength', state.ttsLength)
-        setValue('spriteRoot', state.spriteRoot)
+        populateVoices(document.getElementById('voice'), state.voice, options.voices)
+        populateVoices(document.getElementById('voiceJa'), state.voiceJa, options.voices)
+        populateVoices(document.getElementById('voiceZh'), state.voiceZh, options.voices)
+        populateVoices(document.getElementById('voiceEn'), state.voiceEn, options.voices)
 
-        // Manual start: the shell only connects, so where the repository lives
-        // and which interpreter would launch it are not part of the setup.
-        const manual = !state.ttsLazyStart
-        document.getElementById('ttsRepoField').style.display = manual ? 'none' : ''
-        document.getElementById('ttsPythonField').style.display = manual ? 'none' : ''
+        document.getElementById('audioDir').value = state.audioDir || ''
+        document.getElementById('audioVolume').value = state.audioVolume ?? 0.8
+        document.getElementById('mcpPort').value = state.mcpPort || 3099
+        document.getElementById('captionBgColor').value = state.captionBgColor || '#180c2e'
+        const capOpacity = state.captionBgOpacity ?? 0.76
+        document.getElementById('captionBgOpacity').value = capOpacity
+        document.getElementById('captionOpacityText').textContent = `${Math.round(capOpacity * 100)}%`
 
-        document.getElementById('tachieFields').style.display =
-          state.petForm === 'tachie' ? '' : 'none'
+        const dshSelect = document.getElementById('dshApp')
+        dshSelect.replaceChildren()
+        const harnesses = (options.harnesses && options.harnesses.length > 0)
+          ? options.harnesses
+          : ['DeepSeek Harness Uncensored', 'DeepSeek Harness']
+        for (const name of harnesses) {
+          const opt = document.createElement('option')
+          opt.value = name
+          opt.textContent = name
+          dshSelect.append(opt)
+        }
+        if (state.dshApp && !harnesses.includes(state.dshApp)) {
+          const opt = document.createElement('option')
+          opt.value = state.dshApp
+          opt.textContent = `${state.dshApp}（未检测到）`
+          dshSelect.append(opt)
+        }
+        dshSelect.value = state.dshApp || harnesses[0]
+
         renderBodies()
-
-        fillVoices(document.getElementById('voice'), state.voice)
-        fillVoices(document.getElementById('voiceJa'), state.voiceJa)
-        fillVoices(document.getElementById('voiceZh'), state.voiceZh)
-        fillVoices(document.getElementById('voiceEn'), state.voiceEn)
+        renderScripts()
+        renderFeeds()
       }
 
-      /** Write a value into a field without clobbering what is being typed. */
-      function setValue(id, value) {
-        const element = document.getElementById(id)
-        if (document.activeElement === element) return
-        element.value = value ?? ''
-      }
-
-      /** The preview pack: `fa` is the bust crop, small enough for a list row. */
+      // ── Sprite thumbnails ───────────────────────────────────────────
       function previewPack() {
         if (!catalog || !catalog.packs) return null
-        const names = Object.keys(catalog.packs)
-        return catalog.packs.fa || catalog.packs[names[0]] || null
+        return catalog.packs.fa || catalog.packs.no || catalog.packs.z1 || catalog.packs.z2 || null
       }
 
-      function layerUrl(packName, name) {
-        const root = String(catalog.root || '').replace(/\/+$/, '')
-        return window.asumi.convertFileSrc(root + '/' + packName + '/' + name + '.png')
+      function previewPackName() {
+        if (!catalog || !catalog.packs) return ''
+        for (const name of ['fa', 'no', 'z1', 'z2']) {
+          if (catalog.packs[name]) return name
+        }
+        return ''
       }
 
-      function loadArt(url) {
+      function loadImage(url) {
         return new Promise((resolve, reject) => {
-          const image = new Image()
-          image.onload = () => resolve(image)
-          image.onerror = reject
-          image.src = url
+          const img = new Image()
+          img.onload = () => resolve(img)
+          img.onerror = reject
+          img.src = url
         })
       }
 
-      /**
-       * Composite one body with the default face into a thumbnail canvas.
-       * Drawn, never exported: the layers come from the asset protocol, so
-       * reading them back would be a cross-origin canvas read.
-       */
       async function drawThumb(canvas, bodyId) {
         const pack = previewPack()
         if (!pack) return
-        const packName = catalog.packs.fa ? 'fa' : Object.keys(catalog.packs)[0]
-        const body = pack.bodies.find((item) => item.id === bodyId)
+        const body = pack.bodies.find((b) => b.id === bodyId)
         if (!body) return
         const face =
-          pack.faces.find((item) => item.id === body.group + (catalog.defaultFace || '0004')) ||
-          pack.faces.find((item) => item.group === body.group)
-        const minX = Math.min(body.x, face ? face.x : body.x)
-        const minY = Math.min(body.y, face ? face.y : body.y)
-        const maxX = Math.max(body.x + body.w, face ? face.x + face.w : 0)
-        const maxY = Math.max(body.y + body.h, face ? face.y + face.h : 0)
+          pack.faces.find((f) => f.id === body.group + '0004') ||
+          pack.faces.find((f) => f.group === body.group)
+        const rects = face ? [body, face] : [body]
+        const minX = Math.min(...rects.map((r) => r.x))
+        const minY = Math.min(...rects.map((r) => r.y))
+        const maxX = Math.max(...rects.map((r) => r.x + r.w))
+        const maxY = Math.max(...rects.map((r) => r.y + r.h))
         const full = document.createElement('canvas')
         full.width = Math.max(1, maxX - minX)
         full.height = Math.max(1, maxY - minY)
-        const fullContext = full.getContext('2d')
-        fullContext.drawImage(
-          await loadArt(layerUrl(packName, body.id)),
-          body.x - minX,
-          body.y - minY,
-          body.w,
-          body.h
+        const fctx = full.getContext('2d')
+        const root = String(catalog.root || '').replace(/\/+$/, '')
+        const packName = previewPackName()
+        const bodyImg = await loadImage(
+          window.asumi.convertFileSrc(`${root}/${packName}/${body.id}.png`)
         )
+        fctx.drawImage(bodyImg, body.x - minX, body.y - minY, body.w, body.h)
         if (face) {
-          fullContext.drawImage(
-            await loadArt(layerUrl(packName, face.id)),
-            face.x - minX,
-            face.y - minY,
-            face.w,
-            face.h
+          const faceImg = await loadImage(
+            window.asumi.convertFileSrc(`${root}/${packName}/${face.id}.png`)
           )
+          fctx.drawImage(faceImg, face.x - minX, face.y - minY, face.w, face.h)
         }
         const ratio = window.devicePixelRatio || 1
-        canvas.width = Math.round(40 * ratio)
-        canvas.height = Math.round(52 * ratio)
-        const context = canvas.getContext('2d')
-        context.clearRect(0, 0, canvas.width, canvas.height)
+        canvas.width = Math.round(34 * ratio)
+        canvas.height = Math.round(44 * ratio)
+        const ctx = canvas.getContext('2d')
         const scale = Math.min(canvas.width / full.width, canvas.height / full.height)
-        const drawWidth = full.width * scale
-        const drawHeight = full.height * scale
-        context.drawImage(
-          full,
-          (canvas.width - drawWidth) / 2,
-          (canvas.height - drawHeight) / 2,
-          drawWidth,
-          drawHeight
-        )
+        const dw = full.width * scale
+        const dh = full.height * scale
+        ctx.drawImage(full, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh)
       }
 
-      /** The body list, with a control per the current load mode. */
       function renderBodies() {
         const container = document.getElementById('spriteBodies')
         if (!container) return
@@ -627,17 +1270,16 @@
         const bodies = pack && pack.bodies ? pack.bodies : []
         container.replaceChildren()
         if (bodies.length === 0) {
-          const note = document.createElement('p')
-          note.className = 'note'
-          note.textContent =
-            '没找到立绘素材：把「立绘素材目录」指向放着 no/z1/z2/fa 的目录（留空用仓库的 assets/）。'
-          container.append(note)
+          const p = document.createElement('p')
+          p.className = 'empty'
+          p.style.gridColumn = '1 / -1'
+          p.textContent = '未找到立绘素材：请将素材目录指向包含 no/z1/z2/fa 的目录。'
+          container.append(p)
           return
         }
         for (const body of bodies) {
-          const row = document.createElement('label')
-          row.className = 'body-row'
-
+          const card = document.createElement('label')
+          card.className = 'body-card'
           const input = document.createElement('input')
           if (state.spriteMode === 'fixed') {
             input.type = 'radio'
@@ -650,97 +1292,353 @@
             input.type = 'checkbox'
             input.checked = (state.spriteBodies || []).includes(body.id)
             input.addEventListener('change', () => {
-              const chosen = new Set(state.spriteBodies || [])
-              if (input.checked) chosen.add(body.id)
-              else chosen.delete(body.id)
-              update({ spriteBodies: Array.from(chosen) })
+              const set = new Set(state.spriteBodies || [])
+              if (input.checked) set.add(body.id)
+              else set.delete(body.id)
+              update({ spriteBodies: Array.from(set) })
             })
           } else {
             input.type = 'checkbox'
             input.checked = true
             input.disabled = true
           }
-
           const thumb = document.createElement('canvas')
           thumb.className = 'thumb'
           if (!drawn.has(body.id)) {
             drawn.add(body.id)
-            drawThumb(thumb, body.id).catch(() => {
-              drawn.delete(body.id)
-            })
+            drawThumb(thumb, body.id).catch(() => drawn.delete(body.id))
           }
-
           const name = document.createElement('span')
           name.className = 'name'
           name.textContent = body.id
-
-          row.append(input, thumb, name)
-          container.append(row)
+          card.append(input, thumb, name)
+          container.append(card)
         }
       }
 
+      function renderScripts() {
+        const container = document.getElementById('scriptsList')
+        container.replaceChildren()
+        const scripts = (state && state.scripts) || []
+        if (scripts.length === 0) {
+          container.innerHTML = '<p class="empty">还没有添加白名单脚本。</p>'
+          return
+        }
+        for (const path of scripts) {
+          const item = document.createElement('div')
+          item.className = 'list-item'
+          const meta = document.createElement('div')
+          meta.className = 'meta'
+          meta.innerHTML = `<div class="primary">${path.split('/').pop()}</div><div class="secondary">${path}</div>`
+          const btn = document.createElement('button')
+          btn.type = 'button'
+          btn.className = 'btn btn-danger'
+          btn.textContent = '移除'
+          btn.addEventListener('click', () => {
+            update({ scripts: scripts.filter((p) => p !== path) })
+          })
+          item.append(meta, btn)
+          container.append(item)
+        }
+      }
+
+      function renderFeeds() {
+        const container = document.getElementById('feedsList')
+        container.replaceChildren()
+        const feeds = (state && state.feeds) || []
+        if (feeds.length === 0) {
+          container.innerHTML = '<p class="empty">还没有添加信息源。</p>'
+          return
+        }
+        feeds.forEach((feed, idx) => {
+          const item = document.createElement('div')
+          item.className = 'list-item'
+          const meta = document.createElement('div')
+          meta.className = 'meta'
+          const title = document.createElement('div')
+          title.className = 'primary'
+          title.textContent = feed.name || feed.url
+          const sub = document.createElement('div')
+          sub.className = 'secondary'
+          sub.textContent = feed.note ? `${feed.url} · ${feed.note}` : feed.url
+          meta.append(title, sub)
+          const btn = document.createElement('button')
+          btn.type = 'button'
+          btn.className = 'btn btn-danger'
+          btn.textContent = '移除'
+          btn.addEventListener('click', () => {
+            update({ feeds: feeds.filter((_, i) => i !== idx) })
+          })
+          item.append(meta, btn)
+          container.append(item)
+        })
+      }
+
       function refreshCatalog() {
-        return invoke('sprite_catalog')
-          .then((result) => {
-            catalog = result
+        invoke('sprite_catalog')
+          .then((res) => {
+            catalog = res
             drawn.clear()
             renderBodies()
           })
           .catch(() => {})
       }
 
+      function refreshShortcuts() {
+        invoke('shortcut_catalog')
+          .then((res) => {
+            const container = document.getElementById('shortcutsList')
+            container.replaceChildren()
+            const avail = (res && res.available) || []
+            const enabled = new Set((state && state.shortcuts) || [])
+            if (avail.length === 0) {
+              container.innerHTML = '<p class="empty">未检测到可用的 macOS 快捷指令。</p>'
+              return
+            }
+            for (const name of avail) {
+              const item = document.createElement('label')
+              item.className = 'list-item'
+              item.style.cursor = 'pointer'
+              const span = document.createElement('span')
+              span.textContent = name
+              const cb = document.createElement('input')
+              cb.type = 'checkbox'
+              cb.style.accentColor = 'var(--accent)'
+              cb.checked = enabled.has(name)
+              cb.addEventListener('change', () => {
+                const next = new Set(state.shortcuts || [])
+                if (cb.checked) next.add(name)
+                else next.delete(name)
+                update({ shortcuts: Array.from(next) })
+              })
+              item.append(span, cb)
+              container.append(item)
+            }
+          })
+          .catch(() => {})
+      }
+
+      function refreshAudio() {
+        invoke('audio_catalog')
+          .then((res) => {
+            const container = document.getElementById('audioList')
+            container.replaceChildren()
+            const tracks = (res && res.tracks) || []
+            if (tracks.length === 0) {
+              const p = document.createElement('p')
+              p.className = 'empty'
+              p.textContent = `未发现音频素材（目录：${(res && res.dir) || ''}）。`
+              container.append(p)
+              return
+            }
+            for (const track of tracks) {
+              const item = document.createElement('div')
+              item.className = 'list-item'
+              const meta = document.createElement('div')
+              meta.className = 'meta'
+              meta.innerHTML = `<div class="primary">${track.name}</div><div class="secondary">${track.file}</div>`
+              const btn = document.createElement('button')
+              btn.type = 'button'
+              btn.className = 'btn'
+              btn.textContent = '试听'
+              btn.addEventListener('click', () =>
+                invoke('audio_play', { name: track.name, looping: false })
+              )
+              item.append(meta, btn)
+              container.append(item)
+            }
+          })
+          .catch(() => {})
+      }
+
+      function refreshSkills() {
+        invoke('skills_catalog')
+          .then((res) => {
+            const container = document.getElementById('skillsList')
+            container.replaceChildren()
+            const skills = (res && res.skills) || []
+            if (skills.length === 0) {
+              container.innerHTML =
+                '<p class="empty">暂未发现已安装的 Skill，可运行 pnpm setup:dsh 或放入第三方 Skill。</p>'
+              return
+            }
+            for (const skill of skills) {
+              const item = document.createElement('div')
+              item.className = 'list-item'
+              const meta = document.createElement('div')
+              meta.className = 'meta'
+              const title = document.createElement('div')
+              title.className = 'primary'
+              title.textContent = skill.name
+              const badge = document.createElement('span')
+              badge.className = 'badge'
+              badge.textContent = skill.source
+              title.append(badge)
+              const sub = document.createElement('div')
+              sub.className = 'secondary'
+              sub.textContent = skill.description || skill.path
+              meta.append(title, sub)
+              item.append(meta)
+              container.append(item)
+            }
+          })
+          .catch(() => {})
+      }
+
+      function refreshFocus() {
+        invoke('focus_state')
+          .then((status) => {
+            const active = !!(status && status.active)
+            document.getElementById('focusBanner').classList.toggle('hidden', !active)
+            document.getElementById('stopFocus').classList.toggle('hidden', !active)
+            if (active) {
+              const mins = Math.floor(status.remainingSecs / 60)
+              const secs = status.remainingSecs % 60
+              document.getElementById('focusLabel').textContent = status.label || '专注时间'
+              document.getElementById('focusRemain').textContent =
+                `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+            }
+          })
+          .catch(() => {})
+      }
+      setInterval(refreshFocus, 1000)
+
       function update(patch) {
         state = { ...state, ...patch }
-        invoke('save_shell_settings', { settings: state }).then((result) => {
-          state = result.settings
-          // Re-render the fields the shell may have normalized.
+        invoke('save_shell_settings', { settings: state }).then((res) => {
+          state = res.settings
           render()
-          // A moved sprite root changes what the catalog can see.
-          refreshCatalog()
-          status.textContent = '已保存'
-          status.className = 'saved'
-          clearTimeout(update.timer)
-          update.timer = setTimeout(() => {
-            status.textContent = ''
-            status.className = ''
-          }, 1600)
+          if ('spriteRoot' in patch || 'spritePack' in patch) refreshCatalog()
+          if ('audioDir' in patch) refreshAudio()
+          showToast('已保存')
         })
       }
 
-      for (const id of ['voice', 'voiceJa', 'voiceZh', 'voiceEn']) {
-        document.getElementById(id).addEventListener('change', (event) => {
-          update({ [id]: event.target.value })
-        })
-      }
-
-      for (const [id, key] of [
-        ['ttsRepo', 'ttsRepo'],
-        ['ttsUrl', 'ttsUrl'],
-        ['ttsPython', 'ttsPython']
+      // Wire switches
+      for (const id of [
+        'onTop',
+        'allSpaces',
+        'clickThrough',
+        'noMove',
+        'companionReminders',
+        'inboxAutoCopy',
+        'forceSpeak',
+        'ttsLazyStart'
       ]) {
-        document.getElementById(id).addEventListener('change', (event) => {
-          update({ [key]: event.target.value.trim() })
+        document.getElementById(id).addEventListener('change', (e) => {
+          update({ [id]: e.target.checked })
         })
       }
 
-      document.getElementById('ttsLength').addEventListener('change', (event) => {
-        const value = Number.parseFloat(event.target.value)
-        update({ ttsLength: Number.isFinite(value) ? value : 1.0 })
+      // Wire text & numeric inputs
+      for (const id of ['spriteRoot', 'ttsRepo', 'ttsUrl', 'ttsPython', 'audioDir']) {
+        document.getElementById(id).addEventListener('change', (e) => {
+          update({ [id]: e.target.value.trim() })
+        })
+      }
+      document.getElementById('dshApp').addEventListener('change', (e) => {
+        update({ dshApp: e.target.value })
+      })
+      document.getElementById('captionBgColor').addEventListener('change', (e) => {
+        update({ captionBgColor: e.target.value })
+      })
+      document.querySelectorAll('#captionPresets button').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const color = btn.dataset.color
+          document.getElementById('captionBgColor').value = color
+          update({ captionBgColor: color })
+        })
+      })
+      document.getElementById('captionBgOpacity').addEventListener('input', (e) => {
+        const v = Number.parseFloat(e.target.value)
+        if (Number.isFinite(v)) {
+          document.getElementById('captionOpacityText').textContent = `${Math.round(v * 100)}%`
+        }
+      })
+      document.getElementById('captionBgOpacity').addEventListener('change', (e) => {
+        const v = Number.parseFloat(e.target.value)
+        if (Number.isFinite(v)) update({ captionBgOpacity: v })
+      })
+      document.getElementById('ttsLength').addEventListener('change', (e) => {
+        const v = Number.parseFloat(e.target.value)
+        update({ ttsLength: Number.isFinite(v) ? v : 1.0 })
+      })
+      document.getElementById('audioVolume').addEventListener('change', (e) => {
+        const v = Number.parseFloat(e.target.value)
+        update({ audioVolume: Number.isFinite(v) ? v : 0.8 })
+      })
+      document.getElementById('mcpPort').addEventListener('change', (e) => {
+        const v = Number.parseInt(e.target.value, 10)
+        if (Number.isFinite(v) && v >= 1024 && v <= 65535) update({ mcpPort: v })
+      })
+      for (const id of ['voice', 'voiceJa', 'voiceZh', 'voiceEn']) {
+        document.getElementById(id).addEventListener('change', (e) => {
+          update({ [id]: e.target.value })
+        })
+      }
+
+      // Wire action buttons
+      document.getElementById('testSprite').addEventListener('click', () => invoke('test_pet_sprite'))
+      document
+        .getElementById('setDefaultPos')
+        .addEventListener('click', () => invoke('set_default_pet_position').then(() => showToast('已记住默认位置')))
+      document
+        .getElementById('returnDefault')
+        .addEventListener('click', () => invoke('return_default_position'))
+      document.getElementById('refreshAudio').addEventListener('click', refreshAudio)
+      document.getElementById('stopAudio').addEventListener('click', () => invoke('audio_stop'))
+      document.getElementById('refreshShortcuts').addEventListener('click', refreshShortcuts)
+      document.getElementById('refreshSkills').addEventListener('click', refreshSkills)
+      document.getElementById('openSkillsDir').addEventListener('click', () => invoke('open_skills_dir'))
+
+      document.getElementById('copyMcpUrl').addEventListener('click', () => {
+        const url = document.getElementById('mcpUrl').value
+        if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => showToast('已复制 MCP 地址'))
       })
 
-      document.getElementById('spriteRoot').addEventListener('change', (event) => {
-        update({ spriteRoot: event.target.value.trim() })
+      document.getElementById('startFocus25').addEventListener('click', () => {
+        invoke('focus_begin', { minutes: 25, label: '番茄钟', bgm: null }).then(refreshFocus)
+      })
+      document.getElementById('startFocus45').addEventListener('click', () => {
+        invoke('focus_begin', { minutes: 45, label: '深度专注', bgm: null }).then(refreshFocus)
+      })
+      document.getElementById('stopFocus').addEventListener('click', () => {
+        invoke('focus_cancel').then(refreshFocus)
       })
 
-      document.getElementById('testSprite').addEventListener('click', () => {
-        invoke('test_pet_sprite')
+      document.getElementById('addScript').addEventListener('click', () => {
+        const input = document.getElementById('scriptPath')
+        const path = input.value.trim()
+        if (!path) return
+        input.value = ''
+        const scripts = state.scripts || []
+        if (!scripts.includes(path)) update({ scripts: [...scripts, path] })
       })
 
-      invoke('shell_settings').then((result) => {
-        state = result.settings
-        options = result.options
+      document.getElementById('addFeed').addEventListener('click', () => {
+        const nameEl = document.getElementById('feedName')
+        const urlEl = document.getElementById('feedUrl')
+        const noteEl = document.getElementById('feedNote')
+        const url = urlEl.value.trim()
+        if (!url) return
+        const feeds = state.feeds || []
+        const entry = { name: nameEl.value.trim() || url, url, note: noteEl.value.trim() }
+        nameEl.value = ''
+        urlEl.value = ''
+        noteEl.value = ''
+        update({ feeds: [...feeds, entry] })
+      })
+
+      invoke('shell_settings').then((res) => {
+        state = res.settings
+        options = res.options
+        document.getElementById('mcpUrl').value = res.mcpUrl || 'http://127.0.0.1:3099/mcp'
         render()
         refreshCatalog()
+        refreshShortcuts()
+        refreshAudio()
+        refreshSkills()
+        refreshFocus()
       })
     </script>
   </body>

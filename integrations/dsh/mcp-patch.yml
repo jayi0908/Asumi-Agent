@@ -1,0 +1,12 @@
+# Add this entry to ~/.dsh/profiles/desktop/cordis.patch.yml
+# (or run `pnpm setup:dsh` to install both the MCP entry and the Asumi skill).
+- insert:
+    - id: mcp-asumi
+      name: "@deepseek-ai/dsh-mcp-client"
+      config:
+        transport: streamable-http
+        serverName: asumi
+        url: http://127.0.0.1:3099/mcp
+        failOnStartupError: false
+        reconnect:
+          enabled: true
