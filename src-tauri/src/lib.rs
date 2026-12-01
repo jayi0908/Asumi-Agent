@@ -14,6 +14,7 @@ pub mod companion;
 pub mod inbox;
 pub mod mcp;
 pub mod menu;
+pub mod music;
 pub mod pet;
 pub mod prefs;
 pub mod settings;
@@ -32,8 +33,11 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             prefs::shell_settings,
             prefs::save_shell_settings,
+            prefs::open_settings_file,
             prefs::sprite_catalog,
+            prefs::sprite_layer_data_url,
             prefs::test_pet_sprite,
+            prefs::refresh_pet_sprite,
             prefs::return_default_position,
             prefs::set_default_pet_position,
             prefs::audio_catalog,
@@ -48,6 +52,8 @@ pub fn run() {
             pet::pet_start_drag,
             pet::pet_double_click,
             pet::pet_set_hit_rect,
+            pet::pet_set_sd_mask,
+            pet::pet_set_sprite_mask,
             menu::pet_context_menu
         ])
         .setup(|app| {
@@ -66,6 +72,7 @@ pub fn run() {
                 let event_handle = handle.clone();
                 pet_window.on_window_event(move |event| match event {
                     WindowEvent::ThemeChanged(_) => tray::refresh_icon(&event_handle),
+                    WindowEvent::Focused(_) => pet::resync_click_through(&event_handle),
                     WindowEvent::DragDrop(DragDropEvent::Enter { .. }) => {
                         pet::set_emotion(&event_handle, "surprised");
                     }

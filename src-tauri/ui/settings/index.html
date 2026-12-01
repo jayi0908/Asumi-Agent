@@ -1,53 +1,65 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="initial-scale=1, width=device-width" />
-    <title>Asumi Desktop 设置</title>
+    <title>设置</title>
     <style>
-      :root {
-        color-scheme: light dark;
-        --bg: #f5f5f8;
-        --sidebar: #ececf2;
-        --card: #ffffff;
-        --card-hover: #fafaff;
-        --input-bg: #f8f8fb;
-        --text: #18181f;
-        --text-secondary: #5e5e70;
-        --muted: #828296;
-        --line: rgba(24, 24, 31, 0.09);
-        --line-strong: rgba(24, 24, 31, 0.16);
-        --accent: #7456f6;
-        --accent-soft: rgba(116, 86, 246, 0.11);
-        --accent-ring: rgba(116, 86, 246, 0.28);
-        --ok: #16a34a;
-        --ok-soft: rgba(22, 163, 74, 0.12);
-        --danger: #dc2626;
-        --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
-        --radius: 12px;
-        --radius-sm: 8px;
+      @font-face {
+        font-family: "LXGW975Hei";
+        src: url("../pet/fonts/LXGW975HeiSC-700W.ttf") format("truetype");
+        font-weight: 700;
+        font-style: normal;
+        font-display: swap;
       }
 
-      @media (prefers-color-scheme: dark) {
-        :root {
-          --bg: #141419;
-          --sidebar: #1b1b22;
-          --card: #1f1f28;
-          --card-hover: #262632;
-          --input-bg: #17171f;
-          --text: #f0f0f5;
-          --text-secondary: #a8a8ba;
-          --muted: #7c7c90;
-          --line: rgba(255, 255, 255, 0.08);
-          --line-strong: rgba(255, 255, 255, 0.16);
-          --accent: #9b82ff;
-          --accent-soft: rgba(155, 130, 255, 0.15);
-          --accent-ring: rgba(155, 130, 255, 0.32);
-          --ok: #4ade80;
-          --ok-soft: rgba(74, 222, 128, 0.14);
-          --danger: #f87171;
-          --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.24);
-        }
+      :root,
+      html[data-theme="dark"] {
+        color-scheme: dark;
+        --bg: #141926;
+        --surface-elev: #192031;
+        --nav-hover: rgba(148, 163, 184, 0.08);
+        --nav-active: #222c42;
+        --ctrl-bg: #192031;
+        --ctrl-hover: #202940;
+        --border: rgba(148, 163, 184, 0.16);
+        --border-strong: rgba(148, 163, 184, 0.28);
+        --divider: rgba(148, 163, 184, 0.09);
+        --text: #e6ebf5;
+        --text-dim: #b4c0d4;
+        --muted: #7f8ea6;
+        --accent: #4c8bf5;
+        --accent-soft: rgba(76, 139, 245, 0.15);
+        --accent-ring: rgba(76, 139, 245, 0.28);
+        --switch-off: #2c364d;
+        --danger: #f87171;
+        --danger-border: rgba(248, 113, 113, 0.34);
+        --toast-bg: #e6ebf5;
+        --toast-fg: #111622;
+      }
+
+      html[data-theme="light"] {
+        color-scheme: light;
+        --bg: #ffffff;
+        --surface-elev: #f7f9fc;
+        --nav-hover: rgba(15, 23, 42, 0.05);
+        --nav-active: #edf2f9;
+        --ctrl-bg: #f6f8fb;
+        --ctrl-hover: #edf1f7;
+        --border: rgba(15, 23, 42, 0.13);
+        --border-strong: rgba(15, 23, 42, 0.24);
+        --divider: rgba(15, 23, 42, 0.075);
+        --text: #0f172a;
+        --text-dim: #334155;
+        --muted: #64748b;
+        --accent: #2563eb;
+        --accent-soft: rgba(37, 99, 235, 0.1);
+        --accent-ring: rgba(37, 99, 235, 0.22);
+        --switch-off: #cbd5e1;
+        --danger: #dc2626;
+        --danger-border: rgba(220, 38, 38, 0.3);
+        --toast-bg: #0f172a;
+        --toast-fg: #ffffff;
       }
 
       * {
@@ -69,296 +81,308 @@
         font-size: 13px;
         line-height: 1.45;
         display: flex;
+        flex-direction: column;
         -webkit-font-smoothing: antialiased;
       }
 
-      /* ── Sidebar ────────────────────────────────────────────────────── */
-      aside.sidebar {
-        width: 212px;
+      /* ── Top Header (DSHU-style) ────────────────────────────────────── */
+      header.topbar {
+        height: 50px;
         flex-shrink: 0;
-        background: var(--sidebar);
-        border-right: 1px solid var(--line);
         display: flex;
-        flex-direction: column;
-        padding: 18px 12px 14px;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 22px;
+        border-bottom: 1px solid var(--divider);
         user-select: none;
         -webkit-user-select: none;
       }
 
-      .brand {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        padding: 4px 8px 16px;
-      }
-
-      .brand-mark {
-        width: 32px;
-        height: 32px;
-        border-radius: 9px;
-        background: linear-gradient(135deg, #7c5cff 0%, #c084fc 100%);
-        color: #fff;
-        display: grid;
-        place-items: center;
-        font-weight: 700;
-        font-size: 15px;
-        box-shadow: 0 4px 12px rgba(124, 92, 255, 0.3);
-        flex-shrink: 0;
-      }
-
-      .brand-text h1 {
+      header.topbar h1 {
         margin: 0;
-        font-size: 14px;
-        font-weight: 650;
+        font-size: 15px;
+        font-weight: 600;
         letter-spacing: -0.01em;
+        color: var(--text);
       }
 
-      .brand-text span {
+      /* ── Split Layout ───────────────────────────────────────────────── */
+      .layout {
+        flex: 1;
+        min-height: 0;
         display: flex;
-        align-items: center;
-        gap: 5px;
-        font-size: 11px;
-        color: var(--muted);
-        margin-top: 1px;
       }
 
-      .dot {
-        width: 6px;
-        height: 6px;
-        border-radius: 50%;
-        background: var(--ok);
-        display: inline-block;
-      }
-
-      nav.nav {
+      aside.sidebar {
+        width: 176px;
+        flex-shrink: 0;
+        padding: 12px 12px 18px;
         display: flex;
         flex-direction: column;
-        gap: 3px;
-        flex: 1;
+        gap: 2px;
+        user-select: none;
+        -webkit-user-select: none;
       }
 
       .nav-item {
         display: flex;
         align-items: center;
         gap: 9px;
-        padding: 8px 10px;
-        border-radius: var(--radius-sm);
+        width: 100%;
+        padding: 8px 11px;
+        border-radius: 8px;
         border: none;
         background: transparent;
-        color: var(--text-secondary);
+        color: var(--muted);
         font: inherit;
         font-size: 13px;
         font-weight: 500;
         cursor: pointer;
         text-align: left;
-        transition: background 0.14s ease, color 0.14s ease;
+        transition: background 0.12s ease, color 0.12s ease;
       }
 
       .nav-item svg {
-        width: 16px;
-        height: 16px;
+        width: 15px;
+        height: 15px;
         flex-shrink: 0;
-        opacity: 0.78;
+        opacity: 0.8;
       }
 
       .nav-item:hover {
-        background: var(--line);
+        background: var(--nav-hover);
         color: var(--text);
       }
 
       .nav-item.active {
-        background: var(--accent-soft);
-        color: var(--accent);
-        font-weight: 600;
+        background: var(--nav-active);
+        color: var(--text);
       }
 
       .nav-item.active svg {
         opacity: 1;
       }
 
-      .sidebar-foot {
-        padding: 10px 8px 2px;
-        border-top: 1px solid var(--line);
-        font-size: 11px;
-        color: var(--muted);
-        line-height: 1.45;
-      }
-
-      /* ── Main Content ───────────────────────────────────────────────── */
-      .content {
+      /* ── Content Area ───────────────────────────────────────────────── */
+      main.content {
         flex: 1;
         min-width: 0;
         overflow-y: auto;
-        padding: 22px 26px 40px;
+        padding: 4px 28px 36px 20px;
       }
 
       .tab-panel {
         display: none;
-        max-width: 560px;
-        margin: 0 auto;
-        flex-direction: column;
-        gap: 16px;
+        max-width: 600px;
       }
 
       .tab-panel.active {
+        display: block;
+      }
+
+      /* Flat setting row separated by hairline divider */
+      .setting-row {
         display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 18px;
+        padding: 15px 0;
+        border-bottom: 1px solid var(--divider);
       }
 
-      .panel-head {
-        margin-bottom: 2px;
+      .setting-row.block {
+        display: block;
       }
 
-      .panel-head h2 {
-        margin: 0;
-        font-size: 18px;
-        font-weight: 650;
-        letter-spacing: -0.015em;
+      .setting-row:last-child {
+        border-bottom: none;
       }
 
-      .panel-head p {
-        margin: 4px 0 0;
-        font-size: 12px;
-        color: var(--text-secondary);
+      .row-info {
+        min-width: 0;
+        flex: 1;
       }
 
-      .card {
-        background: var(--card);
-        border: 1px solid var(--line);
-        border-radius: var(--radius);
-        padding: 16px 18px;
-        box-shadow: var(--shadow-sm);
-      }
-
-      .card-title {
-        margin: 0 0 3px;
+      .row-title {
         font-size: 13.5px;
-        font-weight: 600;
+        font-weight: 500;
+        color: var(--text);
       }
 
-      .card-desc {
-        margin: 0 0 12px;
-        font-size: 11.5px;
-        color: var(--text-secondary);
+      .row-desc {
+        margin-top: 3px;
+        font-size: 12px;
+        color: var(--muted);
         line-height: 1.5;
       }
 
-      /* ── Form Controls ──────────────────────────────────────────────── */
-      .row {
+      .row-control {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-shrink: 0;
+      }
+
+      .sub-group {
+        padding: 6px 0 14px 14px;
+        border-left: 2px solid var(--divider);
+        margin: -2px 0 8px 2px;
+      }
+
+      .sub-row {
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 14px;
-        padding: 9px 0;
-        border-top: 1px solid var(--line);
+        padding: 8px 0;
       }
 
-      .row:first-of-type {
-        border-top: none;
-        padding-top: 2px;
-      }
-
-      .row:last-of-type {
-        padding-bottom: 2px;
-      }
-
-      .row-label {
-        min-width: 0;
-      }
-
-      .row-label .title {
-        font-weight: 500;
-        font-size: 13px;
-      }
-
-      .row-label .sub {
-        font-size: 11.5px;
-        color: var(--muted);
-        margin-top: 2px;
-      }
-
-      .field {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        margin-top: 10px;
-      }
-
-      .field > span {
-        width: 88px;
+      .sub-row .sub-label {
+        font-size: 12.5px;
+        color: var(--text-dim);
         flex-shrink: 0;
-        font-size: 12px;
-        color: var(--text-secondary);
+        min-width: 84px;
       }
 
+      .section-caption {
+        margin: 18px 0 2px;
+        font-size: 11.5px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        color: var(--muted);
+        text-transform: uppercase;
+      }
+
+      /* ── Form Controls ──────────────────────────────────────────────── */
       input[type="text"],
+      input[type="password"],
       input[type="number"],
       select {
-        flex: 1;
-        min-width: 0;
-        padding: 7px 10px;
-        border-radius: var(--radius-sm);
-        border: 1px solid var(--line-strong);
-        background: var(--input-bg);
+        height: 31px;
+        padding: 0 10px;
+        border-radius: 7px;
+        border: 1px solid var(--border);
+        background: var(--ctrl-bg);
         color: var(--text);
         font: inherit;
         font-size: 12.5px;
         outline: none;
-        transition: border-color 0.14s ease, box-shadow 0.14s ease;
+        transition: border-color 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
+      }
+
+      input[type="text"]:hover,
+      input[type="password"]:hover,
+      input[type="number"]:hover,
+      select:hover {
+        border-color: var(--border-strong);
       }
 
       input[type="text"]:focus,
+      input[type="password"]:focus,
       input[type="number"]:focus,
       select:focus {
         border-color: var(--accent);
-        box-shadow: 0 0 0 3px var(--accent-ring);
+        box-shadow: 0 0 0 2px var(--accent-ring);
       }
 
       input[readonly] {
-        opacity: 0.85;
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-        font-size: 12px;
+        font-size: 11.5px;
+        color: var(--text-dim);
       }
 
-      /* Segmented control */
-      .segmented {
+      select {
+        appearance: none;
+        -webkit-appearance: none;
+        padding-right: 28px;
+        min-width: 132px;
+        cursor: pointer;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238594ad' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+        background-repeat: no-repeat;
+        background-position: right 9px center;
+      }
+
+      .w-sm {
+        width: 96px;
+      }
+
+      .w-md {
+        width: 210px;
+      }
+
+      .w-lg {
+        width: 260px;
+      }
+
+      .w-full {
+        flex: 1;
+        min-width: 0;
+        width: 100%;
+      }
+
+      /* Buttons */
+      .btn {
         display: inline-flex;
-        background: var(--input-bg);
-        border: 1px solid var(--line);
-        border-radius: 9px;
-        padding: 3px;
-        gap: 2px;
-      }
-
-      .segmented button {
-        border: none;
-        background: transparent;
-        color: var(--text-secondary);
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        height: 29px;
+        padding: 0 11px;
+        border-radius: 7px;
+        border: 1px solid var(--border);
+        background: var(--ctrl-bg);
+        color: var(--text-dim);
         font: inherit;
         font-size: 12px;
         font-weight: 500;
-        padding: 5px 12px;
-        border-radius: 6px;
         cursor: pointer;
-        transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+        white-space: nowrap;
+        transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
       }
 
-      .segmented button:hover {
+      .btn:hover {
+        background: var(--ctrl-hover);
+        border-color: var(--border-strong);
         color: var(--text);
       }
 
-      .segmented button.active {
-        background: var(--card);
+      .btn-accent {
+        background: var(--accent-soft);
+        border-color: rgba(76, 139, 245, 0.38);
         color: var(--accent);
-        font-weight: 600;
-        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
       }
 
-      /* Toggle switch */
+      .btn-accent:hover {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #ffffff;
+      }
+
+      .btn-danger {
+        color: var(--danger);
+        border-color: var(--danger-border);
+      }
+
+      .btn-danger:hover {
+        background: rgba(248, 113, 113, 0.12);
+        border-color: var(--danger);
+        color: var(--danger);
+      }
+
+      .btn-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 10px;
+      }
+
+      /* Toggle Switch (DSHU-style compact pill) */
       .switch {
         position: relative;
-        width: 38px;
-        height: 22px;
+        width: 36px;
+        height: 20px;
         flex-shrink: 0;
+        display: inline-block;
       }
 
       .switch input {
@@ -371,22 +395,22 @@
         position: absolute;
         inset: 0;
         border-radius: 999px;
-        background: var(--line-strong);
+        background: var(--switch-off);
         cursor: pointer;
-        transition: background 0.18s ease;
+        transition: background 0.16s ease;
       }
 
       .switch .track::after {
         content: "";
         position: absolute;
-        width: 18px;
-        height: 18px;
+        width: 16px;
+        height: 16px;
         left: 2px;
         top: 2px;
         border-radius: 50%;
-        background: #fff;
-        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
-        transition: transform 0.18s ease;
+        background: #ffffff;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+        transition: transform 0.16s ease;
       }
 
       .switch input:checked + .track {
@@ -397,58 +421,132 @@
         transform: translateX(16px);
       }
 
-      /* Buttons */
-      .btn {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        gap: 6px;
-        padding: 6px 12px;
-        border-radius: var(--radius-sm);
-        border: 1px solid var(--line-strong);
-        background: var(--card);
-        color: var(--text);
-        font: inherit;
-        font-size: 12px;
-        font-weight: 500;
-        cursor: pointer;
-        transition: background 0.14s ease, border-color 0.14s ease;
-        white-space: nowrap;
+      /* ── DSHU-Style Theme Preview Cards ─────────────────────────────── */
+      .theme-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 10px;
+        margin-top: 12px;
       }
 
-      .btn:hover {
-        background: var(--card-hover);
-        border-color: var(--accent);
-      }
-
-      .btn-primary {
-        background: var(--accent);
-        border-color: var(--accent);
-        color: #fff;
-      }
-
-      .btn-primary:hover {
-        background: var(--accent);
-        opacity: 0.92;
-      }
-
-      .btn-danger {
-        color: var(--danger);
-      }
-
-      .btn-row {
+      .theme-tile {
         display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-        margin-top: 10px;
+        flex-direction: column;
+        padding: 8px;
+        border-radius: 10px;
+        border: 1px solid var(--border);
+        background: var(--surface-elev);
+        cursor: pointer;
+        text-align: left;
+        color: inherit;
+        font: inherit;
+        transition: border-color 0.14s ease, background 0.14s ease;
       }
 
-      /* Lists & grids */
+      .theme-tile:hover {
+        border-color: var(--border-strong);
+      }
+
+      .theme-tile.active {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 1px var(--accent);
+      }
+
+      .theme-preview {
+        height: 54px;
+        border-radius: 6px;
+        overflow: hidden;
+        display: flex;
+        border: 1px solid rgba(148, 163, 184, 0.18);
+      }
+
+      .theme-preview .half {
+        flex: 1;
+        padding: 6px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .theme-preview .half.light {
+        background: #f4f6fa;
+      }
+
+      .theme-preview .half.dark {
+        background: #171d2c;
+      }
+
+      .theme-preview .bar {
+        height: 5px;
+        width: 65%;
+        border-radius: 3px;
+        background: #4c8bf5;
+      }
+
+      .theme-preview .block {
+        flex: 1;
+        border-radius: 3px;
+      }
+
+      .theme-preview .half.light .block {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+      }
+
+      .theme-preview .half.dark .block {
+        background: #222b40;
+        border: 1px solid rgba(148, 163, 184, 0.14);
+      }
+
+      .theme-meta {
+        display: flex;
+        align-items: flex-start;
+        gap: 7px;
+        margin-top: 9px;
+      }
+
+      .radio-dot {
+        width: 13px;
+        height: 13px;
+        border-radius: 50%;
+        border: 1.5px solid var(--muted);
+        margin-top: 2px;
+        flex-shrink: 0;
+        position: relative;
+      }
+
+      .theme-tile.active .radio-dot {
+        border-color: var(--accent);
+      }
+
+      .theme-tile.active .radio-dot::after {
+        content: "";
+        position: absolute;
+        inset: 2.5px;
+        border-radius: 50%;
+        background: var(--accent);
+      }
+
+      .theme-name {
+        font-size: 12.5px;
+        font-weight: 500;
+        color: var(--text);
+      }
+
+      .theme-sub {
+        font-size: 11px;
+        color: var(--muted);
+        margin-top: 1px;
+      }
+
+      /* ── Lists, Sprite Bodies, Focus Strip ──────────────────────────── */
       .list {
         display: flex;
         flex-direction: column;
-        gap: 6px;
         margin-top: 10px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--surface-elev);
         max-height: 220px;
         overflow-y: auto;
       }
@@ -458,10 +556,12 @@
         align-items: center;
         justify-content: space-between;
         gap: 10px;
-        padding: 8px 10px;
-        border-radius: var(--radius-sm);
-        background: var(--input-bg);
-        border: 1px solid var(--line);
+        padding: 8px 11px;
+        border-bottom: 1px solid var(--divider);
+      }
+
+      .list-item:last-child {
+        border-bottom: none;
       }
 
       .list-item .meta {
@@ -469,15 +569,16 @@
         flex: 1;
       }
 
-      .list-item .meta .primary {
+      .list-item .primary {
         font-size: 12.5px;
         font-weight: 500;
+        color: var(--text);
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
       }
 
-      .list-item .meta .secondary {
+      .list-item .secondary {
         font-size: 11px;
         color: var(--muted);
         white-space: nowrap;
@@ -486,14 +587,14 @@
         margin-top: 1px;
       }
 
-      .badge {
+      .tag {
         display: inline-block;
-        padding: 1px 6px;
-        border-radius: 999px;
+        padding: 0 5px;
+        border-radius: 4px;
         font-size: 10.5px;
-        font-weight: 600;
-        background: var(--accent-soft);
-        color: var(--accent);
+        font-weight: 500;
+        background: var(--nav-active);
+        color: var(--text-dim);
         margin-left: 6px;
         vertical-align: middle;
       }
@@ -503,572 +604,908 @@
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 8px;
         margin-top: 10px;
-        max-height: 210px;
+        max-height: 256px;
         overflow-y: auto;
-        padding-right: 2px;
+        padding: 2px;
       }
 
       .body-card {
         display: flex;
         align-items: center;
-        gap: 8px;
-        padding: 6px 8px;
-        border-radius: var(--radius-sm);
-        border: 1px solid var(--line);
-        background: var(--input-bg);
+        gap: 10px;
+        padding: 7px 10px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: var(--surface-elev);
         cursor: pointer;
-        transition: border-color 0.14s ease;
+        transition: border-color 0.12s ease, background 0.12s ease, box-shadow 0.12s ease;
       }
 
       .body-card:hover {
+        border-color: var(--border-strong);
+      }
+
+      .body-card.is-selected {
         border-color: var(--accent);
+        background: var(--accent-soft);
+        box-shadow: 0 0 0 1px var(--accent);
       }
 
       .body-card input {
         accent-color: var(--accent);
         margin: 0;
-      }
-
-      .thumb {
-        width: 34px;
-        height: 44px;
-        border-radius: 5px;
-        background: var(--card);
         flex-shrink: 0;
       }
 
-      .body-card .name {
-        font-size: 11.5px;
+      .thumb-box {
+        width: 44px;
+        height: 54px;
+        border-radius: 6px;
+        background: rgba(148, 163, 184, 0.14);
+        border: 1px solid var(--border);
+        flex-shrink: 0;
+        overflow: hidden;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      html[data-theme="light"] .thumb-box {
+        background: #eef2f7;
+      }
+
+      .thumb {
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        display: block;
+      }
+
+      .body-meta {
+        min-width: 0;
+        flex: 1;
+      }
+
+      .body-title {
+        font-size: 12.5px;
+        font-weight: 500;
+        color: var(--text);
+        white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
+      }
+
+      .body-sub {
+        font-size: 11px;
+        color: var(--muted);
+        margin-top: 2px;
         white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .body-pill {
+        font-size: 10.5px;
+        padding: 2px 6px;
+        border-radius: 999px;
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-weight: 500;
+        flex-shrink: 0;
+      }
+
+      .focus-strip {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 10px 12px;
+        border-radius: 8px;
+        background: var(--accent-soft);
+        border: 1px solid var(--accent-ring);
+        margin-top: 10px;
+      }
+
+      .focus-strip .time {
+        font-size: 18px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        color: var(--accent);
+      }
+
+      .color-chips {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        margin-top: 10px;
+      }
+
+      .color-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 28px;
+        padding: 0 10px 0 7px;
+        border-radius: 7px;
+        border: 1px solid var(--border);
+        background: var(--ctrl-bg);
+        color: var(--text-dim);
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+        transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
+      }
+
+      .color-chip:hover {
+        border-color: var(--border-strong);
+        color: var(--text);
+      }
+
+      .color-chip.active {
+        border-color: var(--accent);
+        background: var(--accent-soft);
+        color: var(--text);
+        box-shadow: 0 0 0 1px var(--accent);
+      }
+
+      .color-swatch {
+        width: 14px;
+        height: 14px;
+        border-radius: 4px;
+        flex-shrink: 0;
+        box-shadow:
+          inset 0 0 0 1px rgba(255, 255, 255, 0.35),
+          0 0 0 1px rgba(15, 23, 42, 0.25);
+      }
+
+      .color-custom {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 28px;
+        padding: 0 9px 0 6px;
+        border-radius: 7px;
+        border: 1px solid var(--border);
+        background: var(--ctrl-bg);
+        color: var(--text-dim);
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11.5px;
+        cursor: pointer;
+      }
+
+      .color-custom input[type="color"] {
+        width: 18px;
+        height: 18px;
+        padding: 0;
+        border: none;
+        border-radius: 4px;
+        background: transparent;
+        cursor: pointer;
+      }
+
+      .caption-preview-stage {
+        margin-top: 10px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        overflow: hidden;
+        background:
+          linear-gradient(45deg, rgba(148, 163, 184, 0.16) 25%, transparent 25%),
+          linear-gradient(-45deg, rgba(148, 163, 184, 0.16) 25%, transparent 25%),
+          linear-gradient(45deg, transparent 75%, rgba(148, 163, 184, 0.16) 75%),
+          linear-gradient(-45deg, transparent 75%, rgba(148, 163, 184, 0.16) 75%);
+        background-size: 14px 14px;
+        background-position: 0 0, 0 7px, 7px -7px, -7px 0;
+        background-color: var(--surface-elev);
+      }
+
+      .caption-preview-bar {
+        padding: 9px 12px;
+        font-family: "LXGW975Hei", "PingFang SC", "Hiragino Sans", sans-serif;
+        font-weight: 700;
+        font-size: 12.5px;
+        line-height: 1.5;
+        color: #ffffff;
+        text-shadow:
+          -1px -1px 0 #160a24,
+          1px -1px 0 #160a24,
+          -1px 1px 0 #160a24,
+          1px 1px 0 #160a24,
+          1px 1.5px 2px rgba(0, 0, 0, 0.78);
       }
 
       .empty {
         font-size: 12px;
         color: var(--muted);
-        padding: 10px 4px;
+        padding: 12px;
         margin: 0;
-      }
-
-      .focus-banner {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 12px;
-        padding: 12px 14px;
-        border-radius: 10px;
-        background: var(--accent-soft);
-        border: 1px solid var(--accent-ring);
-        margin-bottom: 10px;
-      }
-
-      .focus-banner .time {
-        font-size: 20px;
-        font-weight: 700;
-        font-variant-numeric: tabular-nums;
-        color: var(--accent);
       }
 
       .hidden {
         display: none !important;
       }
 
-      /* Floating saved toast */
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11.5px;
+        padding: 1px 4px;
+        border-radius: 4px;
+        background: var(--surface-elev);
+        border: 1px solid var(--divider);
+      }
+
       .toast {
         position: fixed;
         right: 20px;
-        bottom: 18px;
-        padding: 7px 14px;
-        border-radius: 999px;
-        background: var(--text);
-        color: var(--bg);
+        bottom: 16px;
+        padding: 6px 13px;
+        border-radius: 7px;
+        background: var(--toast-bg);
+        color: var(--toast-fg);
         font-size: 12px;
         font-weight: 500;
         opacity: 0;
-        transform: translateY(8px);
+        transform: translateY(6px);
         pointer-events: none;
-        transition: opacity 0.2s ease, transform 0.2s ease;
-        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.2);
+        transition: opacity 0.16s ease, transform 0.16s ease;
       }
 
       .toast.show {
         opacity: 1;
         transform: translateY(0);
       }
-
-      code {
-        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-        font-size: 11.5px;
-        padding: 1px 5px;
-        border-radius: 4px;
-        background: var(--input-bg);
-        border: 1px solid var(--line);
-      }
     </style>
   </head>
   <body>
-    <aside class="sidebar">
-      <div class="brand">
-        <div class="brand-mark">あ</div>
-        <div class="brand-text">
-          <h1>Asumi Desktop</h1>
-          <span><i class="dot"></i>MCP 已就绪</span>
-        </div>
-      </div>
+    <header class="topbar">
+      <h1>设置</h1>
+      <button id="openConfigFile" type="button" class="btn">打开配置文件</button>
+    </header>
 
-      <nav class="nav" id="nav">
-        <button class="nav-item active" data-tab="appearance">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="8" r="4" />
-            <path d="M5 20a7 7 0 0 1 14 0" />
+    <div class="layout">
+      <aside class="sidebar">
+        <button class="nav-item active" data-tab="general">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
           </svg>
-          外观与立绘
+          通用
+        </button>
+        <button class="nav-item" data-tab="appearance">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="14" rx="2" />
+            <line x1="8" y1="21" x2="16" y2="21" />
+            <line x1="12" y1="17" x2="12" y2="21" />
+          </svg>
+          外观
         </button>
         <button class="nav-item" data-tab="companion">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M12 21s-7-4.5-7-10a4 4 0 0 1 7-2.5A4 4 0 0 1 19 11c0 5.5-7 10-7 10z" />
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="8" r="4" />
+            <path d="M5.5 20a6.5 6.5 0 0 1 13 0" />
           </svg>
-          陪伴与专注
+          陪伴
         </button>
         <button class="nav-item" data-tab="voice">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z" />
             <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
             <line x1="12" y1="19" x2="12" y2="22" />
           </svg>
-          语音与音频
+          语音
         </button>
-        <button class="nav-item" data-tab="mcp">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <rect x="3" y="4" width="18" height="6" rx="2" />
-            <rect x="3" y="14" width="18" height="6" rx="2" />
-            <circle cx="7" cy="7" r="1" fill="currentColor" />
-            <circle cx="7" cy="17" r="1" fill="currentColor" />
+        <button class="nav-item" data-tab="music">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 18V5l12-2v13" />
+            <circle cx="6" cy="18" r="3" />
+            <circle cx="18" cy="16" r="3" />
           </svg>
-          MCP 与连接
+          音乐
         </button>
-        <button class="nav-item" data-tab="tools">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <polyline points="4 17 10 11 4 5" />
-            <line x1="12" y1="19" x2="20" y2="19" />
+        <button class="nav-item" data-tab="extensions">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="7" height="7" rx="1.5" />
+            <rect x="14" y="3" width="7" height="7" rx="1.5" />
+            <rect x="14" y="14" width="7" height="7" rx="1.5" />
+            <rect x="3" y="14" width="7" height="7" rx="1.5" />
           </svg>
-          效率工具
+          扩展
         </button>
-        <button class="nav-item" data-tab="skills">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <polygon points="12 2 15 9 22 9.5 16.5 14 18 21 12 17.5 6 21 7.5 14 2 9.5 9 9" />
-          </svg>
-          Skills 扩展
-        </button>
-      </nav>
+      </aside>
 
-      <div class="sidebar-foot">
-        独立桌宠伴侣 · 适配 DeepSeek Harness Uncensored
-      </div>
-    </aside>
-
-    <main class="content">
-      <!-- 1. 外观与立绘 -->
-      <div class="tab-panel active" data-panel="appearance">
-        <div class="panel-head">
-          <h2>外观与立绘</h2>
-          <p>选择桌宠形态、分层立绘资源与默认停靠位置。</p>
-        </div>
-
-        <div class="card">
-          <div class="row">
-            <div class="row-label">
-              <div class="title">桌宠形态</div>
-              <div class="sub">SD 贴纸轻量可爱；游戏立绘支持呼吸感、脸红与 20 种差分表情</div>
+      <main class="content">
+        <!-- 1. 通用 -->
+        <section class="tab-panel active" data-panel="general">
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">触发的工作台</div>
+              <div class="row-desc">左键点击托盘图标或双击桌宠时唤起的应用</div>
             </div>
-            <div class="segmented" id="petFormSeg"></div>
+            <div class="row-control">
+              <select id="dshApp" class="w-md"></select>
+            </div>
           </div>
 
-          <div id="tachieBlock">
-            <div class="field">
-              <span>素材目录</span>
-              <input id="spriteRoot" type="text" placeholder="留空使用 <repo>/assets（可填解包 imgs 目录）" />
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">Antigravity 启动注入代理</div>
+              <div class="row-desc">仅向 Antigravity 及子进程注入本地代理环境变量（不改系统全局代理，自动探测 scutil 与常用端口）</div>
             </div>
-            <div class="row" style="margin-top: 8px">
-              <div class="row-label">
-                <div class="title">分辨率包</div>
-                <div class="sub">z1 清晰度与内存最均衡</div>
-              </div>
-              <div class="segmented" id="spritePackSeg"></div>
+            <div class="row-control">
+              <label class="switch"><input id="agyInjectProxy" type="checkbox" /><span class="track"></span></label>
             </div>
-            <div class="row">
-              <div class="row-label">
-                <div class="title">身体抽取</div>
-                <div class="sub">随机模式会在每次开口时自动换装</div>
-              </div>
-              <div class="segmented" id="spriteModeSeg"></div>
+          </div>
+
+          <div id="agyProxyPortGroup" class="sub-group hidden">
+            <div class="sub-row">
+              <span class="sub-label">指定代理端口</span>
+              <input id="agyProxyPort" type="text" class="w-full" placeholder="留空自动探测（支持 10808 / 10809 / 7890 / 7897 / 7891）" />
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">MCP 服务地址</div>
+              <div class="row-desc">Streamable HTTP 端点，供 DSH / DSHU / Antigravity 接入</div>
+            </div>
+            <div class="row-control">
+              <input id="mcpUrl" type="text" class="w-md" readonly />
+              <button id="copyMcpUrl" type="button" class="btn">复制</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">MCP 监听端口</div>
+              <div class="row-desc">修改后需重启 Asumi Desktop 生效</div>
+            </div>
+            <div class="row-control">
+              <input id="mcpPort" type="number" class="w-sm" min="1024" max="65535" step="1" />
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">强制出声</div>
+              <div class="row-desc">开启后长回复也允许调用语音播报（替代原 /asumi 指令）</div>
+            </div>
+            <div class="row-control">
+              <label class="switch"><input id="forceSpeak" type="checkbox" /><span class="track"></span></label>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">时段问候与久坐提醒</div>
+              <div class="row-desc">本地零 Token 心跳：启动问候、整点喝水与深夜早睡提醒</div>
+            </div>
+            <div class="row-control">
+              <label class="switch"><input id="companionReminders" type="checkbox" /><span class="track"></span></label>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">拖拽文件后自动复制整理指令</div>
+              <div class="row-desc">将文件拖到桌宠上后自动复制提示词，到工作台 ⌘V 即可整理</div>
+            </div>
+            <div class="row-control">
+              <label class="switch"><input id="inboxAutoCopy" type="checkbox" /><span class="track"></span></label>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. 外观 -->
+        <section class="tab-panel" data-panel="appearance">
+          <div class="setting-row block">
+            <div class="row-info">
+              <div class="row-title">界面外观</div>
+              <div class="row-desc">选择设置窗口的明暗主题</div>
+            </div>
+            <div class="theme-grid" id="themeGrid">
+              <button type="button" class="theme-tile" data-theme-pick="system">
+                <div class="theme-preview">
+                  <div class="half light"><div class="bar"></div><div class="block"></div></div>
+                  <div class="half dark"><div class="bar"></div><div class="block"></div></div>
+                </div>
+                <div class="theme-meta">
+                  <span class="radio-dot"></span>
+                  <div>
+                    <div class="theme-name">跟随系统</div>
+                    <div class="theme-sub">同步系统</div>
+                  </div>
+                </div>
+              </button>
+              <button type="button" class="theme-tile" data-theme-pick="light">
+                <div class="theme-preview">
+                  <div class="half light"><div class="bar"></div><div class="block"></div></div>
+                  <div class="half light"><div class="bar"></div><div class="block"></div></div>
+                </div>
+                <div class="theme-meta">
+                  <span class="radio-dot"></span>
+                  <div>
+                    <div class="theme-name">浅色</div>
+                    <div class="theme-sub">始终浅色</div>
+                  </div>
+                </div>
+              </button>
+              <button type="button" class="theme-tile" data-theme-pick="dark">
+                <div class="theme-preview">
+                  <div class="half dark"><div class="bar"></div><div class="block"></div></div>
+                  <div class="half dark"><div class="bar"></div><div class="block"></div></div>
+                </div>
+                <div class="theme-meta">
+                  <span class="radio-dot"></span>
+                  <div>
+                    <div class="theme-name">深色</div>
+                    <div class="theme-sub">始终深色</div>
+                  </div>
+                </div>
+              </button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">桌宠形态</div>
+              <div class="row-desc">仅在启动或点击「刷新立绘」时按规则换装，修改其他设置不会打断当前立绘</div>
+            </div>
+            <div class="row-control">
+              <button id="refreshSpriteTop" type="button" class="btn hidden">刷新立绘</button>
+              <select id="petForm">
+                <option value="sd">SD 贴纸</option>
+                <option value="tachie">游戏立绘</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="tachieBlock" class="sub-group hidden">
+            <div class="sub-row">
+              <span class="sub-label">素材目录</span>
+              <input id="spriteRoot" type="text" class="w-full" placeholder="留空使用 <repo>/assets（或解包 imgs 目录）" />
+            </div>
+            <div class="sub-row">
+              <span class="sub-label">分辨率包</span>
+              <select id="spritePack" class="w-md">
+                <option value="no">原图 no</option>
+                <option value="z1">高清 z1</option>
+                <option value="z2">特写 z2</option>
+              </select>
+            </div>
+            <div class="sub-row">
+              <span class="sub-label">身体抽取</span>
+              <select id="spriteMode" class="w-md">
+                <option value="all">全部随机</option>
+                <option value="subset">子集随机</option>
+                <option value="fixed">固定服装</option>
+              </select>
             </div>
             <div class="bodies-grid" id="spriteBodies"></div>
             <div class="btn-row">
-              <button id="testSprite" type="button" class="btn btn-primary">测试立绘</button>
+              <button id="refreshSprite" type="button" class="btn btn-accent">刷新立绘</button>
             </div>
           </div>
-        </div>
 
-        <div class="card">
-          <div class="card-title">字幕样式（思源黑体 B + Fontworks 日文字体）</div>
-          <p class="card-desc">中文行内置思源黑体 Bold，日文行优先匹配本机 Skip（スキップ）并内置同厂 Fontworks Klee One；可自定义底部背景颜色与不透明度。</p>
-          <div class="field" style="margin-top: 4px">
-            <span>背景颜色</span>
-            <input
-              id="captionBgColor"
-              type="color"
-              style="width: 44px; height: 30px; padding: 2px; flex: 0 0 auto; cursor: pointer"
-            />
-            <div class="btn-row" style="margin-top: 0; gap: 6px" id="captionPresets">
-              <button type="button" class="btn" data-color="#180c2e">深紫</button>
-              <button type="button" class="btn" data-color="#0e0e14">玄黑</button>
-              <button type="button" class="btn" data-color="#0f1b33">夜蓝</button>
-              <button type="button" class="btn" data-color="#2c1422">樱褐</button>
-              <button type="button" class="btn" data-color="#232530">柔灰</button>
+          <div class="setting-row block">
+            <div class="row-info">
+              <div class="row-title">字幕背景色与预览</div>
+              <div class="row-desc">双语字幕统一内置 975 黑体（LXGW 975Hei）；可选择预设底色或自定义颜色</div>
+            </div>
+            <div class="color-chips" id="captionPresets">
+              <button type="button" class="color-chip" data-color="#180c2e"><span class="color-swatch" style="background:#180c2e"></span>深紫</button>
+              <button type="button" class="color-chip" data-color="#0e0e14"><span class="color-swatch" style="background:#0e0e14"></span>玄黑</button>
+              <button type="button" class="color-chip" data-color="#0f1b33"><span class="color-swatch" style="background:#0f1b33"></span>夜蓝</button>
+              <button type="button" class="color-chip" data-color="#2c1422"><span class="color-swatch" style="background:#2c1422"></span>樱褐</button>
+              <button type="button" class="color-chip" data-color="#232530"><span class="color-swatch" style="background:#232530"></span>柔灰</button>
+              <label class="color-custom" title="自定义字幕底色">
+                <input id="captionBgColor" type="color" />
+                <span id="captionHexText">#180C2E</span>
+              </label>
+            </div>
+            <div class="caption-preview-stage">
+              <div class="caption-preview-bar" id="captionLiveBar">
+                <div>「先輩，今天也辛苦啦……要不要一起休息一下？」</div>
+                <div>「先輩、今日もお疲れ様です……少し休憩しませんか？」</div>
+              </div>
             </div>
           </div>
-          <div class="field">
-            <span>不透明度</span>
-            <input
-              id="captionBgOpacity"
-              type="range"
-              min="0"
-              max="1"
-              step="0.02"
-              style="flex: 1; accent-color: var(--accent)"
-            />
-            <span id="captionOpacityText" style="width: 42px; text-align: right">76%</span>
-          </div>
-        </div>
 
-        <div class="card">
-          <div class="card-title">位置与停靠</div>
-          <p class="card-desc">按住左键拖拽可移动あすみ；单击可轻触互动，双击可打断朗读或唤起 DSH。</p>
-          <div class="btn-row">
-            <button id="setDefaultPos" type="button" class="btn">将当前位置设为默认</button>
-            <button id="returnDefault" type="button" class="btn">回到默认位置</button>
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">字幕背景不透明度</div>
+              <div class="row-desc">调整底部渐变遮罩的浓淡</div>
+            </div>
+            <div class="row-control">
+              <input id="captionBgOpacity" type="range" min="0" max="1" step="0.02" style="width:140px;accent-color:var(--accent)" />
+              <span id="captionOpacityText" style="width:36px;text-align:right;font-size:12px;color:var(--muted)">76%</span>
+            </div>
           </div>
-        </div>
-      </div>
 
-      <!-- 2. 陪伴与专注 -->
-      <div class="tab-panel" data-panel="companion">
-        <div class="panel-head">
-          <h2>陪伴与专注</h2>
-          <p>调整存在方式、出现动画、本地提醒与番茄钟专注模式。</p>
-        </div>
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">位置与停靠</div>
+              <div class="row-desc">左键拖拽移动桌宠；单击互动，双击打断朗读或唤起工作台</div>
+            </div>
+            <div class="row-control">
+              <button id="setDefaultPos" type="button" class="btn">设为默认</button>
+              <button id="returnDefault" type="button" class="btn">回到默认</button>
+            </div>
+          </div>
+        </section>
 
-        <div class="card">
-          <div class="card-title">番茄钟 · 专注陪伴</div>
-          <p class="card-desc">开启后あすみ会切到认真模式陪你倒计时，结束时弹出桌面通知夸奖先輩。</p>
-          <div id="focusBanner" class="focus-banner hidden">
-            <div>
-              <div style="font-weight: 600" id="focusLabel">专注时间</div>
-              <div style="font-size: 11.5px; color: var(--text-secondary)">正在陪先輩一起专注中…</div>
+        <!-- 3. 陪伴 -->
+        <section class="tab-panel" data-panel="companion">
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">存在方式</div>
+              <div class="row-desc">透明模式下仅在开口说话或互动时短暂现身</div>
             </div>
-            <div class="time" id="focusRemain">25:00</div>
+            <div class="row-control">
+              <select id="presence">
+                <option value="always">常驻</option>
+                <option value="ghost">透明</option>
+                <option value="hidden">隐藏</option>
+              </select>
+            </div>
           </div>
-          <div class="btn-row">
-            <button id="startFocus25" type="button" class="btn btn-primary">开始 25 分钟番茄钟</button>
-            <button id="startFocus45" type="button" class="btn">开始 45 分钟深度专注</button>
-            <button id="stopFocus" type="button" class="btn btn-danger hidden">结束专注</button>
-          </div>
-        </div>
 
-        <div class="card">
-          <div class="row">
-            <div class="row-label">
-              <div class="title">人格模式</div>
-              <div class="sub">平时是温柔怕生的「錦 あすみ」；切换「雪景シキ」体验直播间元气反差</div>
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">出现模组</div>
+              <div class="row-desc">透明模式下的登场与退场动画</div>
             </div>
-            <div class="segmented" id="personaModeSeg"></div>
-          </div>
-          <div class="row">
-            <div class="row-label">
-              <div class="title">存在方式</div>
-              <div class="sub">透明模式下只在说话或互动时短暂现身</div>
+            <div class="row-control">
+              <select id="appearance">
+                <option value="fade">淡入淡出</option>
+                <option value="peek-bottom">右下探头</option>
+              </select>
             </div>
-            <div class="segmented" id="presenceSeg"></div>
           </div>
-          <div class="row">
-            <div class="row-label">
-              <div class="title">出现模组</div>
-              <div class="sub">透明模式下的登场与退场动画</div>
-            </div>
-            <div class="segmented" id="appearanceSeg"></div>
-          </div>
-          <div class="row">
-            <div class="row-label">
-              <div class="title">窗口置顶</div>
-              <div class="sub">始终浮在其他窗口之上</div>
-            </div>
-            <label class="switch"><input id="onTop" type="checkbox" /><span class="track"></span></label>
-          </div>
-          <div class="row">
-            <div class="row-label">
-              <div class="title">跨桌面显示</div>
-              <div class="sub">切换 macOS Space 时跟随出现</div>
-            </div>
-            <label class="switch"><input id="allSpaces" type="checkbox" /><span class="track"></span></label>
-          </div>
-          <div class="row">
-            <div class="row-label">
-              <div class="title">点击穿透</div>
-              <div class="sub">透明背景穿透点击，仅角色身上可右键与拖拽</div>
-            </div>
-            <label class="switch"><input id="clickThrough" type="checkbox" /><span class="track"></span></label>
-          </div>
-          <div class="row">
-            <div class="row-label">
-              <div class="title">锁定位置</div>
-              <div class="sub">防止误拖移动桌宠</div>
-            </div>
-            <label class="switch"><input id="noMove" type="checkbox" /><span class="track"></span></label>
-          </div>
-        </div>
 
-        <div class="card">
-          <div class="row">
-            <div class="row-label">
-              <div class="title">时段问候与久坐提醒</div>
-              <div class="sub">零 Token 本地心跳：启动问候、每小时提醒喝水与深夜早睡提醒</div>
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">窗口置顶</div>
+              <div class="row-desc">始终浮在其他窗口之上</div>
             </div>
-            <label class="switch"><input id="companionReminders" type="checkbox" /><span class="track"></span></label>
+            <div class="row-control">
+              <label class="switch"><input id="onTop" type="checkbox" /><span class="track"></span></label>
+            </div>
           </div>
-          <div class="row">
-            <div class="row-label">
-              <div class="title">拖拽文件后自动复制整理指令</div>
-              <div class="sub">将文件拖给あすみ后自动复制提示词，到 DSH 直接 ⌘V 即可开始整理</div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">跨桌面显示</div>
+              <div class="row-desc">切换 macOS Space 时跟随出现</div>
             </div>
-            <label class="switch"><input id="inboxAutoCopy" type="checkbox" /><span class="track"></span></label>
+            <div class="row-control">
+              <label class="switch"><input id="allSpaces" type="checkbox" /><span class="track"></span></label>
+            </div>
           </div>
-        </div>
-      </div>
 
-      <!-- 3. 语音与音频 -->
-      <div class="tab-panel" data-panel="voice">
-        <div class="panel-head">
-          <h2>语音与音频</h2>
-          <p>配置 Style-Bert-VITS2 角色语音与本地 BGM / 音效素材。</p>
-        </div>
-
-        <div class="card">
-          <div class="row">
-            <div class="row-label">
-              <div class="title">语音引擎</div>
-              <div class="sub">克隆语音仅朗读日语行；服务无应答时保持静默</div>
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">点击穿透</div>
+              <div class="row-desc">透明区域穿透点击，仅角色身上响应右键与拖拽</div>
             </div>
-            <div class="segmented" id="voiceBackendSeg"></div>
+            <div class="row-control">
+              <label class="switch"><input id="clickThrough" type="checkbox" /><span class="track"></span></label>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">锁定位置</div>
+              <div class="row-desc">防止误拖拽移动桌宠</div>
+            </div>
+            <div class="row-control">
+              <label class="switch"><input id="noMove" type="checkbox" /><span class="track"></span></label>
+            </div>
+          </div>
+
+          <div class="setting-row block">
+            <div class="row-info">
+              <div class="row-title">番茄钟专注陪伴</div>
+              <div class="row-desc">开启后切换认真表情倒计时，结束时弹出桌面通知</div>
+            </div>
+            <div id="focusBanner" class="focus-strip hidden">
+              <div>
+                <div style="font-weight:500" id="focusLabel">专注时间</div>
+                <div style="font-size:11.5px;color:var(--muted)">正在陪先輩专注中…</div>
+              </div>
+              <div class="time" id="focusRemain">25:00</div>
+            </div>
+            <div class="btn-row">
+              <button id="startFocus25" type="button" class="btn btn-accent">25 分钟番茄钟</button>
+              <button id="startFocus45" type="button" class="btn">45 分钟深度专注</button>
+              <button id="stopFocus" type="button" class="btn btn-danger hidden">结束专注</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. 语音 -->
+        <section class="tab-panel" data-panel="voice">
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">语音引擎</div>
+              <div class="row-desc">克隆语音仅朗读日语行；服务无应答时保持静默</div>
+            </div>
+            <div class="row-control">
+              <select id="voiceBackend">
+                <option value="asumi">克隆语音</option>
+                <option value="system">系统语音</option>
+              </select>
+            </div>
           </div>
 
           <div id="asumiTtsFields">
-            <div class="row">
-              <div class="row-label">
-                <div class="title">懒启动服务</div>
-                <div class="sub">首次说日语时自动拉起本地 uvicorn 服务</div>
+            <div class="setting-row">
+              <div class="row-info">
+                <div class="row-title">服务地址</div>
+                <div class="row-desc">本地或局域网 Asumi-TTS HTTP 地址</div>
               </div>
-              <label class="switch"><input id="ttsLazyStart" type="checkbox" /><span class="track"></span></label>
+              <div class="row-control">
+                <input id="ttsUrl" type="text" class="w-lg" placeholder="http://127.0.0.1:8077" />
+              </div>
             </div>
-            <div class="field" id="ttsRepoField">
-              <span>语音仓库</span>
-              <input id="ttsRepo" type="text" placeholder="/path/to/Asumi-TTS" />
-            </div>
-            <div class="field">
-              <span>服务地址</span>
-              <input id="ttsUrl" type="text" placeholder="http://127.0.0.1:8077" />
-            </div>
-            <div class="field" id="ttsPythonField">
-              <span>Python 路径</span>
-              <input id="ttsPython" type="text" placeholder="python3" />
-            </div>
-            <div class="field">
-              <span>语速倍率</span>
-              <input id="ttsLength" type="number" step="0.05" min="0.5" max="2" />
-            </div>
-          </div>
 
-          <div id="systemVoiceFields">
-            <div class="field">
-              <span>统一嗓音</span>
-              <select id="voice"></select>
+            <div class="setting-row">
+              <div class="row-info">
+                <div class="row-title">语速倍率</div>
+                <div class="row-desc">数值越大语速越慢（0.5 – 2.0，默认 1.0）</div>
+              </div>
+              <div class="row-control">
+                <input id="ttsLength" type="number" class="w-sm" step="0.05" min="0.5" max="2" />
+              </div>
             </div>
-            <div class="field">
-              <span>日语嗓音</span>
-              <select id="voiceJa"></select>
+
+            <div class="setting-row">
+              <div class="row-info">
+                <div class="row-title">懒启动本地服务</div>
+                <div class="row-desc">首次发声时自动拉起本机 uvicorn 服务（远程服务可关闭）</div>
+              </div>
+              <div class="row-control">
+                <label class="switch"><input id="ttsLazyStart" type="checkbox" /><span class="track"></span></label>
+              </div>
             </div>
-            <div class="field">
-              <span>中文嗓音</span>
-              <select id="voiceZh"></select>
-            </div>
-            <div class="field">
-              <span>其他语言</span>
-              <select id="voiceEn"></select>
+
+            <div id="ttsLocalGroup" class="sub-group">
+              <div class="sub-row" id="ttsRepoField">
+                <span class="sub-label">语音仓库</span>
+                <input id="ttsRepo" type="text" class="w-full" placeholder="/path/to/Asumi-TTS" />
+              </div>
+              <div class="sub-row" id="ttsPythonField">
+                <span class="sub-label">Python 路径</span>
+                <input id="ttsPython" type="text" class="w-full" placeholder="python3" />
+              </div>
             </div>
           </div>
-        </div>
 
-        <div class="card">
-          <div class="card-title">本地音频素材（BGM / 音效）</div>
-          <p class="card-desc">放入 mp3 / wav / m4a / flac 等素材，可通过托盘、专注模式或 MCP 播放。</p>
-          <div class="field">
-            <span>音频目录</span>
-            <input id="audioDir" type="text" placeholder="留空使用 <repo>/assets/audio" />
-          </div>
-          <div class="field">
-            <span>默认音量</span>
-            <input id="audioVolume" type="number" step="0.05" min="0.05" max="2" />
-          </div>
-          <div class="btn-row">
-            <button id="refreshAudio" type="button" class="btn">刷新曲目</button>
-            <button id="stopAudio" type="button" class="btn btn-danger">停止播放</button>
-          </div>
-          <div class="list" id="audioList"></div>
-        </div>
-      </div>
-
-      <!-- 4. MCP 与连接 -->
-      <div class="tab-panel" data-panel="mcp">
-        <div class="panel-head">
-          <h2>MCP 与连接</h2>
-          <p>通过标准 Streamable HTTP MCP 接入官方 DeepSeek Harness 或其他 Agent。</p>
-        </div>
-
-        <div class="card">
-          <div class="field" style="margin-top: 0">
-            <span>MCP 地址</span>
-            <input id="mcpUrl" type="text" readonly />
-            <button id="copyMcpUrl" type="button" class="btn">复制</button>
-          </div>
-          <div class="field">
-            <span>监听端口</span>
-            <input id="mcpPort" type="number" min="1024" max="65535" step="1" />
-          </div>
-          <div class="field">
-            <span>触发的工作台</span>
-            <select id="dshApp"></select>
-          </div>
-          <div class="row" style="margin-top: 10px">
-            <div class="row-label">
-              <div class="title">强制出声</div>
-              <div class="sub">打开后即使长回复也允许调用语音播报（替代原 /asumi 指令）</div>
+          <div id="systemVoiceFields" class="hidden">
+            <div class="setting-row">
+              <div class="row-info"><div class="row-title">统一嗓音</div></div>
+              <div class="row-control"><select id="voice" class="w-md"></select></div>
             </div>
-            <label class="switch"><input id="forceSpeak" type="checkbox" /><span class="track"></span></label>
+            <div class="setting-row">
+              <div class="row-info"><div class="row-title">日语嗓音</div></div>
+              <div class="row-control"><select id="voiceJa" class="w-md"></select></div>
+            </div>
+            <div class="setting-row">
+              <div class="row-info"><div class="row-title">中文嗓音</div></div>
+              <div class="row-control"><select id="voiceZh" class="w-md"></select></div>
+            </div>
+            <div class="setting-row">
+              <div class="row-info"><div class="row-title">其他语言</div></div>
+              <div class="row-control"><select id="voiceEn" class="w-md"></select></div>
+            </div>
           </div>
-        </div>
+        </section>
 
-        <div class="card">
-          <div class="card-title">外部 Hook 入口</div>
-          <p class="card-desc" style="margin-bottom: 0">
-            除 MCP 外，本服务还提供 <code>POST /event</code>（支持 <code>pet-state</code> /
-            <code>pet-mode</code> / <code>notify</code> / <code>say</code> / <code>audio</code>）与
-            <code>GET /health</code>，可用于 DSH 外部 Hook 联动思考表情。
-          </p>
-        </div>
-      </div>
+        <!-- 5. 音乐 -->
+        <section class="tab-panel" data-panel="music">
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">Gemini 多模态听歌分析</div>
+              <div class="row-desc">仅使用正规 Gemini API Key 将压缩音频片段送给官方 API 听辨配器、旋律与唱腔；留空自动回退本地 MIR</div>
+            </div>
+            <div class="row-control">
+              <label class="switch"><input id="geminiEnableAudio" type="checkbox" /><span class="track"></span></label>
+            </div>
+          </div>
 
-      <!-- 5. 效率工具 -->
-      <div class="tab-panel" data-panel="tools">
-        <div class="panel-head">
-          <h2>效率工具</h2>
-          <p>配置白名单快捷指令、脚本与定期汇总的信息源。</p>
-        </div>
+          <div id="geminiAudioGroup" class="sub-group">
+            <div class="sub-row">
+              <span class="sub-label">API Key</span>
+              <input id="geminiApiKey" type="password" class="w-full" autocomplete="off" placeholder="留空自动读取环境变量或 DSH/DSHU 保存的 GEMINI_API_KEY" />
+            </div>
+            <div class="sub-row">
+              <span class="sub-label">多模态模型</span>
+              <input id="geminiAudioModel" type="text" class="w-full" placeholder="gemini-2.5-flash" />
+            </div>
+          </div>
 
-        <div class="card">
-          <div class="card-title">快捷指令与脚本白名单</div>
-          <p class="card-desc">只有在此勾选或添加的命令才允许あすみ通过 <code>asumi_run</code> 执行。</p>
-          <div class="btn-row" style="margin-top: 0">
-            <button id="refreshShortcuts" type="button" class="btn">刷新 macOS 快捷指令</button>
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">本地音频目录</div>
+              <div class="row-desc">留空使用 <code>&lt;repo&gt;/assets/audio</code></div>
+            </div>
+            <div class="row-control">
+              <input id="audioDir" type="text" class="w-lg" placeholder="留空使用默认目录" />
+            </div>
           </div>
-          <div class="list" id="shortcutsList"></div>
 
-          <div class="field" style="margin-top: 14px">
-            <span>添加脚本</span>
-            <input id="scriptPath" type="text" placeholder="/path/to/script.sh" />
-            <button id="addScript" type="button" class="btn btn-primary">添加</button>
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">默认播放音量</div>
+              <div class="row-desc">范围 0.05 – 2.0</div>
+            </div>
+            <div class="row-control">
+              <input id="audioVolume" type="number" class="w-sm" step="0.05" min="0.05" max="2" />
+            </div>
           </div>
-          <div class="list" id="scriptsList"></div>
-        </div>
 
-        <div class="card">
-          <div class="card-title">信息源订阅（定期汇总）</div>
-          <p class="card-desc">配置网站、RSS 或社交媒体，供 <code>asumi-digest</code> Skill 抓取汇总。</p>
-          <div class="field" style="margin-top: 0">
-            <span>名称</span>
-            <input id="feedName" type="text" placeholder="如：Hacker News" />
+          <div class="setting-row block">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
+              <div class="row-info">
+                <div class="row-title">已发现的本地音频素材</div>
+                <div class="row-desc">支持 mp3 / wav / m4a / flac，可通过 MCP 或托盘播放</div>
+              </div>
+              <div class="row-control">
+                <button id="refreshAudio" type="button" class="btn">刷新</button>
+                <button id="stopAudio" type="button" class="btn btn-danger">停止</button>
+              </div>
+            </div>
+            <div class="list" id="audioList"></div>
           </div>
-          <div class="field">
-            <span>地址</span>
-            <input id="feedUrl" type="text" placeholder="https://news.ycombinator.com" />
-          </div>
-          <div class="field">
-            <span>关注重点</span>
-            <input id="feedNote" type="text" placeholder="（可选）如：AI Agent 与 Rust" />
-          </div>
-          <div class="btn-row">
-            <button id="addFeed" type="button" class="btn btn-primary">添加信息源</button>
-          </div>
-          <div class="list" id="feedsList"></div>
-        </div>
-      </div>
+        </section>
 
-      <!-- 6. Skills 扩展 -->
-      <div class="tab-panel" data-panel="skills">
-        <div class="panel-head">
-          <h2>Skills 扩展</h2>
-          <p>自动发现 <code>~/.dsh-uncensored/skills/</code>、<code>~/.dsh/skills/</code> 与 <code>~/.agents/skills/</code> 中的内置及第三方 Skill。</p>
-        </div>
-
-        <div class="card">
-          <div class="btn-row" style="margin-top: 0">
-            <button id="openSkillsDir" type="button" class="btn btn-primary">在 Finder 中打开 Skills 目录</button>
-            <button id="refreshSkills" type="button" class="btn">刷新列表</button>
+        <!-- 6. 扩展 -->
+        <section class="tab-panel" data-panel="extensions">
+          <div class="setting-row block">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
+              <div class="row-info">
+                <div class="row-title">已安装的 Skills</div>
+                <div class="row-desc">扫描 <code>~/.dsh-uncensored/skills</code>、<code>~/.dsh/skills</code>、<code>~/.gemini/config/skills</code> 与 <code>~/.agents/skills</code></div>
+              </div>
+              <div class="row-control">
+                <button id="openSkillsDir" type="button" class="btn">打开目录</button>
+                <button id="refreshSkills" type="button" class="btn">刷新</button>
+              </div>
+            </div>
+            <div class="list" id="skillsList"></div>
           </div>
-          <div class="list" id="skillsList" style="max-height: 360px"></div>
-        </div>
-      </div>
-    </main>
+
+          <div class="setting-row block">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
+              <div class="row-info">
+                <div class="row-title">macOS 快捷指令白名单</div>
+                <div class="row-desc">仅勾选后的快捷指令允许通过 <code>asumi_run</code> 调用</div>
+              </div>
+              <div class="row-control">
+                <button id="refreshShortcuts" type="button" class="btn">刷新列表</button>
+              </div>
+            </div>
+            <div class="list" id="shortcutsList"></div>
+          </div>
+
+          <div class="setting-row block">
+            <div class="row-info">
+              <div class="row-title">脚本白名单</div>
+              <div class="row-desc">允许通过 <code>asumi_run</code> 执行的本地脚本绝对路径</div>
+            </div>
+            <div style="display:flex;gap:8px;margin-top:10px">
+              <input id="scriptPath" type="text" class="w-full" placeholder="/path/to/script.sh" />
+              <button id="addScript" type="button" class="btn btn-accent">添加</button>
+            </div>
+            <div class="list" id="scriptsList"></div>
+          </div>
+
+          <div class="setting-row block">
+            <div class="row-info">
+              <div class="row-title">信息源订阅</div>
+              <div class="row-desc">供 <code>asumi-digest</code> Skill 抓取汇总的网站或 RSS</div>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1.6fr;gap:8px;margin-top:10px">
+              <input id="feedName" type="text" placeholder="名称（如 Hacker News）" />
+              <input id="feedUrl" type="text" placeholder="地址（https://...）" />
+            </div>
+            <div style="display:flex;gap:8px;margin-top:8px">
+              <input id="feedNote" type="text" class="w-full" placeholder="关注重点（可选）" />
+              <button id="addFeed" type="button" class="btn btn-accent">添加</button>
+            </div>
+            <div class="list" id="feedsList"></div>
+          </div>
+        </section>
+      </main>
+    </div>
 
     <div class="toast" id="toast">已保存</div>
 
     <script>
       const invoke = (cmd, args) => window.asumi.invoke(cmd, args)
       const toastEl = document.getElementById('toast')
+      const darkMedia = window.matchMedia('(prefers-color-scheme: dark)')
       let toastTimer = null
 
       function showToast(msg = '已保存') {
         toastEl.textContent = msg
         toastEl.classList.add('show')
         clearTimeout(toastTimer)
-        toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1600)
+        toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1500)
       }
 
-      // Sidebar tab switching
+      function applyTheme(pref) {
+        const mode = pref === 'light' || pref === 'dark' ? pref : (darkMedia.matches ? 'dark' : 'light')
+        document.documentElement.dataset.theme = mode
+        document.querySelectorAll('#themeGrid .theme-tile').forEach((tile) => {
+          tile.classList.toggle('active', tile.dataset.themePick === (pref || 'dark'))
+        })
+      }
+      darkMedia.addEventListener('change', () => {
+        if (state && state.settingsTheme === 'system') applyTheme('system')
+      })
+
+      // Sidebar navigation
       document.querySelectorAll('.nav-item').forEach((btn) => {
         btn.addEventListener('click', () => {
           const tab = btn.dataset.tab
           document.querySelectorAll('.nav-item').forEach((b) => b.classList.toggle('active', b === btn))
-          document
-            .querySelectorAll('.tab-panel')
-            .forEach((p) => p.classList.toggle('active', p.dataset.panel === tab))
+          document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.dataset.panel === tab))
         })
       })
 
       let state = null
       let options = null
       let catalog = null
-      const drawn = new Set()
+      const thumbDataUrlCache = new Map()
+      const thumbPending = new Map()
+      const layerImgCache = new Map()
 
-      function renderSegmented(container, items, labels, current, onPick) {
-        container.replaceChildren()
-        for (const value of items) {
-          const btn = document.createElement('button')
-          btn.type = 'button'
-          btn.textContent = labels[value] || value
-          if (value === current) btn.classList.add('active')
-          btn.addEventListener('click', () => onPick(value))
-          container.append(btn)
+      function describeSpriteBody(id) {
+        const clothMap = {
+          cloth1: '千玉学园校服',
+          cloth2: '私服 · 连帽开衫',
+          cloth3: '私服 · 猫耳兜帽'
+        }
+        const poseMap = {
+          'a__action1': '自然微侧',
+          'a__action2': '单手轻抚胸前',
+          'b__action1': '双手轻捏发梢',
+          'b__action2': '乖巧正立'
+        }
+        const m = /^([a-z])__(action\d+)__(cloth\d+)$/i.exec(String(id || ''))
+        if (m) {
+          const group = m[1].toLowerCase()
+          const action = m[2].toLowerCase()
+          const cloth = m[3].toLowerCase()
+          const outfit = clothMap[cloth] || `服装 ${cloth.replace('cloth', '')}`
+          const pose = poseMap[`${group}__${action}`] || `姿态 ${group.toUpperCase()}-${action.replace('action', '')}`
+          return { title: outfit, sub: pose }
+        }
+        return { title: String(id || ''), sub: '立绘差分' }
+      }
+
+      function hexToRgb(hex) {
+        const clean = String(hex || '#180c2e').replace('#', '')
+        if (!/^[0-9a-fA-F]{6}$/.test(clean)) return [24, 12, 46]
+        return [
+          Number.parseInt(clean.slice(0, 2), 16),
+          Number.parseInt(clean.slice(2, 4), 16),
+          Number.parseInt(clean.slice(4, 6), 16)
+        ]
+      }
+
+      function updateCaptionPreview(hexColor, opacity) {
+        const hex = String(hexColor || '#180c2e').toLowerCase()
+        const alpha = Number.isFinite(opacity) ? Math.max(0, Math.min(1, opacity)) : 0.76
+        const [r, g, b] = hexToRgb(hex)
+        document.getElementById('captionHexText').textContent = hex.toUpperCase()
+        document.getElementById('captionOpacityText').textContent = `${Math.round(alpha * 100)}%`
+        document.querySelectorAll('#captionPresets .color-chip').forEach((btn) => {
+          btn.classList.toggle('active', (btn.dataset.color || '').toLowerCase() === hex)
+        })
+        const bar = document.getElementById('captionLiveBar')
+        if (bar) {
+          bar.style.background = `linear-gradient(to bottom, rgba(${r},${g},${b},${(alpha * 0.65).toFixed(3)}) 0%, rgba(${r},${g},${b},${alpha.toFixed(3)}) 100%)`
         }
       }
 
@@ -1090,97 +1527,14 @@
       function render() {
         if (!state || !options) return
 
-        renderSegmented(
-          document.getElementById('petFormSeg'),
-          options.petForms,
-          { sd: 'SD 贴纸', tachie: '游戏立绘' },
-          state.petForm,
-          (v) => update({ petForm: v })
-        )
-        document.getElementById('tachieBlock').classList.toggle('hidden', state.petForm !== 'tachie')
-        document.getElementById('spriteRoot').value = state.spriteRoot || ''
+        applyTheme(state.settingsTheme || 'dark')
 
-        renderSegmented(
-          document.getElementById('spritePackSeg'),
-          options.spritePacks,
-          { no: '原图 no', z1: '高清 z1', z2: '特写 z2' },
-          state.spritePack,
-          (v) => update({ spritePack: v })
-        )
-        renderSegmented(
-          document.getElementById('spriteModeSeg'),
-          options.spriteModes,
-          { all: '全部随机', subset: '子集随机', fixed: '固定' },
-          state.spriteMode,
-          (v) => update({ spriteMode: v })
-        )
-
-        renderSegmented(
-          document.getElementById('personaModeSeg'),
-          options.personaModes || ['asumi', 'shiki'],
-          { asumi: '錦 あすみ', shiki: '雪景シキ' },
-          state.personaMode || 'asumi',
-          (v) => update({ personaMode: v })
-        )
-        renderSegmented(
-          document.getElementById('presenceSeg'),
-          options.presences,
-          { always: '常驻', ghost: '透明', hidden: '隐藏' },
-          state.presence,
-          (v) => update({ presence: v })
-        )
-        renderSegmented(
-          document.getElementById('appearanceSeg'),
-          options.appearances,
-          { fade: '淡入淡出', 'peek-bottom': '右下探头' },
-          state.appearance,
-          (v) => update({ appearance: v })
-        )
-
-        document.getElementById('onTop').checked = !!state.onTop
-        document.getElementById('allSpaces').checked = !!state.allSpaces
-        document.getElementById('clickThrough').checked = !!state.clickThrough
-        document.getElementById('noMove').checked = !!state.noMove
-        document.getElementById('companionReminders').checked = state.companionReminders !== false
-        document.getElementById('inboxAutoCopy').checked = state.inboxAutoCopy !== false
-        document.getElementById('forceSpeak').checked = !!state.forceSpeak
-
-        renderSegmented(
-          document.getElementById('voiceBackendSeg'),
-          options.voiceBackends,
-          { asumi: '克隆语音', system: '系统语音' },
-          state.voiceBackend,
-          (v) => update({ voiceBackend: v })
-        )
-        const isAsumiVoice = state.voiceBackend === 'asumi'
-        document.getElementById('asumiTtsFields').classList.toggle('hidden', !isAsumiVoice)
-        document.getElementById('systemVoiceFields').classList.toggle('hidden', isAsumiVoice)
-        document.getElementById('ttsLazyStart').checked = !!state.ttsLazyStart
-        document.getElementById('ttsRepoField').classList.toggle('hidden', !state.ttsLazyStart)
-        document.getElementById('ttsPythonField').classList.toggle('hidden', !state.ttsLazyStart)
-        document.getElementById('ttsRepo').value = state.ttsRepo || ''
-        document.getElementById('ttsUrl').value = state.ttsUrl || ''
-        document.getElementById('ttsPython').value = state.ttsPython || ''
-        document.getElementById('ttsLength').value = state.ttsLength ?? 1.0
-
-        populateVoices(document.getElementById('voice'), state.voice, options.voices)
-        populateVoices(document.getElementById('voiceJa'), state.voiceJa, options.voices)
-        populateVoices(document.getElementById('voiceZh'), state.voiceZh, options.voices)
-        populateVoices(document.getElementById('voiceEn'), state.voiceEn, options.voices)
-
-        document.getElementById('audioDir').value = state.audioDir || ''
-        document.getElementById('audioVolume').value = state.audioVolume ?? 0.8
-        document.getElementById('mcpPort').value = state.mcpPort || 3099
-        document.getElementById('captionBgColor').value = state.captionBgColor || '#180c2e'
-        const capOpacity = state.captionBgOpacity ?? 0.76
-        document.getElementById('captionBgOpacity').value = capOpacity
-        document.getElementById('captionOpacityText').textContent = `${Math.round(capOpacity * 100)}%`
-
+        // General
         const dshSelect = document.getElementById('dshApp')
         dshSelect.replaceChildren()
         const harnesses = (options.harnesses && options.harnesses.length > 0)
           ? options.harnesses
-          : ['DeepSeek Harness Uncensored', 'DeepSeek Harness']
+          : ['DeepSeek Harness Uncensored', 'DeepSeek Harness', 'Antigravity']
         for (const name of harnesses) {
           const opt = document.createElement('option')
           opt.value = name
@@ -1194,6 +1548,60 @@
           dshSelect.append(opt)
         }
         dshSelect.value = state.dshApp || harnesses[0]
+
+        document.getElementById('agyInjectProxy').checked = !!state.agyInjectProxy
+        document.getElementById('agyProxyPortGroup').classList.toggle('hidden', !state.agyInjectProxy)
+        document.getElementById('agyProxyPort').value = state.agyProxyPort || ''
+        document.getElementById('mcpPort').value = state.mcpPort || 3099
+        document.getElementById('forceSpeak').checked = !!state.forceSpeak
+        document.getElementById('companionReminders').checked = state.companionReminders !== false
+        document.getElementById('inboxAutoCopy').checked = state.inboxAutoCopy !== false
+
+        // Appearance
+        document.getElementById('petForm').value = state.petForm || 'sd'
+        const isTachie = state.petForm === 'tachie'
+        document.getElementById('tachieBlock').classList.toggle('hidden', !isTachie)
+        document.getElementById('refreshSpriteTop').classList.toggle('hidden', !isTachie)
+        document.getElementById('spriteRoot').value = state.spriteRoot || ''
+        document.getElementById('spritePack').value = state.spritePack || 'z1'
+        document.getElementById('spriteMode').value = state.spriteMode || 'all'
+        const capHex = state.captionBgColor || '#180c2e'
+        const capOpacity = state.captionBgOpacity ?? 0.76
+        document.getElementById('captionBgColor').value = capHex
+        document.getElementById('captionBgOpacity').value = capOpacity
+        updateCaptionPreview(capHex, capOpacity)
+
+        // Companion
+        document.getElementById('presence').value = state.presence || 'always'
+        document.getElementById('appearance').value = state.appearance || 'fade'
+        document.getElementById('onTop').checked = !!state.onTop
+        document.getElementById('allSpaces').checked = !!state.allSpaces
+        document.getElementById('clickThrough').checked = !!state.clickThrough
+        document.getElementById('noMove').checked = !!state.noMove
+
+        // Voice
+        document.getElementById('voiceBackend').value = state.voiceBackend || 'asumi'
+        const isAsumiVoice = (state.voiceBackend || 'asumi') === 'asumi'
+        document.getElementById('asumiTtsFields').classList.toggle('hidden', !isAsumiVoice)
+        document.getElementById('systemVoiceFields').classList.toggle('hidden', isAsumiVoice)
+        document.getElementById('ttsLazyStart').checked = !!state.ttsLazyStart
+        document.getElementById('ttsLocalGroup').classList.toggle('hidden', !state.ttsLazyStart)
+        document.getElementById('ttsRepo').value = state.ttsRepo || ''
+        document.getElementById('ttsUrl').value = state.ttsUrl || ''
+        document.getElementById('ttsPython').value = state.ttsPython || ''
+        document.getElementById('ttsLength').value = state.ttsLength ?? 1.0
+        populateVoices(document.getElementById('voice'), state.voice, options.voices)
+        populateVoices(document.getElementById('voiceJa'), state.voiceJa, options.voices)
+        populateVoices(document.getElementById('voiceZh'), state.voiceZh, options.voices)
+        populateVoices(document.getElementById('voiceEn'), state.voiceEn, options.voices)
+
+        // Music
+        document.getElementById('geminiEnableAudio').checked = state.geminiEnableAudio !== false
+        document.getElementById('geminiAudioGroup').classList.toggle('hidden', state.geminiEnableAudio === false)
+        document.getElementById('geminiApiKey').value = state.geminiApiKey || ''
+        document.getElementById('geminiAudioModel').value = state.geminiAudioModel || 'gemini-2.5-flash'
+        document.getElementById('audioDir').value = state.audioDir || ''
+        document.getElementById('audioVolume').value = state.audioVolume ?? 0.8
 
         renderBodies()
         renderScripts()
@@ -1223,51 +1631,71 @@
         })
       }
 
-      async function drawThumb(canvas, bodyId) {
+      async function loadLayerImage(packName, id) {
+        const key = `${(catalog && catalog.root) || ''}::${packName}::${id}`
+        if (layerImgCache.has(key)) return layerImgCache.get(key)
+        const dataUrl = await invoke('sprite_layer_data_url', { pack: packName, id })
+        const img = await loadImage(dataUrl)
+        layerImgCache.set(key, img)
+        return img
+      }
+
+      async function buildThumbDataUrl(bodyId) {
         const pack = previewPack()
-        if (!pack) return
-        const body = pack.bodies.find((b) => b.id === bodyId)
-        if (!body) return
-        const face =
-          pack.faces.find((f) => f.id === body.group + '0004') ||
-          pack.faces.find((f) => f.group === body.group)
-        const rects = face ? [body, face] : [body]
-        const minX = Math.min(...rects.map((r) => r.x))
-        const minY = Math.min(...rects.map((r) => r.y))
-        const maxX = Math.max(...rects.map((r) => r.x + r.w))
-        const maxY = Math.max(...rects.map((r) => r.y + r.h))
-        const full = document.createElement('canvas')
-        full.width = Math.max(1, maxX - minX)
-        full.height = Math.max(1, maxY - minY)
-        const fctx = full.getContext('2d')
-        const root = String(catalog.root || '').replace(/\/+$/, '')
         const packName = previewPackName()
-        const bodyImg = await loadImage(
-          window.asumi.convertFileSrc(`${root}/${packName}/${body.id}.png`)
-        )
-        fctx.drawImage(bodyImg, body.x - minX, body.y - minY, body.w, body.h)
-        if (face) {
-          const faceImg = await loadImage(
-            window.asumi.convertFileSrc(`${root}/${packName}/${face.id}.png`)
-          )
-          fctx.drawImage(faceImg, face.x - minX, face.y - minY, face.w, face.h)
-        }
-        const ratio = window.devicePixelRatio || 1
-        canvas.width = Math.round(34 * ratio)
-        canvas.height = Math.round(44 * ratio)
-        const ctx = canvas.getContext('2d')
-        const scale = Math.min(canvas.width / full.width, canvas.height / full.height)
-        const dw = full.width * scale
-        const dh = full.height * scale
-        ctx.drawImage(full, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh)
+        if (!pack || !packName) return null
+        const cacheKey = `${(catalog && catalog.root) || ''}::${packName}::${bodyId}`
+        if (thumbDataUrlCache.has(cacheKey)) return thumbDataUrlCache.get(cacheKey)
+        if (thumbPending.has(cacheKey)) return thumbPending.get(cacheKey)
+
+        const task = (async () => {
+          const body = pack.bodies.find((b) => b.id === bodyId)
+          if (!body) return null
+          const face =
+            pack.faces.find((f) => f.id === body.group + '0004') ||
+            pack.faces.find((f) => f.group === body.group)
+          const rects = face ? [body, face] : [body]
+          const minX = Math.min(...rects.map((r) => r.x))
+          const minY = Math.min(...rects.map((r) => r.y))
+          const maxX = Math.max(...rects.map((r) => r.x + r.w))
+          const maxY = Math.max(...rects.map((r) => r.y + r.h))
+          const full = document.createElement('canvas')
+          full.width = Math.max(1, maxX - minX)
+          full.height = Math.max(1, maxY - minY)
+          const fctx = full.getContext('2d')
+          const bodyImg = await loadLayerImage(packName, body.id)
+          fctx.drawImage(bodyImg, body.x - minX, body.y - minY, body.w, body.h)
+          if (face) {
+            const faceImg = await loadLayerImage(packName, face.id)
+            fctx.drawImage(faceImg, face.x - minX, face.y - minY, face.w, face.h)
+          }
+          const out = document.createElement('canvas')
+          out.width = 88
+          out.height = 108
+          const octx = out.getContext('2d')
+          octx.imageSmoothingQuality = 'high'
+          const scale = Math.min(out.width / full.width, out.height / full.height)
+          const dw = full.width * scale
+          const dh = full.height * scale
+          octx.drawImage(full, (out.width - dw) / 2, (out.height - dh) / 2, dw, dh)
+          const dataUrl = out.toDataURL('image/png')
+          thumbDataUrlCache.set(cacheKey, dataUrl)
+          return dataUrl
+        })()
+          .catch(() => null)
+          .finally(() => thumbPending.delete(cacheKey))
+
+        thumbPending.set(cacheKey, task)
+        return task
       }
 
       function renderBodies() {
         const container = document.getElementById('spriteBodies')
         if (!container) return
-        const pack =
-          catalog && catalog.packs && (catalog.packs[state.spritePack] || previewPack())
+        const pack = catalog && catalog.packs && (catalog.packs[state.spritePack] || previewPack())
         const bodies = pack && pack.bodies ? pack.bodies : []
+        const packName = previewPackName()
+        const rootKey = (catalog && catalog.root) || ''
         container.replaceChildren()
         if (bodies.length === 0) {
           const p = document.createElement('p')
@@ -1277,41 +1705,78 @@
           container.append(p)
           return
         }
+        const effectiveFixed = state.spriteBody || (bodies[0] && bodies[0].id) || ''
         for (const body of bodies) {
           const card = document.createElement('label')
           card.className = 'body-card'
-          const input = document.createElement('input')
+          card.title = body.id
+
+          let isSelected = false
+          let controlEl = null
           if (state.spriteMode === 'fixed') {
+            isSelected = effectiveFixed === body.id
+            const input = document.createElement('input')
             input.type = 'radio'
             input.name = 'spriteBody'
-            input.checked = state.spriteBody === body.id
+            input.checked = isSelected
             input.addEventListener('change', () => {
               if (input.checked) update({ spriteBody: body.id })
             })
+            controlEl = input
           } else if (state.spriteMode === 'subset') {
+            isSelected = (state.spriteBodies || []).includes(body.id)
+            const input = document.createElement('input')
             input.type = 'checkbox'
-            input.checked = (state.spriteBodies || []).includes(body.id)
+            input.checked = isSelected
             input.addEventListener('change', () => {
               const set = new Set(state.spriteBodies || [])
               if (input.checked) set.add(body.id)
               else set.delete(body.id)
               update({ spriteBodies: Array.from(set) })
             })
+            controlEl = input
           } else {
-            input.type = 'checkbox'
-            input.checked = true
-            input.disabled = true
+            isSelected = true
           }
-          const thumb = document.createElement('canvas')
-          thumb.className = 'thumb'
-          if (!drawn.has(body.id)) {
-            drawn.add(body.id)
-            drawThumb(thumb, body.id).catch(() => drawn.delete(body.id))
+
+          if (isSelected) card.classList.add('is-selected')
+
+          const thumbBox = document.createElement('div')
+          thumbBox.className = 'thumb-box'
+          const img = document.createElement('img')
+          img.className = 'thumb'
+          img.alt = ''
+          thumbBox.append(img)
+
+          const cacheKey = `${rootKey}::${packName}::${body.id}`
+          const cached = thumbDataUrlCache.get(cacheKey)
+          if (cached) {
+            img.src = cached
+          } else {
+            buildThumbDataUrl(body.id).then((url) => {
+              if (url && img.isConnected) img.src = url
+            })
           }
-          const name = document.createElement('span')
-          name.className = 'name'
-          name.textContent = body.id
-          card.append(input, thumb, name)
+
+          const label = describeSpriteBody(body.id)
+          const meta = document.createElement('div')
+          meta.className = 'body-meta'
+          const titleEl = document.createElement('div')
+          titleEl.className = 'body-title'
+          titleEl.textContent = label.title
+          const subEl = document.createElement('div')
+          subEl.className = 'body-sub'
+          subEl.textContent = label.sub
+          meta.append(titleEl, subEl)
+
+          if (controlEl) card.append(controlEl)
+          card.append(thumbBox, meta)
+          if (state.spriteMode === 'all') {
+            const pill = document.createElement('span')
+            pill.className = 'body-pill'
+            pill.textContent = '已启用'
+            card.append(pill)
+          }
           container.append(card)
         }
       }
@@ -1321,7 +1786,7 @@
         container.replaceChildren()
         const scripts = (state && state.scripts) || []
         if (scripts.length === 0) {
-          container.innerHTML = '<p class="empty">还没有添加白名单脚本。</p>'
+          container.innerHTML = '<p class="empty">暂未添加白名单脚本</p>'
           return
         }
         for (const path of scripts) {
@@ -1329,14 +1794,18 @@
           item.className = 'list-item'
           const meta = document.createElement('div')
           meta.className = 'meta'
-          meta.innerHTML = `<div class="primary">${path.split('/').pop()}</div><div class="secondary">${path}</div>`
+          const primary = document.createElement('div')
+          primary.className = 'primary'
+          primary.textContent = path.split('/').pop()
+          const secondary = document.createElement('div')
+          secondary.className = 'secondary'
+          secondary.textContent = path
+          meta.append(primary, secondary)
           const btn = document.createElement('button')
           btn.type = 'button'
           btn.className = 'btn btn-danger'
           btn.textContent = '移除'
-          btn.addEventListener('click', () => {
-            update({ scripts: scripts.filter((p) => p !== path) })
-          })
+          btn.addEventListener('click', () => update({ scripts: scripts.filter((p) => p !== path) }))
           item.append(meta, btn)
           container.append(item)
         }
@@ -1347,7 +1816,7 @@
         container.replaceChildren()
         const feeds = (state && state.feeds) || []
         if (feeds.length === 0) {
-          container.innerHTML = '<p class="empty">还没有添加信息源。</p>'
+          container.innerHTML = '<p class="empty">暂未添加信息源</p>'
           return
         }
         feeds.forEach((feed, idx) => {
@@ -1366,19 +1835,20 @@
           btn.type = 'button'
           btn.className = 'btn btn-danger'
           btn.textContent = '移除'
-          btn.addEventListener('click', () => {
-            update({ feeds: feeds.filter((_, i) => i !== idx) })
-          })
+          btn.addEventListener('click', () => update({ feeds: feeds.filter((_, i) => i !== idx) }))
           item.append(meta, btn)
           container.append(item)
         })
       }
 
-      function refreshCatalog() {
+      function refreshCatalog(clearThumbCache = false) {
         invoke('sprite_catalog')
           .then((res) => {
             catalog = res
-            drawn.clear()
+            if (clearThumbCache) {
+              thumbDataUrlCache.clear()
+              layerImgCache.clear()
+            }
             renderBodies()
           })
           .catch(() => {})
@@ -1392,7 +1862,7 @@
             const avail = (res && res.available) || []
             const enabled = new Set((state && state.shortcuts) || [])
             if (avail.length === 0) {
-              container.innerHTML = '<p class="empty">未检测到可用的 macOS 快捷指令。</p>'
+              container.innerHTML = '<p class="empty">未检测到可用的 macOS 快捷指令</p>'
               return
             }
             for (const name of avail) {
@@ -1427,7 +1897,7 @@
             if (tracks.length === 0) {
               const p = document.createElement('p')
               p.className = 'empty'
-              p.textContent = `未发现音频素材（目录：${(res && res.dir) || ''}）。`
+              p.textContent = `未发现音频素材（目录：${(res && res.dir) || ''}）`
               container.append(p)
               return
             }
@@ -1436,14 +1906,18 @@
               item.className = 'list-item'
               const meta = document.createElement('div')
               meta.className = 'meta'
-              meta.innerHTML = `<div class="primary">${track.name}</div><div class="secondary">${track.file}</div>`
+              const p1 = document.createElement('div')
+              p1.className = 'primary'
+              p1.textContent = track.name
+              const p2 = document.createElement('div')
+              p2.className = 'secondary'
+              p2.textContent = track.file
+              meta.append(p1, p2)
               const btn = document.createElement('button')
               btn.type = 'button'
               btn.className = 'btn'
               btn.textContent = '试听'
-              btn.addEventListener('click', () =>
-                invoke('audio_play', { name: track.name, looping: false })
-              )
+              btn.addEventListener('click', () => invoke('audio_play', { name: track.name, looping: false }))
               item.append(meta, btn)
               container.append(item)
             }
@@ -1458,8 +1932,7 @@
             container.replaceChildren()
             const skills = (res && res.skills) || []
             if (skills.length === 0) {
-              container.innerHTML =
-                '<p class="empty">暂未发现已安装的 Skill，可运行 pnpm setup:dsh 或放入第三方 Skill。</p>'
+              container.innerHTML = '<p class="empty">暂未发现已安装的 Skill</p>'
               return
             }
             for (const skill of skills) {
@@ -1470,10 +1943,10 @@
               const title = document.createElement('div')
               title.className = 'primary'
               title.textContent = skill.name
-              const badge = document.createElement('span')
-              badge.className = 'badge'
-              badge.textContent = skill.source
-              title.append(badge)
+              const tag = document.createElement('span')
+              tag.className = 'tag'
+              tag.textContent = skill.source
+              title.append(tag)
               const sub = document.createElement('div')
               sub.className = 'secondary'
               sub.textContent = skill.description || skill.path
@@ -1508,51 +1981,90 @@
         invoke('save_shell_settings', { settings: state }).then((res) => {
           state = res.settings
           render()
-          if ('spriteRoot' in patch || 'spritePack' in patch) refreshCatalog()
+          if ('spriteRoot' in patch) refreshCatalog(true)
+          else if ('spritePack' in patch) refreshCatalog(false)
           if ('audioDir' in patch) refreshAudio()
           showToast('已保存')
         })
       }
 
-      // Wire switches
+      // Theme preview cards
+      document.querySelectorAll('#themeGrid .theme-tile').forEach((tile) => {
+        tile.addEventListener('click', () => update({ settingsTheme: tile.dataset.themePick }))
+      })
+
+      // Switches
       for (const id of [
+        'agyInjectProxy',
+        'forceSpeak',
+        'companionReminders',
+        'inboxAutoCopy',
         'onTop',
         'allSpaces',
         'clickThrough',
         'noMove',
-        'companionReminders',
-        'inboxAutoCopy',
-        'forceSpeak',
-        'ttsLazyStart'
+        'ttsLazyStart',
+        'geminiEnableAudio'
       ]) {
         document.getElementById(id).addEventListener('change', (e) => {
           update({ [id]: e.target.checked })
         })
       }
 
-      // Wire text & numeric inputs
-      for (const id of ['spriteRoot', 'ttsRepo', 'ttsUrl', 'ttsPython', 'audioDir']) {
+      // Selects
+      for (const id of [
+        'dshApp',
+        'petForm',
+        'spritePack',
+        'spriteMode',
+        'presence',
+        'appearance',
+        'voiceBackend',
+        'voice',
+        'voiceJa',
+        'voiceZh',
+        'voiceEn'
+      ]) {
+        document.getElementById(id).addEventListener('change', (e) => {
+          update({ [id]: e.target.value })
+        })
+      }
+
+      // Text inputs
+      for (const id of [
+        'agyProxyPort',
+        'spriteRoot',
+        'ttsRepo',
+        'ttsUrl',
+        'ttsPython',
+        'audioDir',
+        'geminiApiKey',
+        'geminiAudioModel'
+      ]) {
         document.getElementById(id).addEventListener('change', (e) => {
           update({ [id]: e.target.value.trim() })
         })
       }
-      document.getElementById('dshApp').addEventListener('change', (e) => {
-        update({ dshApp: e.target.value })
+
+      // Color & numeric controls
+      document.getElementById('captionBgColor').addEventListener('input', (e) => {
+        updateCaptionPreview(e.target.value, Number.parseFloat(document.getElementById('captionBgOpacity').value))
       })
       document.getElementById('captionBgColor').addEventListener('change', (e) => {
         update({ captionBgColor: e.target.value })
       })
-      document.querySelectorAll('#captionPresets button').forEach((btn) => {
+      document.querySelectorAll('#captionPresets .color-chip').forEach((btn) => {
         btn.addEventListener('click', () => {
           const color = btn.dataset.color
           document.getElementById('captionBgColor').value = color
+          updateCaptionPreview(color, Number.parseFloat(document.getElementById('captionBgOpacity').value))
           update({ captionBgColor: color })
         })
       })
       document.getElementById('captionBgOpacity').addEventListener('input', (e) => {
         const v = Number.parseFloat(e.target.value)
         if (Number.isFinite(v)) {
-          document.getElementById('captionOpacityText').textContent = `${Math.round(v * 100)}%`
+          updateCaptionPreview(document.getElementById('captionBgColor').value, v)
         }
       })
       document.getElementById('captionBgOpacity').addEventListener('change', (e) => {
@@ -1571,40 +2083,34 @@
         const v = Number.parseInt(e.target.value, 10)
         if (Number.isFinite(v) && v >= 1024 && v <= 65535) update({ mcpPort: v })
       })
-      for (const id of ['voice', 'voiceJa', 'voiceZh', 'voiceEn']) {
-        document.getElementById(id).addEventListener('change', (e) => {
-          update({ [id]: e.target.value })
-        })
-      }
 
-      // Wire action buttons
-      document.getElementById('testSprite').addEventListener('click', () => invoke('test_pet_sprite'))
-      document
-        .getElementById('setDefaultPos')
-        .addEventListener('click', () => invoke('set_default_pet_position').then(() => showToast('已记住默认位置')))
-      document
-        .getElementById('returnDefault')
-        .addEventListener('click', () => invoke('return_default_position'))
+      // Action buttons
+      document.getElementById('openConfigFile').addEventListener('click', () => invoke('open_settings_file'))
+      document.getElementById('copyMcpUrl').addEventListener('click', () => {
+        const url = document.getElementById('mcpUrl').value
+        if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => showToast('已复制 MCP 地址'))
+      })
+      const doRefreshSprite = () => invoke('refresh_pet_sprite').then(() => showToast('已刷新立绘'))
+      document.getElementById('refreshSprite').addEventListener('click', doRefreshSprite)
+      document.getElementById('refreshSpriteTop').addEventListener('click', doRefreshSprite)
+      document.getElementById('setDefaultPos').addEventListener('click', () =>
+        invoke('set_default_pet_position').then(() => showToast('已记住默认位置'))
+      )
+      document.getElementById('returnDefault').addEventListener('click', () => invoke('return_default_position'))
+      document.getElementById('startFocus25').addEventListener('click', () =>
+        invoke('focus_begin', { minutes: 25, label: '番茄钟', bgm: null }).then(refreshFocus)
+      )
+      document.getElementById('startFocus45').addEventListener('click', () =>
+        invoke('focus_begin', { minutes: 45, label: '深度专注', bgm: null }).then(refreshFocus)
+      )
+      document.getElementById('stopFocus').addEventListener('click', () =>
+        invoke('focus_cancel').then(refreshFocus)
+      )
       document.getElementById('refreshAudio').addEventListener('click', refreshAudio)
       document.getElementById('stopAudio').addEventListener('click', () => invoke('audio_stop'))
       document.getElementById('refreshShortcuts').addEventListener('click', refreshShortcuts)
       document.getElementById('refreshSkills').addEventListener('click', refreshSkills)
       document.getElementById('openSkillsDir').addEventListener('click', () => invoke('open_skills_dir'))
-
-      document.getElementById('copyMcpUrl').addEventListener('click', () => {
-        const url = document.getElementById('mcpUrl').value
-        if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => showToast('已复制 MCP 地址'))
-      })
-
-      document.getElementById('startFocus25').addEventListener('click', () => {
-        invoke('focus_begin', { minutes: 25, label: '番茄钟', bgm: null }).then(refreshFocus)
-      })
-      document.getElementById('startFocus45').addEventListener('click', () => {
-        invoke('focus_begin', { minutes: 45, label: '深度专注', bgm: null }).then(refreshFocus)
-      })
-      document.getElementById('stopFocus').addEventListener('click', () => {
-        invoke('focus_cancel').then(refreshFocus)
-      })
 
       document.getElementById('addScript').addEventListener('click', () => {
         const input = document.getElementById('scriptPath')

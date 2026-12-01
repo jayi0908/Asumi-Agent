@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::time::Instant;
 
 use serde::Serialize;
 
@@ -19,18 +20,86 @@ use crate::settings;
 
 const EXTENSIONS: [&str; 7] = ["mp3", "wav", "m4a", "aac", "flac", "ogg", "aiff"];
 
+#[derive(Clone)]
+struct ActivePlayback {
+    generation: u64,
+    track: AudioTrack,
+    started_at: Instant,
+    looping: bool,
+}
+
 static PLAYER: Mutex<Option<(u64, Child)>> = Mutex::new(None);
+static ACTIVE: Mutex<Option<ActivePlayback>> = Mutex::new(None);
 static PLAY_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioTrack {
-    /// Track identifier (filename without extension, or relative path stem).
+    /// Track identifier (filename without extension, NFC-normalized).
     pub name: String,
-    /// File name including extension.
+    /// File name including extension (NFC-normalized for display/matching).
     pub file: String,
-    /// Absolute path on disk.
+    /// Exact absolute path on disk (kept raw for filesystem access on macOS).
     pub path: String,
+}
+
+/// Normalize Japanese NFD dakuten (`\u{3099}`) and handakuten (`\u{309A}`) sequences to NFC
+/// so macOS APFS/HFS+ decomposed filenames match model/user NFC queries.
+pub fn normalize_nfc(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match chars.peek().copied() {
+            Some('\u{3099}') => {
+                if let Some(composed) = compose_dakuten(ch) {
+                    chars.next();
+                    out.push(composed);
+                } else {
+                    out.push(ch);
+                }
+            }
+            Some('\u{309A}') => {
+                if let Some(composed) = compose_handakuten(ch) {
+                    chars.next();
+                    out.push(composed);
+                } else {
+                    out.push(ch);
+                }
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn compose_dakuten(base: char) -> Option<char> {
+    match base {
+        'う' => Some('ゔ'),
+        'ウ' => Some('ヴ'),
+        'ゝ' => Some('ゞ'),
+        'ヽ' => Some('ヾ'),
+        'ワ' => Some('ヷ'),
+        'ヰ' => Some('ヸ'),
+        'ヱ' => Some('ヹ'),
+        'ヲ' => Some('ヺ'),
+        'か' | 'き' | 'く' | 'け' | 'こ'
+        | 'さ' | 'し' | 'す' | 'せ' | 'そ'
+        | 'た' | 'ち' | 'つ' | 'て' | 'と'
+        | 'は' | 'ひ' | 'ふ' | 'へ' | 'ほ'
+        | 'カ' | 'キ' | 'ク' | 'ケ' | 'コ'
+        | 'サ' | 'シ' | 'ス' | 'セ' | 'ソ'
+        | 'タ' | 'チ' | 'ツ' | 'テ' | 'ト'
+        | 'ハ' | 'ヒ' | 'フ' | 'ヘ' | 'ホ' => char::from_u32(base as u32 + 1),
+        _ => None,
+    }
+}
+
+fn compose_handakuten(base: char) -> Option<char> {
+    match base {
+        'は' | 'ひ' | 'ふ' | 'へ' | 'ほ'
+        | 'ハ' | 'ヒ' | 'フ' | 'ヘ' | 'ホ' => char::from_u32(base as u32 + 2),
+        _ => None,
+    }
 }
 
 fn repo_root() -> PathBuf {
@@ -67,16 +136,16 @@ pub fn list_tracks() -> Vec<AudioTrack> {
         if !EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()) {
             continue;
         }
-        let file = path
+        let file_raw = path
             .file_name()
             .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_string();
-        let name = path
+            .unwrap_or("");
+        let name_raw = path
             .file_stem()
             .and_then(|s| s.to_str())
-            .unwrap_or(&file)
-            .to_string();
+            .unwrap_or(file_raw);
+        let file = normalize_nfc(file_raw);
+        let name = normalize_nfc(name_raw);
         tracks.push(AudioTrack {
             name,
             file,
@@ -87,9 +156,9 @@ pub fn list_tracks() -> Vec<AudioTrack> {
     tracks
 }
 
-/// Resolve a user/model-supplied track name (matching stem, filename, or case-insensitive stem).
-fn resolve_track(query: &str) -> Option<AudioTrack> {
-    let q = query.trim();
+/// Resolve a user/model-supplied track name (matching NFC/NFD stem, filename, case-insensitive, or unique substring).
+pub fn resolve_track(query: &str) -> Option<AudioTrack> {
+    let q = normalize_nfc(query.trim());
     if q.is_empty() {
         return None;
     }
@@ -97,15 +166,44 @@ fn resolve_track(query: &str) -> Option<AudioTrack> {
     if let Some(exact) = tracks.iter().find(|t| t.name == q || t.file == q) {
         return Some(exact.clone());
     }
-    let lower = q.to_ascii_lowercase();
-    tracks
-        .into_iter()
-        .find(|t| t.name.to_ascii_lowercase() == lower || t.file.to_ascii_lowercase() == lower)
+    let lower = q.to_lowercase();
+    if let Some(ci) = tracks
+        .iter()
+        .find(|t| t.name.to_lowercase() == lower || t.file.to_lowercase() == lower)
+    {
+        return Some(ci.clone());
+    }
+    let mut partial = tracks
+        .iter()
+        .filter(|t| t.name.to_lowercase().contains(&lower) || t.file.to_lowercase().contains(&lower));
+    match (partial.next(), partial.next()) {
+        (Some(only), None) => Some(only.clone()),
+        _ => None,
+    }
+}
+
+/// Return the currently playing local audio track, elapsed seconds, and loop flag.
+pub fn current_track() -> Option<(AudioTrack, u64, bool)> {
+    let Ok(guard) = ACTIVE.lock() else {
+        return None;
+    };
+    let active = guard.as_ref()?;
+    if PLAY_SEQ.load(Ordering::SeqCst) != active.generation {
+        return None;
+    }
+    Some((
+        active.track.clone(),
+        active.started_at.elapsed().as_secs(),
+        active.looping,
+    ))
 }
 
 /// Stop any currently playing track.
 pub fn stop() {
     PLAY_SEQ.fetch_add(1, Ordering::SeqCst);
+    if let Ok(mut guard) = ACTIVE.lock() {
+        *guard = None;
+    }
     kill_active();
 }
 
@@ -138,6 +236,14 @@ pub fn play(name: &str, volume: Option<f32>, looping: bool) -> Result<AudioTrack
         .clamp(0.05, 2.0);
     let generation = PLAY_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
     kill_active();
+    if let Ok(mut guard) = ACTIVE.lock() {
+        *guard = Some(ActivePlayback {
+            generation,
+            track: track.clone(),
+            started_at: Instant::now(),
+            looping,
+        });
+    }
 
     let path = PathBuf::from(&track.path);
     std::thread::spawn(move || {
@@ -211,6 +317,11 @@ fn play_worker(generation: u64, path: &Path, volume: f32, looping: bool) {
         }
 
         if !looping {
+            if let Ok(mut guard) = ACTIVE.lock() {
+                if guard.as_ref().map(|a| a.generation) == Some(generation) {
+                    *guard = None;
+                }
+            }
             return;
         }
     }
@@ -219,4 +330,25 @@ fn play_worker(generation: u64, path: &Path, volume: f32, looping: bool) {
 #[cfg(not(target_os = "macos"))]
 fn play_worker(_generation: u64, path: &Path, _volume: f32, _looping: bool) {
     eprintln!("[asumi] audio playback not implemented on this platform: {}", path.display());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_nfd_japanese_to_nfc() {
+        let nfd = "三度日のオルコ\u{3099}ール.mp3";
+        assert_eq!(normalize_nfc(nfd), "三度日のオルゴール.mp3");
+        assert_eq!(normalize_nfc("は\u{309A}ひ\u{309A}ふ\u{3099}"), "ぱぴぶ");
+    }
+
+    #[test]
+    fn resolves_local_orgel_track_in_nfc_and_nfd() {
+        let found_stem = resolve_track("三度日のオルゴール");
+        assert!(found_stem.is_some(), "expected stem lookup to match NFD file on disk");
+        let found_file = resolve_track("三度日のオルコ\u{3099}ール.mp3");
+        assert!(found_file.is_some(), "expected NFD file lookup to match");
+        assert!(Path::new(&found_stem.unwrap().path).is_file());
+    }
 }

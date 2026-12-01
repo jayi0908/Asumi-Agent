@@ -306,13 +306,6 @@ fn startup_greeting() -> Option<(&'static str, &'static str, &'static str)> {
             "あの、先輩……今日は12月1日、私の誕生日なんです。先輩と過ごせて本当に嬉しいです……えへ。",
         ));
     }
-    if settings::get().persona_mode == "shiki" {
-        return Some((
-            "excited",
-            "哈喽，先輩精神吗？雪景シキ来啦！今天也要一起开心加油哦～",
-            "はーい、先輩元気ー？　雪景シキだよー！　今日も一緒に楽しく頑張ろうね！",
-        ));
-    }
     let hour = local_hour();
     let triple = match hour {
         5..=10 => (

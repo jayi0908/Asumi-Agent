@@ -24,7 +24,7 @@ use serde_json::{json, Value};
 use tauri::AppHandle;
 use tauri_plugin_notification::NotificationExt;
 
-use crate::{audio, commands, companion, inbox, pet, settings, tts};
+use crate::{audio, commands, companion, inbox, music, pet, settings, tts};
 
 /// Default local port for the MCP server.
 pub const DEFAULT_PORT: u16 = 3099;
@@ -167,15 +167,25 @@ fn handle_connection(app: AppHandle, stream: TcpStream) {
             );
         }
         ("GET", "/health") => {
+            let current = settings::get();
             let body = serde_json::to_vec(&json!({
                 "ok": true,
                 "service": "asumi-desktop",
                 "version": env!("CARGO_PKG_VERSION"),
                 "mcpUrl": endpoint_url(),
-                "forceSpeak": settings::get().force_speak,
+                "forceSpeak": current.force_speak,
+                "presence": current.presence,
+                "companionshipDays": companion::companionship_days(),
             }))
             .unwrap_or_else(|_| b"{}".to_vec());
-            write_response(&mut writer, 200, "OK", &[], "application/json", &body);
+            write_response(
+                &mut writer,
+                200,
+                "OK",
+                &[("Access-Control-Allow-Origin", "*")],
+                "application/json",
+                &body,
+            );
         }
         ("POST", "/event") => handle_event_post(&app, &req.body, &mut writer),
         _ => {
@@ -516,7 +526,7 @@ fn tool_definitions() -> Value {
             "description": format!(
                 "对先輩说话。**只接受 `lines` 数组**（不要用顶层的 `ja` / `zh`，那是旧格式）：\
                  把要说的内容拆成若干句短台词，每句一个 `{{ ja, zh, emotion }}` —— `ja` 是要朗读的日语（纯日语），\
-                 `zh` 是这句的中文（和正文对应），`emotion` 是这句的表情（**逐句给**，只换表情、不变嗓音）：\
+                 `zh` 是这句的中文（和正文对应），`emotion` 是这句的表情（**逐句给**，同步切换桌宠表情与 TTS 语音语调情绪；请按真实情绪精准选择，例如轻笑「えへ」用 glad/grin 而非 embarrassed，并在 ja 中搭配匹配的日语标点如 ！/？/……/っ）：\
                  {EMOTION_LABELS}。她会一句一句地念出来（像 galgame 逐句播放），句与句之间停顿约一两秒。\
                  方便朗读时才用它 —— 只写中文不会发出声音。"
             ),
@@ -532,7 +542,7 @@ fn tool_definitions() -> Value {
                             "properties": {
                                 "ja": {
                                     "type": "string",
-                                    "description": "这句要朗读的日语，纯日语，不要混中文"
+                                    "description": "这句要朗读的日语，纯日语，不要混中文；请搭配与情绪相符的日语标点与语气词（如 ！/？/……/っ）以呈现自然语调"
                                 },
                                 "zh": {
                                     "type": "string",
@@ -726,7 +736,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "asumi_status",
-            "description": "查询あすみ当前的陪伴状态：人格模式（`asumi` 平时温柔学妹 / `shiki` 雪景シキ直播元气模式）、与先輩相识的陪伴天数、特别日期提示（如 12 月 1 日生日）、专注倒计时与收件箱文件数。",
+            "description": "查询あすみ当前的陪伴状态：与先輩相识的陪伴天数、特别日期提示（如 12 月 1 日生日）、桌宠存在方式、专注倒计时与收件箱文件数。",
             "inputSchema": {
                 "type": "object",
                 "properties": {}
@@ -734,10 +744,49 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "asumi_music",
-            "description": "查询先輩当前在 Apple Music 或 Spotify 正在播放的歌曲与歌手。作为热爱音乐与作曲的あすみ，可以用来自然地和先輩聊正在听的歌。",
+            "description": "查询先輩当前在 Apple Music、Spotify 或 Asumi 本地播放器正在播放的曲目（含专辑、流派、当前播放进度及实时同步歌词）。注意：分析音乐或陪先輩听歌时请保持静默、不要调用 asumi_say，仅用文字自然交流。",
             "inputSchema": {
                 "type": "object",
                 "properties": {}
+            }
+        },
+        {
+            "name": "asumi_music_analyze",
+            "description": "对本地音频文件（或当前正在播放的本地素材）进行纯本地乐理 MIR 分析（BPM、调性、和声/打击乐占比、频段音色质感、6段情绪高潮走势、人声判断）、可选声纹识曲与歌词拉取，并读写听感记忆缓存。调用本工具分析音乐及向先輩分享听感时请保持静默，不要调用 asumi_say。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "（可选）本地曲目名（来自 asumi_audio_list，支持日文 NFC/NFD）或音频绝对路径；省略时自动分析当前正在播放的本地音频"
+                    },
+                    "note": {
+                        "type": "string",
+                        "description": "（可选）顺便记录一句关于这首歌的听感或先輩的偏好到听歌记忆缓存"
+                    },
+                    "refresh": {
+                        "type": "boolean",
+                        "description": "（可选）是否忽略缓存重新分析，默认 false"
+                    }
+                }
+            }
+        },
+        {
+            "name": "asumi_music_note",
+            "description": "记录一句关于某首歌的听感印象或先輩的偏好（如喜欢的前奏、氛围、作曲共鸣），下次再听到同一首歌时会自动回忆起。支持本地曲名/路径或「歌名 — 歌手」。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "track": {
+                        "type": "string",
+                        "description": "本地曲目名/路径，或「歌名 — 歌手」（如「上山岗 — ilem / 洛天依」）"
+                    },
+                    "note": {
+                        "type": "string",
+                        "description": "要记住的听歌印象、偏好或感想"
+                    }
+                },
+                "required": ["track", "note"]
             }
         }
     ])
@@ -760,7 +809,9 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value) -> Value {
         "asumi_context" => tool_context(),
         "asumi_focus" => tool_focus(app, args),
         "asumi_status" => tool_status(),
-        "asumi_music" => tool_music(),
+        "asumi_music" => tool_music(app),
+        "asumi_music_analyze" => tool_music_analyze(app, args),
+        "asumi_music_note" => tool_music_note(app, args),
         other => json!({
             "isError": true,
             "content": [{ "type": "text", "text": format!("未知工具：{other}") }]
@@ -1009,7 +1060,7 @@ fn tool_notify(app: &AppHandle, args: &Value) -> Value {
 }
 
 #[cfg(target_os = "macos")]
-fn run_osascript(script: &str, timeout: std::time::Duration) -> Result<String, String> {
+pub(crate) fn run_osascript(script: &str, timeout: std::time::Duration) -> Result<String, String> {
     use std::process::Stdio;
     let mut child = Command::new("/usr/bin/osascript")
         .arg("-e")
@@ -1130,13 +1181,7 @@ fn tool_status() -> Value {
     let birthday = companion::birthday_note();
     let inbox_count = inbox::list().len();
 
-    let mode_label = if current.persona_mode == "shiki" {
-        "shiki（雪景シキ · 直播元气模式）"
-    } else {
-        "asumi（錦 あすみ · 平时温柔学妹模式）"
-    };
     let mut lines = vec![
-        format!("当前模式：{mode_label}"),
         format!("陪伴天数：第 {days} 天"),
         format!("桌宠存在方式：{} / 强制出声：{}", current.presence, if current.force_speak { "开" } else { "关" }),
         format!("收件箱待处理文件：{inbox_count} 项"),
@@ -1155,52 +1200,27 @@ fn tool_status() -> Value {
     text_result(&lines.join("\n"), false)
 }
 
-#[cfg(target_os = "macos")]
-fn tool_music() -> Value {
-    let checks: [(&str, &str, &str); 2] = [
-        (
-            "Music",
-            "Apple Music",
-            r#"tell application "Music"
-                if player state is playing then
-                    return (name of current track) & " — " & (artist of current track)
-                end if
-            end tell"#,
-        ),
-        (
-            "Spotify",
-            "Spotify",
-            r#"tell application "Spotify"
-                if player state is playing then
-                    return (name of current track) & " — " & (artist of current track)
-                end if
-            end tell"#,
-        ),
-    ];
-
-    for (proc_name, label, script) in checks {
-        let is_running = Command::new("/usr/bin/pgrep")
-            .arg("-x")
-            .arg(proc_name)
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if !is_running {
-            continue;
-        }
-        if let Ok(track) = run_osascript(script, std::time::Duration::from_secs(2)) {
-            if !track.is_empty() {
-                return text_result(&format!("先輩正在用 {label} 听：{track}"), false);
-            }
-        }
-    }
-
-    text_result("先輩目前没有在 Apple Music 或 Spotify 播放音乐。", false)
+fn tool_music(app: &AppHandle) -> Value {
+    text_result(&music::now_playing(app), false)
 }
 
-#[cfg(not(target_os = "macos"))]
-fn tool_music() -> Value {
-    text_result("asumi_music 仅支持 macOS。", true)
+fn tool_music_analyze(app: &AppHandle, args: &Value) -> Value {
+    let target = args.get("name").and_then(|v| v.as_str());
+    let note = args.get("note").and_then(|v| v.as_str());
+    let refresh = args.get("refresh").and_then(|v| v.as_bool()).unwrap_or(false);
+    match music::analyze(app, target, note, refresh) {
+        Ok(report) => text_result(&report, false),
+        Err(error) => text_result(&error, true),
+    }
+}
+
+fn tool_music_note(app: &AppHandle, args: &Value) -> Value {
+    let track = args.get("track").and_then(|v| v.as_str()).unwrap_or("");
+    let note = args.get("note").and_then(|v| v.as_str()).unwrap_or("");
+    match music::remember_note(app, track, note) {
+        Ok(msg) => text_result(&msg, false),
+        Err(error) => text_result(&error, true),
+    }
 }
 
 fn text_result(text: &str, is_error: bool) -> Value {

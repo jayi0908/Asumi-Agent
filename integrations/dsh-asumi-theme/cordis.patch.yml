@@ -1,0 +1,7 @@
+# dsh-asumi-theme bundle layer
+# Disable from your profile's cordis.patch.yml with:
+#   - id: dsh-asumi-theme
+#     disabled: true
+- insert:
+    - id: dsh-asumi-theme
+      name: dsh-asumi-theme

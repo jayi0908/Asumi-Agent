@@ -5,17 +5,17 @@
     <title>Asumi</title>
     <style>
       @font-face {
-        font-family: "AsumiSansCN";
-        src: url("./fonts/SourceHanSansCN-Bold.otf") format("opentype");
-        font-weight: 700;
+        font-family: "LXGW975Hei";
+        src: url("./fonts/LXGW975HeiSC-500W.ttf") format("truetype");
+        font-weight: 500;
         font-style: normal;
         font-display: swap;
       }
 
       @font-face {
-        font-family: "AsumiSkipJP";
-        src: url("./fonts/KleeOne-SemiBold.ttf") format("truetype");
-        font-weight: 600 700;
+        font-family: "LXGW975Hei";
+        src: url("./fonts/LXGW975HeiSC-700W.ttf") format("truetype");
+        font-weight: 700;
         font-style: normal;
         font-display: swap;
       }
@@ -105,12 +105,12 @@
         pointer-events: none;
       }
 
-      /* 字幕本体：Dracu-Riot! 风格 —— 中文思源黑体 B + 日文 Fontworks Skip/Klee + 深色描边与投影 + 悬挂引号对齐。 */
+      /* 字幕本体：统一使用内置 975 黑体（LXGW 975Hei）渲染中/日双语 + 深色描边与投影 + 悬挂引号对齐。 */
       .lines {
         width: 100%;
         padding: 10px 14px 10px;
         text-align: left;
-        font-family: "AsumiSansCN", "PingFang SC", "Hiragino Sans GB", sans-serif;
+        font-family: "LXGW975Hei", "975黑体", "975HeiSC", "PingFang SC", "Hiragino Sans", sans-serif;
         font-weight: 700;
         font-size: 14px;
         line-height: 1.55;
@@ -153,17 +153,15 @@
         text-indent: -1em;
       }
 
-      /* 中文行：严格使用思源黑体 B（同 datasc.ksd: langUserFontFace2 = 思源黑体B）。 */
+      /* 中文行：统一使用内置 975 黑体（LXGW 975Hei）。 */
       .line-zh {
-        font-family: "AsumiSansCN", "Source Han Sans SC", "PingFang SC", sans-serif;
+        font-family: "LXGW975Hei", "975黑体", "975HeiSC", "PingFang SC", sans-serif;
         font-weight: 700;
       }
 
-      /* 日文行：优先使用本机已安装的 Fontworks スキップ，缺省回退至内置 Fontworks Klee One SemiBold。 */
+      /* 日文行：同样使用内置 975 黑体（LXGW 975Hei）。 */
       .line-ja {
-        font-family:
-          "FOT-Skip Pro B", "FOT-Skip Std B", "FOT-スキップ Pro B", "FOT-スキップ Std B",
-          "Skip", "スキップ", "AsumiSkipJP", "Hiragino Kaku Gothic ProN", sans-serif;
+        font-family: "LXGW975Hei", "975黑体", "975HeiSC", "Hiragino Kaku Gothic ProN", sans-serif;
         font-weight: 700;
       }
 
@@ -455,28 +453,40 @@
           reportHitRect()
           return
         }
-        refreshSprite(true)
+        refreshSprite(false)
       }
 
       window.__asumiSetSpriteConfig = (config) => {
         sprite = config || null
-        if (form === 'tachie') refreshSprite(true)
+        if (form !== 'tachie') return
+        const pack =
+          sprite && sprite.catalog && sprite.catalog.packs && sprite.catalog.packs[sprite.pack]
+        if (pack && currentBody) {
+          if (sprite.mode === 'fixed' && sprite.body && sprite.body !== currentBody.id) {
+            const fixed = pack.bodies.find((b) => b.id === sprite.body)
+            if (fixed) currentBody = fixed
+          } else {
+            // Keep the already-worn body across settings edits (re-binding in the active pack for resolution changes).
+            currentBody = pack.bodies.find((b) => b.id === currentBody.id) || currentBody
+          }
+        }
+        refreshSprite(false)
       }
 
-      // 壳侧在每次开口前调用：随机模式下换一具身体。
+      // 显式「刷新立绘」：按当前抽取规则换一具身体（透明模式下短暂露面）。
       window.__asumiRefreshSprite = () => {
-        if (form === 'tachie') refreshSprite(true)
-      }
-
-      // 设置里的「测试立绘」：换一张，并露一次（无视存在方式）。
-      window.__asumiPreviewSprite = () => {
         if (form !== 'tachie') return
         refreshSprite(true)
         document.body.classList.add('asumi-active')
-        scheduleHide(DWELL_MS)
+        if (presence === 'ghost') scheduleHide(DWELL_MS)
       }
 
-      function pickBody(pack) {
+      // 兼容旧钩子名，等价于显式刷新立绘。
+      window.__asumiPreviewSprite = () => {
+        window.__asumiRefreshSprite()
+      }
+
+      function pickBody(pack, avoidId) {
         if (sprite.mode === 'fixed') {
           return pack.bodies.find((body) => body.id === sprite.body) || pack.bodies[0]
         }
@@ -485,6 +495,10 @@
           const chosen = new Set(sprite.bodies || [])
           const subset = pack.bodies.filter((body) => chosen.has(body.id))
           if (subset.length > 0) pool = subset
+        }
+        if (avoidId && pool.length > 1) {
+          const diff = pool.filter((body) => body.id !== avoidId)
+          if (diff.length > 0) pool = diff
         }
         return pool[Math.floor(Math.random() * pool.length)]
       }
@@ -577,10 +591,16 @@
         if (!(window.asumi && window.asumi.invoke)) return
         const full = { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight }
         if (document.body.dataset.form === 'tachie') {
-          // 立绘盖满窗口且只取上半，跨源图层读不了像素，按整窗算。
           window.asumi.invoke('pet_set_hit_rect', full)
+          if (sprite && sprite.pack && currentBody && currentBody.id) {
+            window.asumi.invoke('pet_set_sprite_mask', {
+              pack: sprite.pack,
+              bodyId: currentBody.id
+            })
+          }
           return
         }
+        window.asumi.invoke('pet_set_sd_mask')
         const image = document.getElementById('asumi')
         if (!image || !image.naturalWidth || !image.naturalHeight) {
           window.asumi.invoke('pet_set_hit_rect', full)
@@ -621,7 +641,9 @@
           composeRepick = composeRepick || repick
           return
         }
-        if (repick || !currentBody) currentBody = pickBody(pack)
+        if (repick || !currentBody) {
+          currentBody = pickBody(pack, repick && currentBody ? currentBody.id : null)
+        }
         if (!currentBody) return
         composeBusy = true
         drawBust(tachie, pack, currentBody, pickFace(pack, currentBody))

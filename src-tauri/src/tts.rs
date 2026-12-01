@@ -48,6 +48,204 @@ static SERVICE: Mutex<Option<Child>> = Mutex::new(None);
 static PLAYER: Mutex<Option<(u64, Child)>> = Mutex::new(None);
 /// Speech generations: a newer utterance invalidates an older one's work.
 static SPEECH_SEQ: AtomicU64 = AtomicU64::new(0);
+/// Per-request tag so concurrent synthesis and prefetch never collide on temp files.
+static SYNTH_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Prosody & semantic-cue profile sent to Style-Bert-VITS2 per Asumi emotion.
+struct EmotionVoiceProfile {
+    length_mul: f64,
+    intonation_scale: f64,
+    sdp_ratio: f64,
+    noise: f64,
+    noise_w: f64,
+    assist_text: Option<&'static str>,
+    assist_text_weight: f64,
+}
+
+fn voice_profile(emotion: &str) -> EmotionVoiceProfile {
+    match emotion.trim() {
+        "glad" => EmotionVoiceProfile {
+            length_mul: 0.96,
+            intonation_scale: 1.22,
+            sdp_ratio: 0.40,
+            noise: 0.68,
+            noise_w: 0.86,
+            assist_text: Some("わあ、すごく嬉しいです！えへへ！"),
+            assist_text_weight: 0.70,
+        },
+        "excited" => EmotionVoiceProfile {
+            length_mul: 0.90,
+            intonation_scale: 1.32,
+            sdp_ratio: 0.48,
+            noise: 0.72,
+            noise_w: 0.90,
+            assist_text: Some("わぁっ！やったぁ！すごく楽しみですっ！"),
+            assist_text_weight: 0.78,
+        },
+        "grin" => EmotionVoiceProfile {
+            length_mul: 0.98,
+            intonation_scale: 1.16,
+            sdp_ratio: 0.38,
+            noise: 0.68,
+            noise_w: 0.85,
+            assist_text: Some("えへへ……なんだかにやけちゃいますね。"),
+            assist_text_weight: 0.68,
+        },
+        "relieved" => EmotionVoiceProfile {
+            length_mul: 1.06,
+            intonation_scale: 0.95,
+            sdp_ratio: 0.30,
+            noise: 0.60,
+            noise_w: 0.78,
+            assist_text: Some("ふぅ……よかったです、ほっとしました。"),
+            assist_text_weight: 0.65,
+        },
+        "embarrassed" => EmotionVoiceProfile {
+            length_mul: 1.08,
+            intonation_scale: 1.15,
+            sdp_ratio: 0.44,
+            noise: 0.70,
+            noise_w: 0.88,
+            assist_text: Some("はひ……っ、あの、すごく恥ずかしいです……"),
+            assist_text_weight: 0.75,
+        },
+        "doubt" => EmotionVoiceProfile {
+            length_mul: 1.03,
+            intonation_scale: 1.24,
+            sdp_ratio: 0.36,
+            noise: 0.66,
+            noise_w: 0.84,
+            assist_text: Some("えっ？それって、どういうことですか？"),
+            assist_text_weight: 0.72,
+        },
+        "surprised" => EmotionVoiceProfile {
+            length_mul: 0.90,
+            intonation_scale: 1.35,
+            sdp_ratio: 0.46,
+            noise: 0.72,
+            noise_w: 0.90,
+            assist_text: Some("えっ！？ほ、本当ですかっ！？"),
+            assist_text_weight: 0.78,
+        },
+        "stunned" => EmotionVoiceProfile {
+            length_mul: 1.10,
+            intonation_scale: 1.08,
+            sdp_ratio: 0.34,
+            noise: 0.64,
+            noise_w: 0.82,
+            assist_text: Some("え……あ、あの……ぽかんとしちゃいました……"),
+            assist_text_weight: 0.70,
+        },
+        "pout" => EmotionVoiceProfile {
+            length_mul: 0.98,
+            intonation_scale: 1.22,
+            sdp_ratio: 0.42,
+            noise: 0.68,
+            noise_w: 0.86,
+            assist_text: Some("むぅ……もう、先輩のいじわるですっ。"),
+            assist_text_weight: 0.75,
+        },
+        "reproach" => EmotionVoiceProfile {
+            length_mul: 0.97,
+            intonation_scale: 1.18,
+            sdp_ratio: 0.36,
+            noise: 0.64,
+            noise_w: 0.82,
+            assist_text: Some("もう、先輩、だめじゃないですか……。"),
+            assist_text_weight: 0.72,
+        },
+        "angry" => EmotionVoiceProfile {
+            length_mul: 0.92,
+            intonation_scale: 1.28,
+            sdp_ratio: 0.42,
+            noise: 0.68,
+            noise_w: 0.86,
+            assist_text: Some("もうっ！さすがに怒りますよっ！"),
+            assist_text_weight: 0.78,
+        },
+        "agitated" => EmotionVoiceProfile {
+            length_mul: 0.89,
+            intonation_scale: 1.30,
+            sdp_ratio: 0.48,
+            noise: 0.74,
+            noise_w: 0.92,
+            assist_text: Some("あわわっ、ど、どうしましょうっ、大変ですっ！"),
+            assist_text_weight: 0.78,
+        },
+        "sad" => EmotionVoiceProfile {
+            length_mul: 1.14,
+            intonation_scale: 0.84,
+            sdp_ratio: 0.32,
+            noise: 0.60,
+            noise_w: 0.76,
+            assist_text: Some("……なんだか、少し寂しいです……。"),
+            assist_text_weight: 0.75,
+        },
+        "cry" => EmotionVoiceProfile {
+            length_mul: 1.16,
+            intonation_scale: 0.92,
+            sdp_ratio: 0.46,
+            noise: 0.72,
+            noise_w: 0.88,
+            assist_text: Some("うぅ……ぐすっ、悲しいです……先輩……。"),
+            assist_text_weight: 0.80,
+        },
+        "sigh" => EmotionVoiceProfile {
+            length_mul: 1.13,
+            intonation_scale: 0.82,
+            sdp_ratio: 0.28,
+            noise: 0.58,
+            noise_w: 0.75,
+            assist_text: Some("はぁ……ちょっと疲れちゃいましたね……。"),
+            assist_text_weight: 0.70,
+        },
+        "helpless" => EmotionVoiceProfile {
+            length_mul: 1.07,
+            intonation_scale: 0.94,
+            sdp_ratio: 0.34,
+            noise: 0.62,
+            noise_w: 0.79,
+            assist_text: Some("もう……しょうがないですね、先輩は……。"),
+            assist_text_weight: 0.68,
+        },
+        "serious" => EmotionVoiceProfile {
+            length_mul: 1.00,
+            intonation_scale: 0.92,
+            sdp_ratio: 0.16,
+            noise: 0.56,
+            noise_w: 0.74,
+            assist_text: Some("はい、真面目にしっかり確認しますね。"),
+            assist_text_weight: 0.60,
+        },
+        "confident" => EmotionVoiceProfile {
+            length_mul: 0.96,
+            intonation_scale: 1.14,
+            sdp_ratio: 0.30,
+            noise: 0.62,
+            noise_w: 0.80,
+            assist_text: Some("任せてください！ちゃんとできますよ！"),
+            assist_text_weight: 0.68,
+        },
+        "disgust" => EmotionVoiceProfile {
+            length_mul: 1.04,
+            intonation_scale: 0.90,
+            sdp_ratio: 0.34,
+            noise: 0.62,
+            noise_w: 0.80,
+            assist_text: Some("うっ……それはちょっと、遠慮したいです……。"),
+            assist_text_weight: 0.72,
+        },
+        _ => EmotionVoiceProfile {
+            length_mul: 1.00,
+            intonation_scale: 1.00,
+            sdp_ratio: 0.22,
+            noise: 0.65,
+            noise_w: 0.80,
+            assist_text: None,
+            assist_text_weight: 0.0,
+        },
+    }
+}
 
 /// Pause between spoken lines, so a reply reads like galgame dialogue.
 const LINE_GAP: Duration = Duration::from_millis(1000);
@@ -108,12 +306,8 @@ pub fn say(app: &AppHandle, lines: &[(String, String, String)]) {
         return;
     }
 
-    // The sprite form picks a body per appearance; do it before the first line
-    // so the whole utterance wears the same one.
-    if shell.pet_form == "tachie" {
-        pet::refresh_sprite(app);
-    }
-
+    // Outfit/body selection is decided on startup or explicit "刷新立绘",
+    // so utterances only update facial emotion line by line.
     let mut prefetched: Option<Receiver<Result<Vec<u8>, String>>> = None;
     for (index, (ja, zh, emotion)) in lines.iter().enumerate() {
         if !is_current(generation) {
@@ -125,16 +319,16 @@ pub fn say(app: &AppHandle, lines: &[(String, String, String)]) {
             match prefetched.take() {
                 // Started while the previous line was playing.
                 Some(receiver) => receiver.recv().ok().and_then(|result| result.ok()),
-                None => synthesize_now(generation, &shell, ja),
+                None => synthesize_now(generation, &shell, ja, emotion),
             }
         } else {
             None
         };
 
         // Start the next line now; it synthesizes during this line's playback.
-        if let Some((next_ja, _, _)) = lines.get(index + 1) {
+        if let Some((next_ja, _, next_emotion)) = lines.get(index + 1) {
             if !system && service_ready && wants_voice(system, next_ja) {
-                prefetched = Some(synthesize_later(generation, &shell, next_ja));
+                prefetched = Some(synthesize_later(generation, &shell, next_ja, next_emotion));
             }
         }
 
@@ -142,7 +336,7 @@ pub fn say(app: &AppHandle, lines: &[(String, String, String)]) {
         pet::set_emotion(app, emotion);
         pet::say_pair(app, zh, ja);
         if !ja.trim().is_empty() {
-            eprintln!("[asumi] tts: line {} \"{}\"", index + 1, preview(ja));
+            eprintln!("[asumi] tts: line {} [{}] \"{}\"", index + 1, emotion, preview(ja));
         }
 
         let played = if system && audible {
@@ -220,11 +414,16 @@ fn is_current(generation: u64) -> bool {
 }
 
 /// Synthesize one line here and now.
-fn synthesize_now(generation: u64, shell: &ShellSettings, text: &str) -> Option<Vec<u8>> {
+fn synthesize_now(
+    generation: u64,
+    shell: &ShellSettings,
+    text: &str,
+    emotion: &str,
+) -> Option<Vec<u8>> {
     if !is_current(generation) {
         return None;
     }
-    match synthesize(&shell.tts_url, text, shell.tts_length) {
+    match synthesize(&shell.tts_url, text, shell.tts_length, emotion) {
         Ok(audio) => Some(audio),
         Err(error) => {
             eprintln!("[asumi] tts: {error}; staying silent");
@@ -238,14 +437,16 @@ fn synthesize_later(
     generation: u64,
     shell: &ShellSettings,
     text: &str,
+    emotion: &str,
 ) -> Receiver<Result<Vec<u8>, String>> {
     let (sender, receiver) = mpsc::channel();
     let base = shell.tts_url.clone();
     let length = shell.tts_length;
     let text = text.to_string();
+    let emotion = emotion.to_string();
     std::thread::spawn(move || {
         let result = if is_current(generation) {
-            synthesize(&base, &text, length)
+            synthesize(&base, &text, length, &emotion)
         } else {
             Err("superseded".to_string())
         };
@@ -374,13 +575,29 @@ fn healthy(base: &str) -> bool {
 /// quoting it into an argument list is how a stray quote turns into a broken
 /// request. The answer is checked for a RIFF/WAVE header, because "the request
 /// succeeded" and "the answer is audio" are different claims.
-fn synthesize(base: &str, text: &str, length: f64) -> Result<Vec<u8>, String> {
+fn synthesize(base: &str, text: &str, length: f64, emotion: &str) -> Result<Vec<u8>, String> {
     let dir = std::env::temp_dir();
-    let tag = format!("asumi-tts-{}", std::process::id());
+    let seq = SYNTH_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tag = format!("asumi-tts-{}-{seq}", std::process::id());
     let request_path = dir.join(format!("{tag}.json"));
     let audio_path = dir.join(format!("{tag}.wav"));
 
-    let body = json!({ "text": text, "length": length }).to_string();
+    let profile = voice_profile(emotion);
+    let effective_length = (length * profile.length_mul).clamp(0.5, 2.0);
+    let mut payload = json!({
+        "text": text,
+        "length": effective_length,
+        "intonation_scale": profile.intonation_scale,
+        "sdp_ratio": profile.sdp_ratio,
+        "noise": profile.noise,
+        "noise_w": profile.noise_w,
+    });
+    if let (Some(assist), Some(map)) = (profile.assist_text, payload.as_object_mut()) {
+        map.insert("assist_text".into(), json!(assist));
+        map.insert("assist_text_weight".into(), json!(profile.assist_text_weight));
+    }
+
+    let body = payload.to_string();
     std::fs::write(&request_path, body).map_err(|e| format!("could not stage the request: {e}"))?;
 
     let output = Command::new("/usr/bin/curl")

@@ -40,6 +40,11 @@ pub fn primary_skills_dir() -> PathBuf {
     dshu_home().join("skills")
 }
 
+fn agy_skills_dir() -> PathBuf {
+    let home = std::env::var("HOME").unwrap_or_default();
+    PathBuf::from(home).join(".gemini").join("config").join("skills")
+}
+
 fn agents_skills_dir() -> PathBuf {
     if let Ok(home) = std::env::var("DSH_AGENTS_HOME") {
         if !home.trim().is_empty() {
@@ -114,17 +119,19 @@ fn scan_root(root: &Path, source: &str, out: &mut Vec<SkillSummary>) {
     }
 }
 
-/// List all installed skills across `~/.dsh-uncensored/skills`, `~/.dsh/skills`, and `~/.agents/skills`.
+/// List all installed skills across `~/.dsh-uncensored/skills`, `~/.dsh/skills`, `~/.gemini/config/skills`, and `~/.agents/skills`.
 #[tauri::command]
 pub fn skills_catalog() -> Value {
     let primary = primary_skills_dir();
     let legacy = dsh_legacy_home().join("skills");
+    let agy = agy_skills_dir();
     let agents = agents_skills_dir();
     let mut skills = Vec::new();
     scan_root(&primary, "dshu", &mut skills);
     if legacy != primary {
         scan_root(&legacy, "dsh", &mut skills);
     }
+    scan_root(&agy, "agy", &mut skills);
     scan_root(&agents, "agents", &mut skills);
     skills.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
 

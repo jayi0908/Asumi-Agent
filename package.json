@@ -13,7 +13,9 @@
     "dev": "tauri dev",
     "build": "tauri build --config src-tauri/tauri.bundle.conf.json",
     "tauri": "tauri",
-    "setup:dsh": "node scripts/setup-dsh.mjs"
+    "setup:dsh": "node scripts/setup-dsh.mjs",
+    "setup:agy": "node scripts/setup-dsh.mjs --target agy",
+    "setup:all": "node scripts/setup-dsh.mjs --target all"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2",

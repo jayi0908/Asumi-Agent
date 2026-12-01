@@ -28,6 +28,11 @@ src-tauri/engine
 src-tauri/binaries
 src-tauri/.cache
 
+# Python bytecode & local music analysis cache
+__pycache__/
+*.pyc
+.asumi-cache/
+
 # Editor and OS files
 .vscode/*
 !.vscode/extensions.json

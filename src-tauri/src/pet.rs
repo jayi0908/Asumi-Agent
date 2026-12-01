@@ -16,9 +16,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use tauri::image::Image;
 use tauri::{AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
 
-use crate::settings;
+use crate::{settings, sprite};
 
 /// Window label of the pet.
 pub const LABEL: &str = "pet";
@@ -29,24 +30,35 @@ const WIDTH: f64 = 360.0;
 const HEIGHT: f64 = 420.0;
 const MARGIN: f64 = 18.0;
 
+/// Downsampled alpha hit-mask resolution (1 cell = 4×4 logical pixels).
+const MASK_W: usize = 90;
+const MASK_H: usize = 105;
+
+/// Bundled chibi sticker PNG, decoded on demand for pixel-accurate click-through.
+const SD_PNG: &[u8] = include_bytes!("../ui/pet/asumi.png");
+
 /// The presence mode last applied to the window.
 static PRESENCE: Mutex<Option<String>> = Mutex::new(None);
 
 /// The click-through preference, cached for the hit-test loop.
 static CLICK_THROUGH: AtomicBool = AtomicBool::new(false);
 
-/// The character's interactive rectangle inside the window, in logical pixels
-/// `(x, y, width, height)`, as reported by the pet page. While click-through is
-/// on, the pointer only reaches the window inside this rectangle, so she can be
-/// right-clicked and dragged without blocking the transparent area around her.
+/// Last applied `ignore_cursor_events` state; reset when preference toggles.
+static LAST_IGNORE: Mutex<Option<bool>> = Mutex::new(None);
+
+/// Pixel-accurate opaque hit-mask (`MASK_W * MASK_H`) for the active pet image.
+/// `true` cells belong to Asumi's visible silhouette; `false` cells are
+/// transparent background that always passes clicks through.
+static HIT_MASK: Mutex<Option<Vec<bool>>> = Mutex::new(None);
+
+/// Fallback character rectangle in logical pixels `(x, y, width, height)`.
 static HIT_RECT: Mutex<Option<(f64, f64, f64, f64)>> = Mutex::new(None);
 
 /// How often the hit-test loop samples the pointer while click-through is on.
-const HIT_TEST_INTERVAL: Duration = Duration::from_millis(24);
+const HIT_TEST_INTERVAL: Duration = Duration::from_millis(20);
 
-/// Slack around the character rectangle, so jitter at the edge does not make
-/// the window flip state on every sample.
-const HIT_TEST_MARGIN: f64 = 6.0;
+/// Slack around the character rectangle fallback.
+const HIT_TEST_MARGIN: f64 = 4.0;
 
 /// The presence mode in force, defaulting to 常駐.
 pub fn presence() -> String {
@@ -304,19 +316,45 @@ pub fn set_appearance(app: &AppHandle, module: &str) {
 /// Apply the click-through preference.
 ///
 /// The cached flag is what the hit-test loop reads; when click-through is off
-/// the whole window is interactive, and when it is on the loop only makes the
-/// character rectangle interactive.
+/// the whole window is interactive, and when it is on the loop only makes
+/// opaque pixels of the character interactive while transparent areas pass
+/// every click straight through.
 pub fn apply_click_through(app: &AppHandle, enabled: bool) {
     CLICK_THROUGH.store(enabled, Ordering::SeqCst);
-    if let Some(pet) = app.get_webview_window(LABEL) {
-        let _ = pet.set_ignore_cursor_events(enabled);
+    if let Ok(mut guard) = LAST_IGNORE.lock() {
+        *guard = None;
     }
+    set_ignore_on_main(app, enabled);
 }
 
-/// Sample the pointer and keep the window interactive only over the character
-/// while click-through is on.
+/// Re-assert click-through state after macOS focus changes so AppKit never
+/// leaves the transparent pet window swallowing clicks.
+pub fn resync_click_through(app: &AppHandle) {
+    if !CLICK_THROUGH.load(Ordering::SeqCst) {
+        return;
+    }
+    if let Ok(mut guard) = LAST_IGNORE.lock() {
+        *guard = None;
+    }
+    let ignore = app
+        .get_webview_window(LABEL)
+        .map(|w| !pointer_over_character(app, &w))
+        .unwrap_or(true);
+    set_ignore_on_main(app, ignore);
+}
+
+fn set_ignore_on_main(app: &AppHandle, ignore: bool) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(window) = handle.get_webview_window(LABEL) {
+            let _ = window.set_ignore_cursor_events(ignore);
+        }
+    });
+}
+
+/// Sample the pointer and keep the window interactive only over Asumi's
+/// opaque pixels while click-through is on.
 fn hit_test_loop(app: AppHandle) {
-    let mut last_ignore: Option<bool> = None;
     loop {
         std::thread::sleep(HIT_TEST_INTERVAL);
         let Some(window) = app.get_webview_window(LABEL) else {
@@ -327,14 +365,24 @@ fn hit_test_loop(app: AppHandle) {
         } else {
             false
         };
-        if last_ignore != Some(ignore) {
-            let _ = window.set_ignore_cursor_events(ignore);
-            last_ignore = Some(ignore);
+        let changed = {
+            let Ok(mut guard) = LAST_IGNORE.lock() else {
+                continue;
+            };
+            if *guard != Some(ignore) {
+                *guard = Some(ignore);
+                true
+            } else {
+                false
+            }
+        };
+        if changed {
+            set_ignore_on_main(&app, ignore);
         }
     }
 }
 
-/// Whether the pointer is over the character rectangle reported by the page.
+/// Whether the pointer is over an opaque pixel of the character.
 fn pointer_over_character(app: &AppHandle, window: &tauri::WebviewWindow) -> bool {
     let (Ok(cursor), Ok(origin), Ok(scale)) =
         (app.cursor_position(), window.outer_position(), window.scale_factor())
@@ -344,24 +392,157 @@ fn pointer_over_character(app: &AppHandle, window: &tauri::WebviewWindow) -> boo
     let x = (cursor.x - origin.x as f64) / scale;
     let y = (cursor.y - origin.y as f64) / scale;
 
+    if x < 0.0 || y < 0.0 || x >= WIDTH || y >= HEIGHT {
+        return false;
+    }
+
+    // Prefer pixel-accurate alpha mask when available (covers both SD & tachie).
+    if let Ok(guard) = HIT_MASK.lock() {
+        if let Some(mask) = guard.as_ref() {
+            let cx = ((x / WIDTH) * MASK_W as f64).floor() as isize;
+            let cy = ((y / HEIGHT) * MASK_H as f64).floor() as isize;
+            // Small 1-cell neighborhood smooths thin hair edges without leaking
+            // into the transparent margins.
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let nx = cx + dx;
+                    let ny = cy + dy;
+                    if nx >= 0 && ny >= 0 && (nx as usize) < MASK_W && (ny as usize) < MASK_H {
+                        if mask[(ny as usize) * MASK_W + (nx as usize)] {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+    }
+
     let reported = HIT_RECT.lock().ok().and_then(|guard| *guard);
     let (rx, ry, rw, rh) = match reported {
         Some(rect) => rect,
-        // No character rect yet: treat the whole window as hers.
-        None => match window.inner_size() {
-            Ok(size) => (
-                0.0,
-                0.0,
-                size.width as f64 / scale,
-                size.height as f64 / scale,
-            ),
-            Err(_) => (0.0, 0.0, WIDTH, HEIGHT),
-        },
+        None => (0.0, 0.0, WIDTH, HEIGHT),
     };
     x >= rx - HIT_TEST_MARGIN
         && y >= ry - HIT_TEST_MARGIN
         && x < rx + rw + HIT_TEST_MARGIN
         && y < ry + rh + HIT_TEST_MARGIN
+}
+
+/// Build an alpha mask for the bundled SD chibi sticker (matching CSS `.asumi`).
+fn build_sd_mask() -> Option<Vec<bool>> {
+    let decoded = Image::from_bytes(SD_PNG).ok()?;
+    let iw = decoded.width() as f64;
+    let ih = decoded.height() as f64;
+    if iw <= 0.0 || ih <= 0.0 {
+        return None;
+    }
+    let rgba = decoded.rgba();
+    let max_h = 340.0_f64;
+    let scale = (WIDTH / iw).min(max_h / ih);
+    let draw_w = iw * scale;
+    let draw_h = ih * scale;
+    let left = (WIDTH - draw_w) / 2.0;
+    let top = HEIGHT - draw_h;
+
+    let mut mask = vec![false; MASK_W * MASK_H];
+    for my in 0..MASK_H {
+        let ly = (my as f64 + 0.5) * (HEIGHT / MASK_H as f64);
+        if ly < top || ly >= top + draw_h {
+            continue;
+        }
+        let sy = (((ly - top) / draw_h) * ih) as usize;
+        if sy >= decoded.height() as usize {
+            continue;
+        }
+        for mx in 0..MASK_W {
+            let lx = (mx as f64 + 0.5) * (WIDTH / MASK_W as f64);
+            if lx < left || lx >= left + draw_w {
+                continue;
+            }
+            let sx = (((lx - left) / draw_w) * iw) as usize;
+            if sx >= decoded.width() as usize {
+                continue;
+            }
+            let idx = (sy * decoded.width() as usize + sx) * 4 + 3;
+            if rgba.get(idx).copied().unwrap_or(0) >= 32 {
+                mask[my * MASK_W + mx] = true;
+            }
+        }
+    }
+    Some(mask)
+}
+
+/// Build an alpha mask for a layered tachie body PNG (matching JS `drawBust`).
+fn build_sprite_mask(pack: &str, body_id: &str) -> Option<Vec<bool>> {
+    if pack.contains("..") || body_id.contains("..") || pack.contains('/') || body_id.contains('/') {
+        return None;
+    }
+    let path = sprite::root().join(pack).join(format!("{body_id}.png"));
+    let bytes = std::fs::read(path).ok()?;
+    let decoded = Image::from_bytes(&bytes).ok()?;
+    let iw = decoded.width() as f64;
+    let ih = decoded.height() as f64;
+    if iw <= 0.0 || ih <= 0.0 {
+        return None;
+    }
+    let rgba = decoded.rgba();
+    let crop_h = (ih / 2.0).max(1.0);
+    let scale = (WIDTH / iw).max(HEIGHT / crop_h);
+    let draw_w = iw * scale;
+    let draw_h = crop_h * scale;
+    let left = (WIDTH - draw_w) / 2.0;
+
+    let mut mask = vec![false; MASK_W * MASK_H];
+    for my in 0..MASK_H {
+        let ly = (my as f64 + 0.5) * (HEIGHT / MASK_H as f64);
+        if ly < 0.0 || ly >= draw_h {
+            continue;
+        }
+        let sy = ((ly / draw_h) * crop_h) as usize;
+        if sy >= decoded.height() as usize {
+            continue;
+        }
+        for mx in 0..MASK_W {
+            let lx = (mx as f64 + 0.5) * (WIDTH / MASK_W as f64);
+            if lx < left || lx >= left + draw_w {
+                continue;
+            }
+            let sx = (((lx - left) / draw_w) * iw) as usize;
+            if sx >= decoded.width() as usize {
+                continue;
+            }
+            let idx = (sy * decoded.width() as usize + sx) * 4 + 3;
+            if rgba.get(idx).copied().unwrap_or(0) >= 32 {
+                mask[my * MASK_W + mx] = true;
+            }
+        }
+    }
+    Some(mask)
+}
+
+/// Activate the pixel-accurate alpha hit-mask for the SD sticker form.
+#[tauri::command]
+pub fn pet_set_sd_mask() {
+    std::thread::spawn(|| {
+        if let Some(mask) = build_sd_mask() {
+            if let Ok(mut guard) = HIT_MASK.lock() {
+                *guard = Some(mask);
+            }
+        }
+    });
+}
+
+/// Activate the pixel-accurate alpha hit-mask for the active tachie body PNG.
+#[tauri::command]
+pub fn pet_set_sprite_mask(pack: String, body_id: String) {
+    std::thread::spawn(move || {
+        if let Some(mask) = build_sprite_mask(&pack, &body_id) {
+            if let Ok(mut guard) = HIT_MASK.lock() {
+                *guard = Some(mask);
+            }
+        }
+    });
 }
 
 /// The pet page reports the character's on-screen rectangle, in logical pixels.

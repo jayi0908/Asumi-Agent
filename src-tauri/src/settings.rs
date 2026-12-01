@@ -35,11 +35,15 @@ pub const SPRITE_PACKS: [&str; 3] = ["no", "z1", "z2"];
 /// How a sprite body is chosen for each appearance.
 pub const SPRITE_MODES: [&str; 3] = ["fixed", "subset", "all"];
 
-/// Companion persona mode: everyday Nishiki Asumi or Vtuber Yukigeshiki Shiki.
-pub const PERSONA_MODES: [&str; 2] = ["asumi", "shiki"];
+/// Settings window visual theme preference.
+pub const SETTINGS_THEMES: [&str; 3] = ["system", "light", "dark"];
 
-/// Known DeepSeek Harness desktop applications that Asumi can launch.
-pub const KNOWN_HARNESSES: [&str; 2] = ["DeepSeek Harness Uncensored", "DeepSeek Harness"];
+/// Known external agent desktop applications that Asumi can launch.
+pub const KNOWN_HARNESSES: [&str; 3] = [
+    "DeepSeek Harness Uncensored",
+    "DeepSeek Harness",
+    "Antigravity",
+];
 
 /// Check whether a macOS `.app` bundle with `name` exists in `/Applications` or `~/Applications`.
 pub fn harness_installed(name: &str) -> bool {
@@ -154,14 +158,24 @@ pub struct ShellSettings {
     pub companion_reminders: bool,
     /// Copy a ready-to-paste DSH prompt when files are dropped onto Asumi.
     pub inbox_auto_copy: bool,
-    /// Active persona mode: `asumi` (everyday gentle kouhai) or `shiki` (Vtuber stream vibe).
-    pub persona_mode: String,
     /// Unix day (`secs / 86400`) when Asumi first met the user, for companionship day count.
     pub first_met_day: u64,
     /// Subtitle backdrop hex color, e.g. `#180c2e`.
     pub caption_bg_color: String,
     /// Subtitle backdrop opacity (`0.0` = transparent, `1.0` = opaque).
     pub caption_bg_opacity: f32,
+    /// Enable official Gemini API multimodal audio listening in `asumi_music_analyze`.
+    pub gemini_enable_audio: bool,
+    /// Optional official Gemini API Key (if empty, falls back to env / DSH `.credentials.yaml`).
+    pub gemini_api_key: String,
+    /// Gemini model id used for multimodal audio listening, e.g. `gemini-2.5-flash`.
+    pub gemini_audio_model: String,
+    /// When launching Antigravity, inject scoped local proxy env vars (matching `antigravity-proxy-macos.command`).
+    pub agy_inject_proxy: bool,
+    /// Optional explicit local proxy port for Antigravity launch (e.g. `7890`); empty = auto-detect.
+    pub agy_proxy_port: String,
+    /// Settings UI color theme: `system` | `light` | `dark`.
+    pub settings_theme: String,
 }
 
 impl Default for ShellSettings {
@@ -205,10 +219,15 @@ impl Default for ShellSettings {
             feeds: Vec::new(),
             companion_reminders: true,
             inbox_auto_copy: true,
-            persona_mode: "asumi".to_string(),
             first_met_day: 0,
             caption_bg_color: "#180c2e".to_string(),
             caption_bg_opacity: 0.76,
+            gemini_enable_audio: true,
+            gemini_api_key: String::new(),
+            gemini_audio_model: "gemini-2.5-flash".to_string(),
+            agy_inject_proxy: false,
+            agy_proxy_port: String::new(),
+            settings_theme: "dark".to_string(),
         }
     }
 }
@@ -235,9 +254,6 @@ impl ShellSettings {
         if !SPRITE_MODES.contains(&self.sprite_mode.as_str()) {
             self.sprite_mode = ShellSettings::default().sprite_mode;
         }
-        if !PERSONA_MODES.contains(&self.persona_mode.as_str()) {
-            self.persona_mode = ShellSettings::default().persona_mode;
-        }
         // A rate outside this range is a hand-edit mistake; clamp rather than
         // let it reach the model.
         self.tts_length = self.tts_length.clamp(0.5, 2.0);
@@ -260,6 +276,13 @@ impl ShellSettings {
         if !is_hex_color(&self.caption_bg_color) {
             self.caption_bg_color = "#180c2e".to_string();
         }
+        if self.gemini_audio_model.trim().is_empty() {
+            self.gemini_audio_model = "gemini-2.5-flash".to_string();
+        }
+        if !SETTINGS_THEMES.contains(&self.settings_theme.as_str()) {
+            self.settings_theme = "dark".to_string();
+        }
+        self.agy_proxy_port = self.agy_proxy_port.trim().to_string();
         self.feeds.retain(|f| !f.url.trim().is_empty());
         self
     }
@@ -277,6 +300,11 @@ fn path(app: &AppHandle) -> Option<PathBuf> {
         .app_config_dir()
         .ok()
         .map(|dir| dir.join(FILE))
+}
+
+/// Absolute path to the persisted `shell-settings.json` file.
+pub fn config_file_path(app: &AppHandle) -> Option<PathBuf> {
+    path(app)
 }
 
 /// Read the settings from disk into the process cache.

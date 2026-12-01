@@ -147,3 +147,59 @@ pub fn catalog() -> Value {
         "packs": packs,
     })
 }
+
+/// Read one sprite layer PNG as a `data:image/png;base64,...` URL for reliable
+/// thumbnail rendering in the settings webview without asset-protocol quirks.
+pub fn layer_data_url(pack: &str, id: &str) -> Result<String, String> {
+    if !PACKS.contains(&pack) {
+        return Err(format!("invalid sprite pack: {pack}"));
+    }
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Err(format!("invalid sprite layer id: {id}"));
+    }
+    let path = root().join(pack).join(format!("{id}.png"));
+    let bytes = std::fs::read(&path)
+        .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    Ok(format!("data:image/png;base64,{}", encode_base64(&bytes)))
+}
+
+fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loads_fa_layer_as_png_data_url() {
+        let url = layer_data_url("fa", "a__action1__cloth1").expect("fa body png should exist");
+        assert!(url.starts_with("data:image/png;base64,iVBORw0KGgo"));
+    }
+
+    #[test]
+    fn rejects_invalid_pack_or_path_traversal() {
+        assert!(layer_data_url("bad", "a__action1__cloth1").is_err());
+        assert!(layer_data_url("fa", "../secret").is_err());
+    }
+}

@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 use crate::settings::{
-    self, ShellSettings, APPEARANCES, PERSONA_MODES, PET_FORMS, PRESENCES, SPRITE_MODES,
+    self, ShellSettings, APPEARANCES, PET_FORMS, PRESENCES, SETTINGS_THEMES, SPRITE_MODES,
     SPRITE_PACKS, VOICE_BACKENDS,
 };
 use crate::{audio, mcp, pet, sprite, tray, voice};
@@ -20,8 +20,8 @@ use crate::{audio, mcp, pet, sprite, tray, voice};
 /// Window label of the settings window.
 pub const LABEL: &str = "settings";
 
-const WIDTH: f64 = 780.0;
-const HEIGHT: f64 = 620.0;
+const WIDTH: f64 = 820.0;
+const HEIGHT: f64 = 600.0;
 
 /// Open the settings window, creating it on first use.
 pub fn open(app: &AppHandle) {
@@ -40,9 +40,9 @@ pub fn open(app: &AppHandle) {
     // Served from the app's own origin: a file:// page counts as a remote
     // origin, and the IPC layer refuses custom commands to remote content.
     match WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("settings/index.html".into()))
-        .title("Asumi Desktop 设置")
+        .title("设置")
         .inner_size(WIDTH, HEIGHT)
-        .min_inner_size(680.0, 520.0)
+        .min_inner_size(700.0, 480.0)
         .resizable(true)
         .center()
         .initialization_script(init)
@@ -70,11 +70,26 @@ pub fn shell_settings() -> Value {
             "petForms": PET_FORMS,
             "spritePacks": SPRITE_PACKS,
             "spriteModes": SPRITE_MODES,
-            "personaModes": PERSONA_MODES,
+            "settingsThemes": SETTINGS_THEMES,
             "harnesses": settings::detected_harnesses(),
             "voices": voice::selectable(),
         },
     })
+}
+
+/// Open the persisted `shell-settings.json` file in the system default editor.
+#[tauri::command]
+pub fn open_settings_file(app: AppHandle) {
+    let Some(path) = settings::config_file_path(&app) else {
+        return;
+    };
+    if !path.is_file() {
+        settings::put(&app, settings::get());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("/usr/bin/open").arg(&path).spawn();
+    }
 }
 
 /// The layered sprite catalog: packs, bodies, and faces with their canvas
@@ -84,10 +99,22 @@ pub fn sprite_catalog() -> Value {
     sprite::catalog()
 }
 
-/// Show a sprite in the pet right now (the settings window's test button).
+/// Show a sprite in the pet right now (legacy alias for `refresh_pet_sprite`).
 #[tauri::command]
 pub fn test_pet_sprite(app: AppHandle) {
-    pet::preview_sprite(&app);
+    pet::refresh_sprite(&app);
+}
+
+/// Explicitly refresh the pet's layered sprite according to the active selection rule.
+#[tauri::command]
+pub fn refresh_pet_sprite(app: AppHandle) {
+    pet::refresh_sprite(&app);
+}
+
+/// Return one sprite PNG layer as a `data:image/png;base64,...` URL for settings thumbnails.
+#[tauri::command]
+pub fn sprite_layer_data_url(pack: String, id: String) -> Result<String, String> {
+    sprite::layer_data_url(&pack, &id)
 }
 
 /// Remember the pet's current position as the default (settings button).

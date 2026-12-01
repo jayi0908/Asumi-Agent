@@ -133,7 +133,6 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let app_label = format!("打开 {}", crate::settings::get().dsh_app);
     let open_dsh = MenuItemBuilder::with_id(ITEM_OPEN_DSH, app_label).build(app)?;
     let force_speak = menu::force_speak_item(app)?;
-    let shiki_mode = menu::shiki_mode_item(app)?;
     let settings_item = MenuItemBuilder::with_id(ITEM_SETTINGS, "设置…")
         .accelerator("CmdOrCtrl+,")
         .build(app)?;
@@ -141,6 +140,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 
     let presence = menu::presence_submenu(app)?;
     let appearance = menu::appearance_submenu(app)?;
+    let refresh_sprite = menu::refresh_sprite_item(app)?;
     let controls = menu::pet_controls_submenu(app)?;
     let audio_menu = menu::audio_submenu(app)?;
     let focus_menu = menu::focus_submenu(app)?;
@@ -148,10 +148,10 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     MenuBuilder::new(app)
         .item(&open_dsh)
         .item(&force_speak)
-        .item(&shiki_mode)
         .item(&PredefinedMenuItem::separator(app)?)
         .item(&presence)
         .item(&appearance)
+        .item(&refresh_sprite)
         .item(&controls)
         .item(&audio_menu)
         .item(&focus_menu)
