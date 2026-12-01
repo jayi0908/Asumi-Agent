@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag name (e.g.: v0.1.0)"
+        description: "Release tag name (e.g.: v0.2.0)"
         required: true
         type: string
       prerelease:
@@ -47,8 +47,12 @@ jobs:
           TAG: ${{ steps.tag.outputs.TAG }}
         run: |
           if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            echo "IS_PRERELEASE=${{ github.event.inputs.prerelease }}" >> "$GITHUB_OUTPUT"
-          elif [[ "$TAG" == *alpha* || "$TAG" == *beta* || "$TAG" == *rc* || "$TAG" == *pre* ]]; then
+            if [ "${{ github.event.inputs.prerelease }}" == "true" ]; then
+              echo "IS_PRERELEASE=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "IS_PRERELEASE=false" >> "$GITHUB_OUTPUT"
+            fi
+          elif [[ "$TAG" == *"alpha"* ]] || [[ "$TAG" == *"beta"* ]] || [[ "$TAG" == *"rc"* ]] || [[ "$TAG" == *"pre"* ]]; then
             echo "IS_PRERELEASE=true" >> "$GITHUB_OUTPUT"
           else
             echo "IS_PRERELEASE=false" >> "$GITHUB_OUTPUT"
@@ -120,7 +124,7 @@ jobs:
             echo "$DELIM"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Update CHANGELOG.md
+      - name: Update CHANGELOG.md (full history)
         if: github.event_name == 'push'
         continue-on-error: true
         uses: orhun/git-cliff-action@v4
@@ -143,30 +147,19 @@ jobs:
           git push origin "HEAD:main"
 
   build-macos:
-    name: Build macOS (${{ matrix.target }})
-    runs-on: ${{ matrix.runner }}
+    name: Build macOS
+    runs-on: macos-latest
     needs: prepare
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # One runner per architecture: the harness's native addons are built
-          # for the machine, so an arm64 runner cannot produce the x86_64 engine.
-          - runner: macos-14
-            target: aarch64-apple-darwin
-          - runner: macos-13
-            target: x86_64-apple-darwin
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.TAG }}
 
-      # Must match NODE_VERSION in scripts/fetch-node.mjs: the bundled
-      # interpreter has to share an ABI with the addons pnpm builds here, and
-      # fetch-node reuses this exact interpreter instead of downloading one.
       - name: Install Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: 24.11.1
+          node-version: 24
 
       - name: Install pnpm
         uses: pnpm/action-setup@v6
@@ -176,24 +169,18 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
         with:
           workspaces: "./src-tauri -> target"
-          shared-key: macos-${{ matrix.target }}
+          shared-key: macos
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Cache engine tree
-        uses: actions/cache@v4
-        with:
-          path: src-tauri/engine
-          key: engine-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.json', 'asumi-plugins/**') }}
-
-      - name: Build and upload to draft release
+      - name: Build aarch64 and upload to draft release
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -206,7 +193,22 @@ jobs:
           prerelease: ${{ needs.prepare.outputs.IS_PRERELEASE == 'true' }}
           includeRelease: true
           tauriScript: pnpm tauri
-          args: --target ${{ matrix.target }} --config src-tauri/tauri.bundle.conf.json
+          args: --target aarch64-apple-darwin --config src-tauri/tauri.bundle.conf.json
+
+      - name: Build x86_64 and upload to draft release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CARGO_INCREMENTAL: 0
+        with:
+          tagName: ${{ needs.prepare.outputs.TAG }}
+          releaseName: Asumi Agent ${{ needs.prepare.outputs.TAG }}
+          releaseBody: ${{ needs.prepare.outputs.RELEASE_BODY }}
+          releaseDraft: true
+          prerelease: ${{ needs.prepare.outputs.IS_PRERELEASE == 'true' }}
+          includeRelease: true
+          tauriScript: pnpm tauri
+          args: --target x86_64-apple-darwin --config src-tauri/tauri.bundle.conf.json
 
   finalize-release:
     name: Finalize Release
