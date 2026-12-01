@@ -26,6 +26,12 @@ use crate::{audio, companion, pet, prefs, tray};
 
 /// Open or focus the external DeepSeek Harness desktop app.
 pub const ITEM_OPEN_DSH: &str = "asumi.open-dsh";
+/// Toggle the standalone Quick Chat popup (`Cmd+E`).
+pub const ITEM_QUICK_CHAT: &str = "asumi.quick-chat";
+/// Capture the full screen and ask Asumi in Quick Chat.
+pub const ITEM_LOOK_SCREEN: &str = "asumi.look-screen";
+/// Interactively select a screen region and ask Asumi in Quick Chat.
+pub const ITEM_LOOK_REGION: &str = "asumi.look-region";
 /// Open the shell settings window.
 pub const ITEM_SETTINGS: &str = "asumi.settings";
 /// Explicitly refresh the pet's layered sprite according to the active rule.
@@ -34,6 +40,20 @@ pub const ITEM_REFRESH_SPRITE: &str = "asumi.refresh-sprite";
 pub const ITEM_QUIT: &str = "asumi.quit";
 /// Toggle force-speak (speaks even long replies, replacing `/asumi`).
 pub const ITEM_FORCE_SPEAK: &str = "asumi.force-speak";
+/// Toggle manual Quiet Mode (mutes voice and proactive reminders).
+pub const ITEM_QUIET_MODE: &str = "asumi.quiet-mode";
+/// Toggle `Shift + Left Drag` move guard.
+pub const ITEM_SHIFT_DRAG: &str = "asumi.shift-drag";
+/// Toggle time-based outfit schedule (08-20 uniform, 20-08 casual).
+pub const ITEM_OUTFIT_SCHEDULE: &str = "asumi.outfit-schedule";
+/// Toggle automatic cat-ear headphones while music is playing.
+pub const ITEM_MUSIC_HEADPHONES: &str = "asumi.music-headphones";
+/// Toggle floating synced lyrics capsule above the pet while music is playing.
+pub const ITEM_DESKTOP_LYRICS: &str = "asumi.desktop-lyrics";
+/// Toggle blush differential on current expression.
+pub const ITEM_BLUSH_TOGGLE: &str = "asumi.diff.blush";
+/// Clear manual differential selections and restore default outfit/headphone rules.
+pub const ITEM_DIFF_RESET: &str = "asumi.diff.reset";
 /// Stop any currently playing ambient audio.
 pub const ITEM_AUDIO_STOP: &str = "asumi.audio.stop";
 /// Start a 25-minute focus session.
@@ -102,6 +122,12 @@ pub fn form_label(form: &str) -> &'static str {
 pub fn dispatch(app: &AppHandle, id: &str) {
     if id == ITEM_OPEN_DSH {
         open_dsh();
+    } else if id == ITEM_QUICK_CHAT {
+        crate::chat::toggle_window(app);
+    } else if id == ITEM_LOOK_SCREEN {
+        crate::chat::capture_and_open(app, false);
+    } else if id == ITEM_LOOK_REGION {
+        crate::chat::capture_and_open(app, true);
     } else if id == ITEM_REFRESH_SPRITE {
         pet::refresh_sprite(app);
     } else if id == ITEM_FORCE_SPEAK {
@@ -109,6 +135,54 @@ pub fn dispatch(app: &AppHandle, id: &str) {
         next.force_speak = !next.force_speak;
         settings::put(app, next);
         tray::refresh(app);
+    } else if id == ITEM_QUIET_MODE {
+        companion::set_quiet_mode(app, !settings::get().quiet_mode);
+    } else if id == ITEM_SHIFT_DRAG {
+        pet::set_shift_drag(app, !settings::get().shift_drag);
+    } else if id == ITEM_OUTFIT_SCHEDULE {
+        let mut next = settings::get();
+        next.outfit_schedule = !next.outfit_schedule;
+        settings::put(app, next);
+        pet::apply_sprite(app);
+        tray::refresh(app);
+        prefs::sync(app);
+    } else if id == ITEM_MUSIC_HEADPHONES {
+        let mut next = settings::get();
+        next.music_headphones = !next.music_headphones;
+        settings::put(app, next);
+        pet::apply_sprite(app);
+        tray::refresh(app);
+        prefs::sync(app);
+    } else if id == ITEM_DESKTOP_LYRICS {
+        let mut next = settings::get();
+        next.desktop_lyrics = !next.desktop_lyrics;
+        settings::put(app, next);
+        pet::apply_window_style(app);
+        tray::refresh(app);
+        prefs::sync(app);
+    } else if id == ITEM_BLUSH_TOGGLE {
+        let next_blush = !pet::differential_state().blush;
+        if next_blush {
+            pet::set_differential_ex(app, None, None, None, Some("embarrassed"), Some(true), false);
+        } else {
+            pet::set_differential_ex(app, None, None, None, Some("default"), Some(false), false);
+        }
+    } else if id == ITEM_DIFF_RESET {
+        pet::reset_differential_defaults(app);
+    } else if let Some(outfit) = id.strip_prefix("asumi.outfit.") {
+        let cur = pet::differential_state();
+        if cur.outfit.as_deref() == Some(outfit) {
+            pet::set_differential_ex(app, Some("auto"), None, None, None, None, false);
+        } else {
+            pet::set_differential_ex(app, Some(outfit), None, None, None, None, true);
+        }
+    } else if let Some(group) = id.strip_prefix("asumi.group.") {
+        let cur = pet::differential_state();
+        if cur.group.as_deref() == Some(group) {
+            pet::set_differential_ex(app, None, Some("auto"), None, None, None, false);
+        } else {
+            pet::set_differential_ex(app, None, Some(group), None, None, None, true);
+        }
     } else if id == ITEM_SETTINGS {
         prefs::open(app);
     } else if id == ITEM_QUIT {
@@ -621,6 +695,56 @@ pub fn form_submenu(app: &AppHandle) -> tauri::Result<Submenu<Wry>> {
     SubmenuBuilder::new(app, "桌宠形态").items(&refs).build()
 }
 
+/// Outfit, pose, and blush differential submenu.
+pub fn differential_submenu(app: &AppHandle) -> tauri::Result<Submenu<Wry>> {
+    let current = settings::get();
+    let diff = pet::differential_state();
+    let schedule = CheckMenuItemBuilder::with_id(ITEM_OUTFIT_SCHEDULE, "按时段自动换装（08-20校服 / 20-08私服）")
+        .checked(current.outfit_schedule)
+        .build(app)?;
+    let headphones = CheckMenuItemBuilder::with_id(ITEM_MUSIC_HEADPHONES, "听歌自动佩戴猫耳耳机")
+        .checked(current.music_headphones)
+        .build(app)?;
+    let uniform = CheckMenuItemBuilder::with_id("asumi.outfit.uniform", "千玉学园校服")
+        .checked(diff.outfit.as_deref() == Some("uniform"))
+        .build(app)?;
+    let hp_outfit = CheckMenuItemBuilder::with_id("asumi.outfit.headphone", "学园校服 · 猫耳耳机")
+        .checked(diff.outfit.as_deref() == Some("headphone"))
+        .build(app)?;
+    let casual = CheckMenuItemBuilder::with_id("asumi.outfit.casual", "连帽休闲私服")
+        .checked(diff.outfit.as_deref() == Some("casual"))
+        .build(app)?;
+    let hoodie = CheckMenuItemBuilder::with_id("asumi.outfit.hoodie", "猫耳兜帽私服")
+        .checked(diff.outfit.as_deref() == Some("hoodie"))
+        .build(app)?;
+    let group_a = CheckMenuItemBuilder::with_id("asumi.group.a", "姿态 A · 正面")
+        .checked(diff.group.as_deref() == Some("a"))
+        .build(app)?;
+    let group_b = CheckMenuItemBuilder::with_id("asumi.group.b", "姿态 B · 侧身")
+        .checked(diff.group.as_deref() == Some("b"))
+        .build(app)?;
+    let blush = CheckMenuItemBuilder::with_id(ITEM_BLUSH_TOGGLE, "害羞脸红差分")
+        .checked(diff.blush)
+        .build(app)?;
+    let reset = MenuItemBuilder::with_id(ITEM_DIFF_RESET, "恢复默认").build(app)?;
+    SubmenuBuilder::new(app, "换装与差分")
+        .item(&schedule)
+        .item(&headphones)
+        .item(&PredefinedMenuItem::separator(app)?)
+        .item(&uniform)
+        .item(&hp_outfit)
+        .item(&casual)
+        .item(&hoodie)
+        .item(&PredefinedMenuItem::separator(app)?)
+        .item(&group_a)
+        .item(&group_b)
+        .item(&PredefinedMenuItem::separator(app)?)
+        .item(&blush)
+        .item(&PredefinedMenuItem::separator(app)?)
+        .item(&reset)
+        .build()
+}
+
 /// The pet-control group: position lock, floating, pointer behavior, and the
 /// reset. Shared by the tray (always reachable) and the context menu.
 pub fn pet_controls_submenu(app: &AppHandle) -> tauri::Result<Submenu<Wry>> {
@@ -631,11 +755,20 @@ pub fn pet_controls_submenu(app: &AppHandle) -> tauri::Result<Submenu<Wry>> {
     let no_move = CheckMenuItemBuilder::with_id(ITEM_NO_MOVE, "不移动")
         .checked(current.no_move)
         .build(app)?;
+    let shift_drag = CheckMenuItemBuilder::with_id(ITEM_SHIFT_DRAG, "Shift+左键拖动")
+        .checked(current.shift_drag)
+        .build(app)?;
     let click_through = CheckMenuItemBuilder::with_id(ITEM_CLICK_THROUGH, "点击穿透")
         .checked(current.click_through)
         .build(app)?;
     let all_spaces = CheckMenuItemBuilder::with_id(ITEM_ALL_SPACES, "跨桌面显示")
         .checked(current.all_spaces)
+        .build(app)?;
+    let desktop_lyrics = CheckMenuItemBuilder::with_id(ITEM_DESKTOP_LYRICS, "播放歌曲时显示悬浮歌词")
+        .checked(current.desktop_lyrics)
+        .build(app)?;
+    let quiet_mode = CheckMenuItemBuilder::with_id(ITEM_QUIET_MODE, "免打扰静音")
+        .checked(current.quiet_mode)
         .build(app)?;
     let set_default =
         MenuItemBuilder::with_id(ITEM_SET_DEFAULT_POS, "将当前位置设为默认").build(app)?;
@@ -643,8 +776,11 @@ pub fn pet_controls_submenu(app: &AppHandle) -> tauri::Result<Submenu<Wry>> {
     SubmenuBuilder::new(app, "桌宠控制")
         .item(&on_top)
         .item(&no_move)
+        .item(&shift_drag)
         .item(&click_through)
         .item(&all_spaces)
+        .item(&desktop_lyrics)
+        .item(&quiet_mode)
         .item(&PredefinedMenuItem::separator(app)?)
         .item(&set_default)
         .item(&return_default)
@@ -665,12 +801,16 @@ pub fn pet_context_menu(window: tauri::Window, x: f64, y: f64) {
 
 fn popup(window: tauri::Window, x: f64, y: f64) -> tauri::Result<()> {
     let app = window.app_handle();
+    let quick_chat = MenuItemBuilder::with_id(ITEM_QUICK_CHAT, "快速对话 (⌘E)").build(app)?;
+    let look_screen = MenuItemBuilder::with_id(ITEM_LOOK_SCREEN, "让あすみ看看屏幕 (⌘⇧E)").build(app)?;
+    let look_region = MenuItemBuilder::with_id(ITEM_LOOK_REGION, "框选截图提问…").build(app)?;
     let app_label = format!("打开 {}", settings::get().dsh_app);
     let chat = MenuItemBuilder::with_id(ITEM_OPEN_DSH, app_label).build(app)?;
     let force_speak = force_speak_item(app)?;
     let presence = presence_submenu(app)?;
     let appearance = appearance_submenu(app)?;
     let form = form_submenu(app)?;
+    let differential = differential_submenu(app)?;
     let refresh_sprite = refresh_sprite_item(app)?;
     let controls = pet_controls_submenu(app)?;
     let audio_menu = audio_submenu(app)?;
@@ -680,13 +820,18 @@ fn popup(window: tauri::Window, x: f64, y: f64) -> tauri::Result<()> {
     let separator = || PredefinedMenuItem::separator(app);
 
     let menu: Menu<Wry> = MenuBuilder::new(app)
+        .item(&quick_chat)
+        .item(&look_screen)
+        .item(&look_region)
+        .item(&separator()?)
         .item(&chat)
         .item(&force_speak)
         .item(&separator()?)
+        .item(&differential)
+        .item(&refresh_sprite)
         .item(&presence)
         .item(&appearance)
         .item(&form)
-        .item(&refresh_sprite)
         .item(&controls)
         .item(&audio_menu)
         .item(&focus_menu)

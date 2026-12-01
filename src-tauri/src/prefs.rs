@@ -12,10 +12,10 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 use crate::settings::{
-    self, ShellSettings, APPEARANCES, PET_FORMS, PRESENCES, SETTINGS_THEMES, SPRITE_MODES,
-    SPRITE_PACKS, VOICE_BACKENDS,
+    self, ShellSettings, APPEARANCES, CHAT_PROVIDERS, PET_FORMS, PRESENCES, QUICK_CHAT_LAYOUTS,
+    SETTINGS_THEMES, SPRITE_MODES, SPRITE_PACKS, VOICE_BACKENDS,
 };
-use crate::{audio, mcp, pet, sprite, tray, voice};
+use crate::{audio, backgrounds, chat, hotkeys, mcp, pet, sprite, tray, voice};
 
 /// Window label of the settings window.
 pub const LABEL: &str = "settings";
@@ -71,6 +71,8 @@ pub fn shell_settings() -> Value {
             "spritePacks": SPRITE_PACKS,
             "spriteModes": SPRITE_MODES,
             "settingsThemes": SETTINGS_THEMES,
+            "quickChatLayouts": QUICK_CHAT_LAYOUTS,
+            "chatProviders": CHAT_PROVIDERS,
             "harnesses": settings::detected_harnesses(),
             "voices": voice::selectable(),
         },
@@ -105,16 +107,76 @@ pub fn test_pet_sprite(app: AppHandle) {
     pet::refresh_sprite(&app);
 }
 
+/// Push the latest `ShellSettings` snapshot to the settings window if it is
+/// open, so toggles made from menus stay in sync with the in-page `state`.
+pub fn sync(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(LABEL) {
+        if let Ok(payload) = serde_json::to_string(&settings::get()) {
+            let _ = window.eval(&format!(
+                "window.__asumiSyncSettings && window.__asumiSyncSettings({payload})"
+            ));
+        }
+    }
+}
+
 /// Explicitly refresh the pet's layered sprite according to the active selection rule.
 #[tauri::command]
 pub fn refresh_pet_sprite(app: AppHandle) {
     pet::refresh_sprite(&app);
 }
 
+/// Clear manual differential locks and restore default automatic outfit/headphone rules.
+#[tauri::command]
+pub fn reset_pet_differentials(app: AppHandle) {
+    pet::reset_differential_defaults(&app);
+}
+
 /// Return one sprite PNG layer as a `data:image/png;base64,...` URL for settings thumbnails.
 #[tauri::command]
 pub fn sprite_layer_data_url(pack: String, id: String) -> Result<String, String> {
     sprite::layer_data_url(&pack, &id)
+}
+
+/// List built-in and user-imported theme backgrounds plus active rotation state.
+#[tauri::command]
+pub fn theme_backgrounds(app: AppHandle) -> Value {
+    backgrounds::snapshot(&app)
+}
+
+/// Return a cached compact thumbnail data URL for one theme background.
+#[tauri::command]
+pub fn theme_background_thumb(app: AppHandle, id: String) -> Result<String, String> {
+    backgrounds::thumbnail_data_url(&app, &id)
+}
+
+/// Immediately switch to another random eligible theme background.
+#[tauri::command]
+pub fn next_theme_background(app: AppHandle) -> Value {
+    backgrounds::next(&app)
+}
+
+/// Open the native file picker to import custom background images.
+#[tauri::command]
+pub async fn import_theme_backgrounds(app: AppHandle) -> Result<Value, String> {
+    let handle = app.clone();
+    let imported = tauri::async_runtime::spawn_blocking(move || backgrounds::import_via_picker(&handle))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(json!({
+        "imported": imported,
+        "backgrounds": backgrounds::snapshot(&app),
+        "settings": settings::get(),
+    }))
+}
+
+/// Delete a user-imported custom background image.
+#[tauri::command]
+pub fn remove_theme_background(app: AppHandle, id: String) -> Result<Value, String> {
+    backgrounds::remove_custom(&app, &id)?;
+    Ok(json!({
+        "backgrounds": backgrounds::snapshot(&app),
+        "settings": settings::get(),
+    }))
 }
 
 /// Remember the pet's current position as the default (settings button).
@@ -177,6 +239,10 @@ pub fn save_shell_settings(app: AppHandle, mut settings: ShellSettings) -> Value
     pet::apply_form(&app, &saved.pet_form);
     pet::apply_sprite(&app);
     pet::apply_caption_style(&app);
+    pet::apply_window_style(&app);
+    backgrounds::on_settings_changed(&app);
+    hotkeys::reload(&app);
+    chat::apply_settings(&app);
     // Voice settings are read at each utterance, so nothing to apply here.
     tray::refresh(&app);
 

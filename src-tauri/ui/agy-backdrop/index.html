@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Asumi Antigravity Backdrop</title>
+<style>
+  *, *::before, *::after {
+    box-sizing: border-box;
+    pointer-events: none !important;
+    user-select: none !important;
+    -webkit-user-select: none !important;
+  }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: transparent !important;
+  }
+  .frame {
+    position: fixed;
+    inset: 0;
+    border-radius: 11px;
+    overflow: hidden;
+    background: transparent;
+  }
+  .bg-wrap {
+    position: absolute;
+    inset: -14px;
+    transition: filter 0.35s ease;
+    -webkit-mask-image: linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 0.38) 0px,
+      rgba(0, 0, 0, 0.82) 38px,
+      #000000 68px
+    );
+    mask-image: linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 0.38) 0px,
+      rgba(0, 0, 0, 0.82) 38px,
+      #000000 68px
+    );
+  }
+  .bg-layer {
+    position: absolute;
+    inset: 0;
+    background-size: cover;
+    background-position: center 22%;
+    background-repeat: no-repeat;
+    opacity: 0;
+    transition: opacity 0.85s ease;
+  }
+  canvas#snow {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0.42;
+    transition: opacity 0.5s ease;
+  }
+</style>
+</head>
+<body>
+  <div class="frame" id="frame">
+    <div class="bg-wrap" id="bgWrap">
+      <div class="bg-layer" id="bgA"></div>
+      <div class="bg-layer" id="bgB"></div>
+    </div>
+    <canvas id="snow"></canvas>
+  </div>
+<script>
+(() => {
+  const bgWrap = document.getElementById('bgWrap');
+  const layers = [document.getElementById('bgA'), document.getElementById('bgB')];
+  const snowCanvas = document.getElementById('snow');
+  const ctx = snowCanvas.getContext('2d');
+
+  let activeLayer = 0;
+  let currentUrl = '';
+  let targetAlpha = 0.19;
+  let enabled = false;
+  let windowVisible = false;
+  let rafId = 0;
+  let flakes = [];
+  let swapSeq = 0;
+  let cleanupTimer = 0;
+
+  function clamp(v, lo, hi) {
+    return Math.max(lo, Math.min(hi, v));
+  }
+
+  function resizeSnow() {
+    if (!windowVisible || !enabled || document.hidden) {
+      return;
+    }
+    const dpr = 1;
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+    snowCanvas.width = Math.round(w * dpr);
+    snowCanvas.height = Math.round(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const desired = clamp(Math.round((w * h) / 42000), 14, 34);
+    while (flakes.length < desired) {
+      flakes.push({
+        x: Math.random() * w,
+        y: Math.random() * h,
+        r: 0.9 + Math.random() * 1.9,
+        vy: 0.28 + Math.random() * 0.52,
+        vx: -0.18 + Math.random() * 0.36,
+        phase: Math.random() * Math.PI * 2,
+        alpha: 0.25 + Math.random() * 0.5,
+      });
+    }
+    if (flakes.length > desired) {
+      flakes.length = desired;
+    }
+  }
+
+  function stepSnow() {
+    rafId = 0;
+    if (!windowVisible || !enabled || document.hidden) {
+      return;
+    }
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = '#e8f1ff';
+    for (let i = 0; i < flakes.length; i++) {
+      const f = flakes[i];
+      f.phase += 0.012;
+      f.y += f.vy;
+      f.x += f.vx + Math.sin(f.phase) * 0.22;
+      if (f.y > h + 6) {
+        f.y = -6;
+        f.x = Math.random() * w;
+      }
+      if (f.x < -8) f.x = w + 8;
+      if (f.x > w + 8) f.x = -8;
+      ctx.globalAlpha = f.alpha;
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    rafId = requestAnimationFrame(stepSnow);
+  }
+
+  function syncSnowLoop() {
+    const shouldRun = windowVisible && enabled && !document.hidden;
+    snowCanvas.style.opacity = shouldRun ? '0.42' : '0';
+    if (shouldRun && !rafId) {
+      resizeSnow();
+      rafId = requestAnimationFrame(stepSnow);
+    } else if (!shouldRun) {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      if (snowCanvas.width !== 1 || snowCanvas.height !== 1) {
+        snowCanvas.width = 1;
+        snowCanvas.height = 1;
+      }
+    }
+  }
+
+  function applyAlpha() {
+    if (!enabled || !currentUrl) {
+      layers[0].style.opacity = '0';
+      layers[1].style.opacity = '0';
+      return;
+    }
+    layers[activeLayer].style.opacity = String(targetAlpha);
+    layers[1 - activeLayer].style.opacity = '0';
+  }
+
+  window.__asumiSetBackdrop = function (snap) {
+    if (!snap || snap.enabled === false || !snap.activeUrl) {
+      enabled = false;
+      currentUrl = '';
+      swapSeq += 1;
+      if (cleanupTimer) {
+        clearTimeout(cleanupTimer);
+        cleanupTimer = 0;
+      }
+      layers[0].style.backgroundImage = 'none';
+      layers[1].style.backgroundImage = 'none';
+      applyAlpha();
+      syncSnowLoop();
+      return;
+    }
+    enabled = true;
+    const rawOpacity = Number(snap.opacity);
+    const baseOpacity = Number.isFinite(rawOpacity) ? rawOpacity : 0.36;
+    // Calibrated SrcOver alpha so dark Antigravity canvas picks up CG color
+    // while white foreground text maintains > 10.5:1 WCAG AAA contrast.
+    targetAlpha = clamp(baseOpacity * 0.52, 0.04, 0.42);
+
+    const rawBlur = Number(snap.blur);
+    const blurPx = Number.isFinite(rawBlur) ? clamp(rawBlur, 0, 12) : 1.5;
+    bgWrap.style.filter = blurPx > 0.05 ? `blur(${blurPx.toFixed(1)}px)` : 'none';
+
+    const nextUrl = String(snap.activeUrl);
+    if (nextUrl === currentUrl) {
+      applyAlpha();
+      syncSnowLoop();
+      return;
+    }
+
+    const mySeq = ++swapSeq;
+    const img = new Image();
+    img.onload = () => {
+      img.onload = null;
+      img.onerror = null;
+      if (mySeq !== swapSeq || !enabled) {
+        return;
+      }
+      const prevIdx = activeLayer;
+      const nextIdx = 1 - activeLayer;
+      layers[nextIdx].style.backgroundImage = `url("${nextUrl.replace(/"/g, '\\"')}")`;
+      activeLayer = nextIdx;
+      currentUrl = nextUrl;
+      applyAlpha();
+      syncSnowLoop();
+      if (cleanupTimer) {
+        clearTimeout(cleanupTimer);
+      }
+      cleanupTimer = setTimeout(() => {
+        cleanupTimer = 0;
+        if (mySeq === swapSeq) {
+          layers[prevIdx].style.backgroundImage = 'none';
+        }
+      }, 950);
+    };
+    img.onerror = () => {
+      img.onload = null;
+      img.onerror = null;
+      syncSnowLoop();
+    };
+    img.src = nextUrl;
+  };
+
+  window.__asumiSetBackdropVisible = function (visible) {
+    windowVisible = Boolean(visible);
+    syncSnowLoop();
+  };
+
+  window.addEventListener('resize', resizeSnow);
+  document.addEventListener('visibilitychange', syncSnowLoop);
+  if (typeof window.__asumiPendingVisible === 'boolean') {
+    window.__asumiSetBackdropVisible(window.__asumiPendingVisible);
+  }
+  if (window.__asumiPendingBackdrop) {
+    window.__asumiSetBackdrop(window.__asumiPendingBackdrop);
+  }
+})();
+</script>
+</body>
+</html>

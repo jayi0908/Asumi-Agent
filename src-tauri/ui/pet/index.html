@@ -25,6 +25,7 @@
         --cap-g: 12;
         --cap-b: 46;
         --cap-a: 0.76;
+        --pet-opacity: 1;
       }
 
       html,
@@ -64,7 +65,7 @@
          隐藏 hidden: the shell takes the window off screen. */
 
       body[data-presence="always"] .stage {
-        opacity: 1;
+        opacity: var(--pet-opacity);
         transform: none;
       }
 
@@ -73,20 +74,82 @@
       }
 
       body[data-presence="ghost"][data-appearance="fade"].asumi-active .stage {
-        opacity: 1;
+        opacity: var(--pet-opacity);
       }
 
       /* 右下角探头: she leans up from below the corner. */
       body[data-presence="ghost"][data-appearance="peek-bottom"] .stage {
+        opacity: var(--pet-opacity);
         transform: translateY(100%);
       }
 
       body[data-presence="ghost"][data-appearance="peek-bottom"].asumi-active .stage {
+        opacity: var(--pet-opacity);
         transform: translateY(0);
       }
 
       body[data-presence="hidden"] .stage {
         opacity: 0;
+      }
+
+      /* 顶部轻量状态胶囊（桌面同步歌词 & DSH/DSHU Agent 联动状态），完全穿透鼠标。 */
+      .top-pills {
+        position: absolute;
+        top: 6px;
+        left: 10px;
+        right: 10px;
+        z-index: 3;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 5px;
+        pointer-events: none;
+      }
+
+      .status-pill {
+        max-width: 100%;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: rgba(15, 23, 42, 0.78);
+        border: 1px solid rgba(148, 163, 184, 0.28);
+        color: #f8fafc;
+        font-family: "LXGW975Hei", "PingFang SC", "Hiragino Sans", sans-serif;
+        font-size: 11.5px;
+        font-weight: 500;
+        line-height: 1.35;
+        text-align: center;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+        opacity: 0;
+        transform: translateY(-4px);
+        transition: opacity 0.2s ease, transform 0.2s ease;
+        display: none;
+      }
+
+      .status-pill.show {
+        display: block;
+        opacity: 1;
+        transform: translateY(0);
+      }
+
+      .status-pill.lyric {
+        background: rgba(18, 25, 48, 0.8);
+        border-color: rgba(138, 180, 248, 0.38);
+        color: #e2f1ff;
+      }
+
+      .status-pill.agent-warn {
+        background: rgba(58, 30, 18, 0.88);
+        border-color: rgba(251, 191, 36, 0.55);
+        color: #fef3c7;
+      }
+
+      .status-pill.agent-err {
+        background: rgba(68, 18, 28, 0.88);
+        border-color: rgba(248, 113, 113, 0.55);
+        color: #fee2e2;
       }
 
       /* 字幕容器：参考 Dracu-Riot! 双语 galgame 样式，贴底排布，深紫半透底条增强可读性。 */
@@ -238,6 +301,10 @@
   </head>
   <body data-state="neutral" data-presence="always" data-appearance="fade" data-form="sd">
     <div class="stage">
+      <div class="top-pills">
+        <div class="status-pill agent" id="agentPill"></div>
+        <div class="status-pill lyric" id="lyricPill"></div>
+      </div>
       <div class="caption" id="caption"><div class="lines" id="lines"></div></div>
       <canvas class="tachie" id="tachie"></canvas>
       <img class="asumi" id="asumi" src="./asumi.png" alt="Asumi" />
@@ -246,6 +313,8 @@
       const caption = document.getElementById('caption')
       const linesEl = document.getElementById('lines')
       const tachie = document.getElementById('tachie')
+      const lyricPill = document.getElementById('lyricPill')
+      const agentPill = document.getElementById('agentPill')
 
       // 说完之后还留多久（壳侧的「开口，停留后收回」）。
       const DWELL_MS = 4000
@@ -261,6 +330,66 @@
       let appearance = 'fade'
       let hideTimer = null
       let streams = []
+      let shiftDrag = false
+      let desktopLyricsEnabled = true
+      let musicPlaying = false
+      let manualOutfit = null
+      let manualGroup = null
+      let manualAction = null
+      let agentHideTimer = null
+
+      window.__asumiSetWindowStyle = (style) => {
+        if (!style) return
+        const opacity = Number(style.opacity)
+        if (Number.isFinite(opacity)) {
+          const clamped = Math.max(0.15, Math.min(1, opacity))
+          document.documentElement.style.setProperty('--pet-opacity', clamped.toFixed(2))
+        }
+        if (typeof style.shiftDrag === 'boolean') shiftDrag = style.shiftDrag
+        if (typeof style.desktopLyrics === 'boolean') {
+          desktopLyricsEnabled = style.desktopLyrics
+          if (!desktopLyricsEnabled && lyricPill) {
+            lyricPill.classList.remove('show')
+            lyricPill.textContent = ''
+          }
+        }
+      }
+
+      window.__asumiSetLyrics = (payload) => {
+        if (!lyricPill) return
+        if (!desktopLyricsEnabled || !payload || !payload.playing || !payload.line) {
+          lyricPill.classList.remove('show')
+          lyricPill.textContent = ''
+          return
+        }
+        lyricPill.textContent = '♪ ' + String(payload.line)
+        lyricPill.classList.add('show')
+      }
+
+      window.__asumiSetAgentStatus = (payload) => {
+        if (!agentPill) return
+        if (agentHideTimer) {
+          clearTimeout(agentHideTimer)
+          agentHideTimer = null
+        }
+        if (!payload || !payload.text) {
+          agentPill.classList.remove('show', 'agent-warn', 'agent-err')
+          agentPill.textContent = ''
+          return
+        }
+        agentPill.classList.remove('agent-warn', 'agent-err')
+        if (payload.tone === 'warn') agentPill.classList.add('agent-warn')
+        else if (payload.tone === 'err') agentPill.classList.add('agent-err')
+        agentPill.textContent = String(payload.text)
+        agentPill.classList.add('show')
+        const ttl = Number(payload.ttlMs)
+        if (Number.isFinite(ttl) && ttl > 0) {
+          agentHideTimer = setTimeout(() => {
+            agentPill.classList.remove('show', 'agent-warn', 'agent-err')
+            agentPill.textContent = ''
+          }, ttl)
+        }
+      }
 
       // 壳侧更新字幕背景颜色与透明度时调用。
       window.__asumiSetCaptionStyle = (style) => {
@@ -445,6 +574,7 @@
       let composeBusy = false
       let composeAgain = false
       let composeRepick = false
+      let composeForceDifferent = false
 
       window.__asumiSetForm = (next) => {
         form = next === 'tachie' ? 'tachie' : 'sd'
@@ -453,10 +583,11 @@
           reportHitRect()
           return
         }
-        refreshSprite(false)
+        refreshSprite(false, false)
       }
 
       window.__asumiSetSpriteConfig = (config) => {
+        const prevMusicHeadphones = sprite ? sprite.musicHeadphones !== false : true
         sprite = config || null
         if (form !== 'tachie') return
         const pack =
@@ -470,15 +601,93 @@
             currentBody = pack.bodies.find((b) => b.id === currentBody.id) || currentBody
           }
         }
-        refreshSprite(false)
+        // Unchecking outfitSchedule or musicHeadphones leaves the current sprite unchanged
+        // until the user clicks 刷新立绘 or 恢复默认; re-checking musicHeadphones while
+        // music is actively playing (and no manual outfit is locked) puts headphones back on.
+        const reenabledHeadphones =
+          prevMusicHeadphones === false &&
+          sprite &&
+          sprite.musicHeadphones !== false &&
+          musicPlaying &&
+          !manualOutfit
+        refreshSprite(Boolean(reenabledHeadphones), false)
       }
 
-      // 显式「刷新立绘」：按当前抽取规则换一具身体（透明模式下短暂露面）。
+      // 显式「刷新立绘」：按当前剩余生效的限制（及已勾选手动差分）换一具不同的身体。
       window.__asumiRefreshSprite = () => {
         if (form !== 'tachie') return
-        refreshSprite(true)
+        refreshSprite(true, true)
         document.body.classList.add('asumi-active')
         if (presence === 'ghost') scheduleHide(DWELL_MS)
+      }
+
+      // 「恢复默认」：清除手动差分勾选，恢复默认自动换装与听歌戴耳机状态并刷新立绘。
+      window.__asumiResetDifferentials = () => {
+        manualOutfit = null
+        manualGroup = null
+        manualAction = null
+        preferBlush = false
+        emotion = 'default'
+        document.body.dataset.state = EMOTIONS.default.pose
+        if (form === 'tachie') {
+          refreshSprite(true, false)
+          document.body.classList.add('asumi-active')
+          if (presence === 'ghost') scheduleHide(DWELL_MS)
+        }
+      }
+
+      // 手动或 AI 控制差分：服装 / 姿态组 / 动作 / 表情 / 脸红。
+      window.__asumiSetDifferential = (diff) => {
+        if (!diff) return
+        let bodyChanged = false
+        if (typeof diff.outfit === 'string') {
+          const v = diff.outfit.trim()
+          if (v === 'auto' || v === '') {
+            manualOutfit = null
+            bodyChanged = true
+          } else {
+            manualOutfit = v
+            bodyChanged = true
+          }
+        }
+        if (typeof diff.group === 'string') {
+          const g = diff.group.trim()
+          manualGroup = g === 'a' || g === 'b' ? g : null
+          bodyChanged = true
+        }
+        if (typeof diff.action === 'string') {
+          const a = diff.action.trim()
+          manualAction = a === 'action1' || a === 'action2' ? a : null
+          bodyChanged = true
+        }
+        let faceChanged = false
+        if (typeof diff.emotion === 'string' && EMOTIONS[diff.emotion]) {
+          emotion = diff.emotion
+          document.body.dataset.state = EMOTIONS[emotion].pose
+          faceChanged = true
+        }
+        if (typeof diff.blush === 'boolean') {
+          preferBlush = diff.blush
+          faceChanged = true
+        }
+        if (form === 'tachie') {
+          const repick = diff.applyImmediately !== false && bodyChanged
+          refreshSprite(repick, false)
+          if (repick || faceChanged) {
+            document.body.classList.add('asumi-active')
+            if (presence === 'ghost') scheduleHide(DWELL_MS)
+          }
+        }
+      }
+
+      // 音乐播放状态变化：开启听歌耳机且未手动锁定服装时自动换上/摘下猫耳耳机。
+      window.__asumiSetMusicPlaying = (playing) => {
+        const next = Boolean(playing)
+        if (next === musicPlaying) return
+        musicPlaying = next
+        if (form === 'tachie' && sprite && sprite.musicHeadphones !== false && !manualOutfit) {
+          refreshSprite(true, false)
+        }
       }
 
       // 兼容旧钩子名，等价于显式刷新立绘。
@@ -486,20 +695,101 @@
         window.__asumiRefreshSprite()
       }
 
+      function inferBodyMeta(body) {
+        if (body && body.outfit && body.action) return body
+        const id = String((body && body.id) || '')
+        let outfit = 'uniform'
+        let action = 'action1'
+        if (id.includes('cloth4') || /03[01]0$/.test(id)) outfit = 'headphone'
+        else if (id.includes('cloth2') || /05[01]0$/.test(id)) outfit = 'casual'
+        else if (id.includes('cloth3') || /06[01]0$/.test(id)) outfit = 'hoodie'
+        else if (id.includes('cloth1') || /02[01]0$/.test(id)) outfit = 'uniform'
+        if (id.includes('action2') || /10$/.test(id)) action = 'action2'
+        return { ...body, outfit, action }
+      }
+
       function pickBody(pack, avoidId) {
-        if (sprite.mode === 'fixed') {
-          return pack.bodies.find((body) => body.id === sprite.body) || pack.bodies[0]
+        const allBodies = (pack.bodies || []).map(inferBodyMeta)
+        if (allBodies.length === 0) return null
+
+        // 固定模式且未手动覆盖任何差分。
+        if (!manualOutfit && !manualGroup && !manualAction && sprite && sprite.mode === 'fixed') {
+          return allBodies.find((body) => body.id === sprite.body) || allBodies[0]
         }
-        let pool = pack.bodies
-        if (sprite.mode === 'subset') {
-          const chosen = new Set(sprite.bodies || [])
-          const subset = pack.bodies.filter((body) => chosen.has(body.id))
-          if (subset.length > 0) pool = subset
+
+        let pool = allBodies
+
+        // 1. 服装轴约束：手动勾选的服装优先级最高（高于听歌耳机与时段换装）。
+        if (manualOutfit) {
+          const m = pool.filter((b) => b.outfit === manualOutfit)
+          if (m.length > 0) pool = m
+        } else if (sprite && sprite.mode === 'subset') {
+          if (musicPlaying && sprite.musicHeadphones !== false) {
+            const hp = pool.filter((b) => b.outfit === 'headphone')
+            if (hp.length > 0) pool = hp
+          } else {
+            const chosen = new Set(sprite.bodies || [])
+            const subset = pool.filter((body) => chosen.has(body.id))
+            if (subset.length > 0) pool = subset
+          }
+        } else {
+          // 正交约束：musicHeadphones 与 outfitSchedule 各自独立生效，取消哪一项就解除哪一项限制。
+          const enforceHeadphones = !sprite || sprite.musicHeadphones !== false
+          const enforceSchedule = !sprite || sprite.outfitSchedule !== false
+
+          if (enforceHeadphones) {
+            const hpFiltered = musicPlaying
+              ? pool.filter((b) => b.outfit === 'headphone')
+              : pool.filter((b) => b.outfit !== 'headphone')
+            if (hpFiltered.length > 0) pool = hpFiltered
+          }
+
+          if (enforceSchedule && !(enforceHeadphones && musicPlaying)) {
+            const hour = new Date().getHours()
+            const scheduled =
+              hour >= 8 && hour < 20
+                ? pool.filter((b) => b.outfit === 'uniform' || b.outfit === 'headphone')
+                : pool.filter(
+                    (b) => b.outfit === 'casual' || b.outfit === 'hoodie' || b.outfit === 'headphone'
+                  )
+            if (scheduled.length > 0) pool = scheduled
+          }
         }
-        if (avoidId && pool.length > 1) {
-          const diff = pool.filter((body) => body.id !== avoidId)
-          if (diff.length > 0) pool = diff
+
+        // 2. 姿态组 / 动作手动覆盖。
+        if (manualGroup) {
+          const m = pool.filter((b) => b.group === manualGroup)
+          if (m.length > 0) pool = m
         }
+        if (manualAction) {
+          const m = pool.filter((b) => b.action === manualAction)
+          if (m.length > 0) pool = m
+        }
+
+        // 3. 显式刷新（avoidId 非空）必须避开当前立绘；平滑切换则尽量保持未变的姿态/服装轴。
+        if (avoidId) {
+          if (pool.length > 1) {
+            const diff = pool.filter((body) => body.id !== avoidId)
+            if (diff.length > 0) pool = diff
+          }
+          return pool[Math.floor(Math.random() * pool.length)]
+        }
+
+        if (currentBody) {
+          const cur = inferBodyMeta(currentBody)
+          if (!manualGroup) {
+            const exact = pool.find((b) => b.group === cur.group && b.action === cur.action)
+            if (exact) return exact
+            const sameGroup = pool.find((b) => b.group === cur.group)
+            if (sameGroup) return sameGroup
+          } else if (!manualOutfit) {
+            const sameOutfit = pool.find((b) => b.outfit === cur.outfit && b.action === cur.action)
+            if (sameOutfit) return sameOutfit
+            const anySameOutfit = pool.find((b) => b.outfit === cur.outfit)
+            if (anySameOutfit) return anySameOutfit
+          }
+        }
+
         return pool[Math.floor(Math.random() * pool.length)]
       }
 
@@ -507,9 +797,12 @@
 
       function pickFace(pack, body) {
         const base = EMOTIONS[emotion] ? EMOTIONS[emotion].face : '0004'
-        if (preferBlush) {
-          const blush = pack.faces.find((face) => face.id === body.group + base + 'g')
-          if (blush) return blush
+        const wantBlush = preferBlush || emotion === 'embarrassed'
+        if (wantBlush) {
+          for (const suffix of ['g', 'h', 'f']) {
+            const blush = pack.faces.find((face) => face.id === body.group + base + suffix)
+            if (blush) return blush
+          }
         }
         const wanted = body.group + base
         return (
@@ -624,8 +917,8 @@
         })
       }
 
-      // repick = true 换一具身体（每次开口 / 切换设置）；false 只换表情。
-      function refreshSprite(repick) {
+      // repick = true 重选身体；forceDifferent = true 时避开当前立绘（显式刷新立绘）。
+      function refreshSprite(repick, forceDifferent = false) {
         const pack =
           sprite && sprite.catalog && sprite.catalog.packs && sprite.catalog.packs[sprite.pack]
         if (!pack || !pack.bodies || pack.bodies.length === 0) {
@@ -639,10 +932,12 @@
           // 合成中：记下最新意图，画完再补一次。
           composeAgain = true
           composeRepick = composeRepick || repick
+          composeForceDifferent = composeForceDifferent || forceDifferent
           return
         }
         if (repick || !currentBody) {
-          currentBody = pickBody(pack, repick && currentBody ? currentBody.id : null)
+          const avoidId = forceDifferent && currentBody ? currentBody.id : null
+          currentBody = pickBody(pack, avoidId)
         }
         if (!currentBody) return
         composeBusy = true
@@ -654,8 +949,10 @@
             if (composeAgain) {
               composeAgain = false
               const again = composeRepick
+              const diff = composeForceDifferent
               composeRepick = false
-              refreshSprite(again)
+              composeForceDifferent = false
+              refreshSprite(again, diff)
             }
           })
       }
@@ -742,6 +1039,7 @@
 
       document.addEventListener('mousemove', (event) => {
         if (!dragOrigin || dragging) return
+        if (shiftDrag && !event.shiftKey) return
         const dx = event.screenX - dragOrigin.x
         const dy = event.screenY - dragOrigin.y
         if (Math.hypot(dx, dy) >= 5) {
@@ -791,6 +1089,7 @@
       window.__asumiSetPresence(init.presence || presence)
       window.__asumiSetAppearance(init.appearance || appearance)
       window.__asumiSetCaptionStyle(init.caption || null)
+      window.__asumiSetWindowStyle(init.windowStyle || null)
       window.__asumiSetSpriteConfig(init.sprite || null)
       window.__asumiSetForm((init.sprite && init.sprite.form) || 'sd')
     </script>

@@ -8,9 +8,13 @@
 //! HTTP MCP server (`mcp.rs`) that official DeepSeek Harness Desktop (or any
 //! other MCP-capable agent) connects to.
 
+pub mod agy_backdrop;
 pub mod audio;
+pub mod backgrounds;
+pub mod chat;
 pub mod commands;
 pub mod companion;
+pub mod hotkeys;
 pub mod inbox;
 pub mod mcp;
 pub mod menu;
@@ -30,14 +34,21 @@ use tauri::{DragDropEvent, Manager, RunEvent, WindowEvent};
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
+        .plugin(hotkeys::plugin())
         .invoke_handler(tauri::generate_handler![
             prefs::shell_settings,
             prefs::save_shell_settings,
             prefs::open_settings_file,
             prefs::sprite_catalog,
             prefs::sprite_layer_data_url,
+            prefs::theme_backgrounds,
+            prefs::theme_background_thumb,
+            prefs::next_theme_background,
+            prefs::import_theme_backgrounds,
+            prefs::remove_theme_background,
             prefs::test_pet_sprite,
             prefs::refresh_pet_sprite,
+            prefs::reset_pet_differentials,
             prefs::return_default_position,
             prefs::set_default_pet_position,
             prefs::audio_catalog,
@@ -49,6 +60,19 @@ pub fn run() {
             companion::focus_begin,
             companion::focus_cancel,
             commands::shortcut_catalog,
+            chat::chat_bootstrap,
+            chat::chat_hide,
+            chat::chat_start_drag,
+            chat::chat_open_url,
+            chat::chat_toggle_layout,
+            chat::chat_toggle_voice,
+            chat::chat_new_session,
+            chat::chat_switch_session,
+            chat::chat_clear_session,
+            chat::chat_capture_screen,
+            chat::chat_stop,
+            chat::chat_handoff_to_harness,
+            chat::chat_send,
             pet::pet_start_drag,
             pet::pet_double_click,
             pet::pet_set_hit_rect,
@@ -59,7 +83,7 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
 
-            // Settings first: the pet, tray, and MCP server all read them.
+            // Settings first: the pet, tray, hotkeys, and MCP server all read them.
             settings::load(&handle);
 
             // Allow webviews to read the user's layered sprite art directory.
@@ -68,11 +92,13 @@ pub fn run() {
             // Create the transparent pet window, keep the tray icon synced with
             // system theme changes, and accept drag-and-drop files for Asumi.
             pet::ensure(&handle);
+            chat::ensure_window(&handle);
             if let Some(pet_window) = handle.get_webview_window(pet::LABEL) {
                 let event_handle = handle.clone();
                 pet_window.on_window_event(move |event| match event {
                     WindowEvent::ThemeChanged(_) => tray::refresh_icon(&event_handle),
                     WindowEvent::Focused(_) => pet::resync_click_through(&event_handle),
+                    WindowEvent::Moved(_) => chat::sync_beside_pet(&event_handle),
                     WindowEvent::DragDrop(DragDropEvent::Enter { .. }) => {
                         pet::set_emotion(&event_handle, "surprised");
                     }
@@ -87,6 +113,7 @@ pub fn run() {
             }
 
             tray::install(&handle);
+            hotkeys::reload(&handle);
 
             if std::env::var_os("ASUMI_OPEN_SETTINGS").is_some() {
                 prefs::open(&handle);
@@ -96,9 +123,16 @@ pub fn run() {
             // (DeepSeek Harness Desktop, Claude Code, etc.) can reach Asumi.
             mcp::spawn_server(handle.clone());
 
-            // Start the gentle companionship heartbeat (time-of-day greetings
-            // and optional stretch / late-night reminders).
-            companion::spawn_heartbeat(handle);
+            // Start the gentle companionship heartbeat (time-of-day greetings,
+            // fullscreen quiet-mode check, and optional stretch/late-night reminders).
+            companion::spawn_heartbeat(handle.clone());
+
+            // Start the background music & synced-lyrics watcher (drives cat-ear
+            // headphones differential + desktop lyrics capsule).
+            music::spawn_watcher(handle.clone());
+
+            // Start the Antigravity working-window backdrop tracker.
+            agy_backdrop::spawn(handle);
 
             Ok(())
         })

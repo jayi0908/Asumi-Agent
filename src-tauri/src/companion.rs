@@ -7,7 +7,7 @@
 //! * **Gentle reminders**: optional late-night rest & hourly hydration/stretch
 //!   reminders so Asumi feels present even when no LLM turn is running.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -38,6 +38,45 @@ pub struct FocusStatus {
 
 static FOCUS: Mutex<Option<FocusSession>> = Mutex::new(None);
 static FOCUS_SEQ: AtomicU64 = AtomicU64::new(0);
+static FULLSCREEN_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Whether Asumi is currently in Quiet Mode (manual toggle or frontmost fullscreen app).
+pub fn is_quiet() -> bool {
+    let s = settings::get();
+    s.quiet_mode || (s.auto_quiet_fullscreen && FULLSCREEN_ACTIVE.load(Ordering::Relaxed))
+}
+
+/// Toggle manual quiet mode and persist it.
+pub fn set_quiet_mode(app: &AppHandle, enabled: bool) {
+    let mut next = settings::get();
+    next.quiet_mode = enabled;
+    settings::put(app, next);
+    if enabled {
+        crate::tts::stop(app);
+    }
+    tray::refresh(app);
+}
+
+#[cfg(target_os = "macos")]
+fn probe_frontmost_fullscreen() -> bool {
+    let script = r#"tell application "System Events"
+        set frontApp to first application process whose frontmost is true
+        if (count of windows of frontApp) is 0 then return "false"
+        try
+            set fs to value of attribute "AXFullScreen" of front window of frontApp
+            if fs is true then return "true"
+        end try
+        return "false"
+    end tell"#;
+    crate::mcp::run_osascript(script, Duration::from_secs(1))
+        .map(|s| s.trim() == "true")
+        .unwrap_or(false)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn probe_frontmost_fullscreen() -> bool {
+    false
+}
 
 /// Return current Pomodoro / focus state.
 pub fn focus_status() -> FocusStatus {
@@ -227,10 +266,24 @@ pub fn spawn_heartbeat(app: AppHandle) {
 
         let mut last_stretch = Instant::now();
         let mut last_late_night_day: u64 = 0;
+        let mut ticks: u64 = 0;
 
         loop {
-            std::thread::sleep(Duration::from_secs(60));
-            if !settings::get().companion_reminders {
+            std::thread::sleep(Duration::from_secs(10));
+            ticks += 1;
+
+            // Sample frontmost fullscreen state every 10s when auto-quiet is enabled.
+            if settings::get().auto_quiet_fullscreen {
+                FULLSCREEN_ACTIVE.store(probe_frontmost_fullscreen(), Ordering::Relaxed);
+            } else {
+                FULLSCREEN_ACTIVE.store(false, Ordering::Relaxed);
+            }
+
+            // Run reminder checks once per minute (every 6 ticks).
+            if ticks % 6 != 0 {
+                continue;
+            }
+            if !settings::get().companion_reminders || is_quiet() {
                 last_stretch = Instant::now();
                 continue;
             }

@@ -17,18 +17,24 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use tauri::image::Image;
-use tauri::{AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
 
 use crate::{settings, sprite};
 
 /// Window label of the pet.
 pub const LABEL: &str = "pet";
 
-/// Window size. Wide enough that a bilingual line wraps instead of being cut
-/// off, and tall enough that the caption has room to itself.
+/// Base window size (at `pet_scale = 1.0`). Wide enough that a bilingual line
+/// wraps instead of being cut off, and tall enough that the caption has room.
 const WIDTH: f64 = 360.0;
 const HEIGHT: f64 = 420.0;
 const MARGIN: f64 = 18.0;
+
+/// Effective logical window dimensions after applying `pet_scale`.
+pub fn effective_size() -> (f64, f64) {
+    let scale = settings::get().pet_scale.clamp(0.65, 1.35);
+    ((WIDTH * scale).round(), (HEIGHT * scale).round())
+}
 
 /// Downsampled alpha hit-mask resolution (1 cell = 4×4 logical pixels).
 const MASK_W: usize = 90;
@@ -39,6 +45,31 @@ const SD_PNG: &[u8] = include_bytes!("../ui/pet/asumi.png");
 
 /// The presence mode last applied to the window.
 static PRESENCE: Mutex<Option<String>> = Mutex::new(None);
+
+/// Runtime manual differential selections (outfit, pose group, action, blush).
+/// Mirrored here so native menus can render accurate checkmarks (`✓`).
+#[derive(Clone, Debug, Default, serde::Serialize)]
+pub struct DifferentialState {
+    pub outfit: Option<String>,
+    pub group: Option<String>,
+    pub action: Option<String>,
+    pub blush: bool,
+}
+
+static DIFFERENTIAL: Mutex<DifferentialState> = Mutex::new(DifferentialState {
+    outfit: None,
+    group: None,
+    action: None,
+    blush: false,
+});
+
+/// Snapshot of the current manual differential selections.
+pub fn differential_state() -> DifferentialState {
+    DIFFERENTIAL
+        .lock()
+        .map(|guard| guard.clone())
+        .unwrap_or_default()
+}
 
 /// The click-through preference, cached for the hit-test loop.
 static CLICK_THROUGH: AtomicBool = AtomicBool::new(false);
@@ -76,6 +107,7 @@ pub fn ensure(app: &AppHandle) {
     }
 
     let current = settings::get();
+    let (win_w, win_h) = effective_size();
     // Hand the page its initial state before it renders, so no setter can race
     // the page's own scripts. `convertFileSrc` lets the sprite form load the
     // layered art the shell allowed into the asset scope.
@@ -93,6 +125,11 @@ pub fn ensure(app: &AppHandle) {
                 "bgColor": current.caption_bg_color,
                 "bgOpacity": current.caption_bg_opacity,
             },
+            "windowStyle": {
+                "opacity": current.pet_opacity,
+                "shiftDrag": current.shift_drag,
+                "desktopLyrics": current.desktop_lyrics,
+            },
         })
     );
 
@@ -100,7 +137,7 @@ pub fn ensure(app: &AppHandle) {
     // layer and can use the injected bridge without an ACL grant.
     match WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("pet/index.html".into()))
         .title("Asumi")
-        .inner_size(WIDTH, HEIGHT)
+        .inner_size(win_w, win_h)
         .decorations(false)
         .transparent(true)
         .always_on_top(current.on_top)
@@ -134,8 +171,9 @@ fn parked_position(app: &AppHandle) -> Option<PhysicalPosition<i32>> {
     let monitor = app.primary_monitor().ok().flatten()?;
     let scale = monitor.scale_factor();
     let area = monitor.work_area();
-    let width = WIDTH * scale;
-    let height = HEIGHT * scale;
+    let (win_w, win_h) = effective_size();
+    let width = win_w * scale;
+    let height = win_h * scale;
     let margin = MARGIN * scale;
 
     let x = area.position.x as f64 + area.size.width as f64 - width - margin;
@@ -174,8 +212,165 @@ fn sprite_config() -> serde_json::Value {
         "mode": current.sprite_mode,
         "body": current.sprite_body,
         "bodies": current.sprite_bodies,
+        "outfitSchedule": current.outfit_schedule,
+        "musicHeadphones": current.music_headphones,
         "catalog": crate::sprite::catalog(),
     })
+}
+
+/// Apply window opacity, scale, shift-drag, and desktop lyrics settings.
+pub fn apply_window_style(app: &AppHandle) {
+    let current = settings::get();
+    let (win_w, win_h) = effective_size();
+    if let Some(window) = app.get_webview_window(LABEL) {
+        let _ = window.set_size(LogicalSize::new(win_w, win_h));
+        if current.pet_x.is_none() || current.pet_y.is_none() {
+            park(app);
+        }
+    }
+    let payload = serde_json::json!({
+        "opacity": current.pet_opacity,
+        "shiftDrag": current.shift_drag,
+        "desktopLyrics": current.desktop_lyrics,
+    });
+    eval(
+        app,
+        &format!(
+            "window.__asumiSetWindowStyle && window.__asumiSetWindowStyle({})",
+            payload
+        ),
+    );
+}
+
+/// Manually control outfit, pose group, emotion, and blush differentials.
+pub fn set_differential(
+    app: &AppHandle,
+    outfit: Option<&str>,
+    group: Option<&str>,
+    action: Option<&str>,
+    emotion: Option<&str>,
+    blush: Option<bool>,
+) {
+    set_differential_ex(app, outfit, group, action, emotion, blush, true);
+}
+
+/// Like [`set_differential`], with control over whether clearing a manual lock
+/// immediately re-picks the body or keeps the current sprite until refreshed.
+pub fn set_differential_ex(
+    app: &AppHandle,
+    outfit: Option<&str>,
+    group: Option<&str>,
+    action: Option<&str>,
+    emotion: Option<&str>,
+    blush: Option<bool>,
+    apply_immediately: bool,
+) {
+    if let Ok(mut guard) = DIFFERENTIAL.lock() {
+        if let Some(o) = outfit {
+            let v = o.trim();
+            guard.outfit = if v.is_empty() || v == "auto" {
+                None
+            } else {
+                Some(v.to_string())
+            };
+        }
+        if let Some(g) = group {
+            let v = g.trim();
+            guard.group = if v == "a" || v == "b" {
+                Some(v.to_string())
+            } else {
+                None
+            };
+        }
+        if let Some(a) = action {
+            let v = a.trim();
+            guard.action = if v == "action1" || v == "action2" {
+                Some(v.to_string())
+            } else {
+                None
+            };
+        }
+        if let Some(b) = blush {
+            guard.blush = b;
+        }
+    }
+    let payload = serde_json::json!({
+        "outfit": outfit,
+        "group": group,
+        "action": action,
+        "emotion": emotion,
+        "blush": blush,
+        "applyImmediately": apply_immediately,
+    });
+    eval(
+        app,
+        &format!(
+            "window.__asumiSetDifferential && window.__asumiSetDifferential({})",
+            payload
+        ),
+    );
+    crate::tray::refresh(app);
+}
+
+/// Clear all manual differential locks and restore default automatic rules
+/// (`outfit_schedule = true`, `music_headphones = true`), then refresh sprite.
+pub fn reset_differential_defaults(app: &AppHandle) {
+    if let Ok(mut guard) = DIFFERENTIAL.lock() {
+        *guard = DifferentialState::default();
+    }
+    let mut next = settings::get();
+    next.outfit_schedule = true;
+    next.music_headphones = true;
+    settings::put(app, next);
+    apply_sprite(app);
+    eval(
+        app,
+        "window.__asumiResetDifferentials && window.__asumiResetDifferentials()",
+    );
+    crate::tray::refresh(app);
+    crate::prefs::sync(app);
+}
+
+/// Notify the pet whether music is currently playing (drives cat-ear headphones).
+pub fn set_music_playing(app: &AppHandle, playing: bool) {
+    eval(
+        app,
+        &format!(
+            "window.__asumiSetMusicPlaying && window.__asumiSetMusicPlaying({})",
+            playing
+        ),
+    );
+}
+
+/// Update the synced desktop lyrics capsule above the pet.
+pub fn set_lyrics(app: &AppHandle, payload: &serde_json::Value) {
+    eval(
+        app,
+        &format!(
+            "window.__asumiSetLyrics && window.__asumiSetLyrics({})",
+            payload
+        ),
+    );
+}
+
+/// Update the subtle DSH/DSHU Agent status pill above the pet.
+pub fn set_agent_status(app: &AppHandle, payload: &serde_json::Value) {
+    eval(
+        app,
+        &format!(
+            "window.__asumiSetAgentStatus && window.__asumiSetAgentStatus({})",
+            payload
+        ),
+    );
+}
+
+/// Toggle `Shift + Left Drag` and persist it.
+pub fn set_shift_drag(app: &AppHandle, enabled: bool) {
+    let mut next = settings::get();
+    next.shift_drag = enabled;
+    settings::put(app, next);
+    apply_window_style(app);
+    crate::tray::refresh(app);
 }
 
 /// Switch the pet form and remember it.
@@ -392,15 +587,16 @@ fn pointer_over_character(app: &AppHandle, window: &tauri::WebviewWindow) -> boo
     let x = (cursor.x - origin.x as f64) / scale;
     let y = (cursor.y - origin.y as f64) / scale;
 
-    if x < 0.0 || y < 0.0 || x >= WIDTH || y >= HEIGHT {
+    let (win_w, win_h) = effective_size();
+    if x < 0.0 || y < 0.0 || x >= win_w || y >= win_h {
         return false;
     }
 
     // Prefer pixel-accurate alpha mask when available (covers both SD & tachie).
     if let Ok(guard) = HIT_MASK.lock() {
         if let Some(mask) = guard.as_ref() {
-            let cx = ((x / WIDTH) * MASK_W as f64).floor() as isize;
-            let cy = ((y / HEIGHT) * MASK_H as f64).floor() as isize;
+            let cx = ((x / win_w) * MASK_W as f64).floor() as isize;
+            let cy = ((y / win_h) * MASK_H as f64).floor() as isize;
             // Small 1-cell neighborhood smooths thin hair edges without leaking
             // into the transparent margins.
             for dy in -1..=1 {

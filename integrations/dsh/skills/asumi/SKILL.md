@@ -63,6 +63,7 @@ description: 启用「錦 あすみ」（锦 亚澄）官方角色人设、真�
 - **`asumi_presence`**：切换桌宠存在方式（`always` / `ghost` / `hidden`）。
 - **`asumi_focus`**：开启/查询/结束番茄钟专注陪伴（可选搭配循环 BGM）。
 - **`asumi_audio_list` / `asumi_audio_play`**：播放或停止本地 BGM、语音或环境音效。
+- **`asumi_appearance`**：切换あすみ桌宠的服装（`uniform` 校服 / `headphone` 猫耳耳机校服 / `casual` 连帽私服 / `hoodie` 猫耳兜帽私服 / `auto` 时段自动）、姿态组（`a`/`b`）、表情或脸红差分。
 - **`asumi_notify`**：任务完成或提醒休息时发一条 macOS 系统通知。
 - **`asumi_commands` / `asumi_run`**：先列命令拿 `key`，只在先輩明确要求运行时才调用。
 

@@ -34,11 +34,25 @@ fn repo_root() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// Expand a leading `~/` against `$HOME`.
+fn expand_tilde(raw: &str) -> PathBuf {
+    if let Some(rest) = raw.strip_prefix("~/") {
+        if let Ok(home) = std::env::var("HOME") {
+            return PathBuf::from(home).join(rest);
+        }
+    } else if raw == "~" {
+        if let Ok(home) = std::env::var("HOME") {
+            return PathBuf::from(home);
+        }
+    }
+    PathBuf::from(raw)
+}
+
 /// Where the layered art lives: the setting when set, else `<repo>/assets`.
 pub fn root() -> PathBuf {
     let configured = settings::get().sprite_root.trim().to_string();
     if !configured.is_empty() {
-        return PathBuf::from(configured);
+        return expand_tilde(&configured);
     }
     repo_root().join("assets")
 }
@@ -100,6 +114,65 @@ fn is_face(name: &str) -> bool {
     valid_len && matches!(bytes[0], b'a' | b'b') && bytes[1..5].iter().all(u8::is_ascii_digit)
 }
 
+/// Parse a body layer stem into `(group, outfit, action)`.
+///
+/// Supports both:
+/// - Repo renamed layout: `{a|b}__action{1|2}__cloth{1|2|3|4}`
+/// - Original `hamidashi/imgs` layout: `asu_{no|z1|z2}{a|b}{0200|0210|0300|0310|0500|0510|0600|0610}`
+///
+/// Bare (`0000`/`0010`) and non-selected outfits (`0700`/`0800`/`0900`) are intentionally excluded.
+pub fn parse_body_meta(name: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    if name.contains("__") {
+        let mut parts = name.split("__");
+        let group = match parts.next()? {
+            "a" => "a",
+            "b" => "b",
+            _ => return None,
+        };
+        let action = match parts.next()? {
+            "action1" => "action1",
+            "action2" => "action2",
+            _ => return None,
+        };
+        let outfit = match parts.next()? {
+            "cloth1" => "uniform",
+            "cloth2" => "casual",
+            "cloth3" => "hoodie",
+            "cloth4" => "headphone",
+            _ => return None,
+        };
+        if parts.next().is_some() {
+            return None;
+        }
+        return Some((group, outfit, action));
+    }
+
+    let rest = name.strip_prefix("asu_")?;
+    let after_pack = rest
+        .strip_prefix("no")
+        .or_else(|| rest.strip_prefix("z1"))
+        .or_else(|| rest.strip_prefix("z2"))?;
+    let (group, code) = if let Some(c) = after_pack.strip_prefix('a') {
+        ("a", c)
+    } else if let Some(c) = after_pack.strip_prefix('b') {
+        ("b", c)
+    } else {
+        return None;
+    };
+    let (outfit, action) = match code {
+        "0200" => ("uniform", "action1"),
+        "0210" => ("uniform", "action2"),
+        "0300" => ("headphone", "action1"),
+        "0310" => ("headphone", "action2"),
+        "0500" => ("casual", "action1"),
+        "0510" => ("casual", "action2"),
+        "0600" => ("hoodie", "action1"),
+        "0610" => ("hoodie", "action2"),
+        _ => return None,
+    };
+    Some((group, outfit, action))
+}
+
 /// The catalog the UI renders from: per pack, the body and face layers with the
 /// offsets they must be composited at.
 pub fn catalog() -> Value {
@@ -124,16 +197,17 @@ pub fn catalog() -> Value {
             let Some((x, y, w, h)) = layer(&path) else {
                 continue;
             };
-            let group = name.chars().next().unwrap_or('a').to_string();
             if is_face(&name) {
+                let group = name.chars().next().unwrap_or('a').to_string();
                 let expression = name[1..].to_string();
                 faces.push(json!({
                     "id": name, "group": group, "expr": expression,
                     "x": x, "y": y, "w": w, "h": h
                 }));
-            } else if name.contains("__") {
+            } else if let Some((group, outfit, action)) = parse_body_meta(&name) {
                 bodies.push(json!({
-                    "id": name, "group": group, "x": x, "y": y, "w": w, "h": h
+                    "id": name, "group": group, "outfit": outfit, "action": action,
+                    "x": x, "y": y, "w": w, "h": h
                 }));
             }
         }
@@ -157,7 +231,20 @@ pub fn layer_data_url(pack: &str, id: &str) -> Result<String, String> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         return Err(format!("invalid sprite layer id: {id}"));
     }
-    let path = root().join(pack).join(format!("{id}.png"));
+    let dir = root().join(pack);
+    let mut path = dir.join(format!("{id}.png"));
+    // In original `hamidashi/imgs`, `fa/` stores `asu_no*` filenames while `z1/` & `z2/` store `asu_z1*` / `asu_z2*`.
+    if !path.is_file() && pack == "fa" {
+        if let Some(rest) = id
+            .strip_prefix("asu_z2")
+            .or_else(|| id.strip_prefix("asu_z1"))
+        {
+            let fallback = dir.join(format!("asu_no{rest}.png"));
+            if fallback.is_file() {
+                path = fallback;
+            }
+        }
+    }
     let bytes = std::fs::read(&path)
         .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
     Ok(format!("data:image/png;base64,{}", encode_base64(&bytes)))
@@ -195,6 +282,18 @@ mod tests {
     fn loads_fa_layer_as_png_data_url() {
         let url = layer_data_url("fa", "a__action1__cloth1").expect("fa body png should exist");
         assert!(url.starts_with("data:image/png;base64,iVBORw0KGgo"));
+        let hp = layer_data_url("fa", "a__action1__cloth4").expect("headphone cloth4 should exist");
+        assert!(hp.starts_with("data:image/png;base64,iVBORw0KGgo"));
+    }
+
+    #[test]
+    fn parses_renamed_and_original_hamidashi_bodies_and_excludes_bare() {
+        assert_eq!(parse_body_meta("a__action1__cloth4"), Some(("a", "headphone", "action1")));
+        assert_eq!(parse_body_meta("asu_z2a0300"), Some(("a", "headphone", "action1")));
+        assert_eq!(parse_body_meta("asu_nob0610"), Some(("b", "hoodie", "action2")));
+        assert_eq!(parse_body_meta("asu_z2a0000"), None);
+        assert_eq!(parse_body_meta("asu_z2a0700"), None);
+        assert_eq!(parse_body_meta("asu_z2a0900"), None);
     }
 
     #[test]

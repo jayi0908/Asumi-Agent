@@ -282,6 +282,7 @@ pub fn say(app: &AppHandle, lines: &[(String, String, String)]) {
     }
     let shell = settings::get();
     let system = shell.voice_backend == "system";
+    let quiet = crate::companion::is_quiet();
 
     // Claim the utterance before any slow work, so a newer reply supersedes
     // this one even while the service is still warming up.
@@ -289,7 +290,7 @@ pub fn say(app: &AppHandle, lines: &[(String, String, String)]) {
 
     let voiced: Vec<bool> = lines
         .iter()
-        .map(|(ja, _, _)| wants_voice(system, ja))
+        .map(|(ja, _, _)| !quiet && wants_voice(system, ja))
         .collect();
     let service_ready = if system || !voiced.iter().any(|voiced| *voiced) {
         true

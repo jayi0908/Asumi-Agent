@@ -82,6 +82,8 @@ pub fn handle_drop(app: &AppHandle, paths: Vec<PathBuf>) {
         .map(|f| f.name.clone())
         .unwrap_or_default();
 
+    let added_for_chat = added.clone();
+
     if let Ok(mut guard) = INBOX.lock() {
         for item in added {
             // Avoid duplicate entries for the same path; refresh timestamp instead.
@@ -95,6 +97,10 @@ pub fn handle_drop(app: &AppHandle, paths: Vec<PathBuf>) {
     }
 
     eprintln!("[asumi] inbox <- {count} dropped item(s)");
+
+    if settings::get().drop_to_chat {
+        crate::chat::open_with_files(app, added_for_chat);
+    }
 
     // Optionally copy a ready-to-paste prompt to the macOS clipboard so the
     // user can immediately ⌘V in DeepSeek Harness.
@@ -145,6 +151,11 @@ pub fn clear() -> usize {
     let n = guard.len();
     guard.clear();
     n
+}
+
+/// Copy arbitrary text to the macOS clipboard (shared with Quick Chat handoff).
+pub fn copy_text_to_clipboard(text: &str) -> bool {
+    copy_to_clipboard(text)
 }
 
 #[cfg(target_os = "macos")]

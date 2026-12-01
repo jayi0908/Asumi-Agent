@@ -1,0 +1,1535 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <title>与 あすみ 对话</title>
+    <style>
+      @font-face {
+        font-family: "LXGW975Hei";
+        src: url("../pet/fonts/LXGW975HeiSC-500W.ttf") format("truetype");
+        font-weight: 500;
+        font-style: normal;
+        font-display: swap;
+      }
+
+      @font-face {
+        font-family: "LXGW975Hei";
+        src: url("../pet/fonts/LXGW975HeiSC-700W.ttf") format("truetype");
+        font-weight: 700;
+        font-style: normal;
+        font-display: swap;
+      }
+
+      :root,
+      html[data-theme="dark"] {
+        --bg: rgba(23, 26, 36, 0.97);
+        --surface: #1e2230;
+        --popover: #1d2130;
+        --composer-bg: #202535;
+        --hover: rgba(255, 255, 255, 0.065);
+        --active-bg: rgba(255, 255, 255, 0.09);
+        --border: rgba(255, 255, 255, 0.08);
+        --border-strong: rgba(255, 255, 255, 0.14);
+        --border-focus: rgba(107, 138, 247, 0.48);
+        --text: #e8ecf4;
+        --text-dim: #a6b0c4;
+        --muted: #6c768b;
+        --accent: #6384f7;
+        --accent-soft: rgba(99, 132, 247, 0.14);
+        --accent-fg: #ffffff;
+        --user-bubble: #2a3146;
+        --code-bg: #12151f;
+        --danger: #f87171;
+        --danger-soft: rgba(248, 113, 113, 0.14);
+        --shell-shadow:
+          0 12px 32px rgba(0, 0, 0, 0.46),
+          0 2px 8px rgba(0, 0, 0, 0.28),
+          inset 0 1px 0 rgba(255, 255, 255, 0.05);
+        --popover-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+      }
+
+      html[data-theme="light"] {
+        --bg: rgba(250, 251, 254, 0.98);
+        --surface: #f2f4f9;
+        --popover: #ffffff;
+        --composer-bg: #ffffff;
+        --hover: rgba(15, 23, 42, 0.05);
+        --active-bg: rgba(15, 23, 42, 0.08);
+        --border: rgba(15, 23, 42, 0.085);
+        --border-strong: rgba(15, 23, 42, 0.15);
+        --border-focus: rgba(79, 107, 232, 0.46);
+        --text: #111827;
+        --text-dim: #475569;
+        --muted: #8492a6;
+        --accent: #4f6be8;
+        --accent-soft: rgba(79, 107, 232, 0.1);
+        --accent-fg: #ffffff;
+        --user-bubble: #edf1fb;
+        --code-bg: #f3f5fa;
+        --danger: #dc2626;
+        --danger-soft: rgba(220, 38, 38, 0.1);
+        --shell-shadow:
+          0 12px 30px rgba(15, 23, 42, 0.14),
+          0 2px 6px rgba(15, 23, 42, 0.07),
+          inset 0 1px 0 rgba(255, 255, 255, 0.8);
+        --popover-shadow: 0 10px 26px rgba(15, 23, 42, 0.14);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        background: transparent;
+        overflow: hidden;
+        font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans", sans-serif;
+        color: var(--text);
+        -webkit-font-smoothing: antialiased;
+      }
+
+      body {
+        padding: 10px;
+      }
+
+      .shell {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        border-radius: 16px;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        box-shadow: var(--shell-shadow);
+        overflow: hidden;
+      }
+
+      /* ── Single-row minimal header ───────────────────────────────── */
+      .header {
+        position: relative;
+        height: 42px;
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 0 10px 0 12px;
+        border-bottom: 1px solid var(--border);
+        user-select: none;
+        cursor: default;
+      }
+
+      .session-trigger {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        max-width: 62%;
+        height: 28px;
+        padding: 0 8px;
+        border-radius: 7px;
+        border: none;
+        background: transparent;
+        color: var(--text);
+        font: inherit;
+        font-size: 13px;
+        font-weight: 500;
+        cursor: pointer;
+        transition: background 0.12s ease;
+      }
+
+      .session-trigger:hover,
+      .session-trigger[aria-expanded="true"] {
+        background: var(--hover);
+      }
+
+      .session-trigger-label {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .session-trigger svg {
+        flex-shrink: 0;
+        color: var(--muted);
+        transition: transform 0.14s ease;
+      }
+
+      .session-trigger[aria-expanded="true"] svg {
+        transform: rotate(180deg);
+      }
+
+      .header-actions {
+        display: flex;
+        align-items: center;
+        gap: 2px;
+      }
+
+      .icon-btn {
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        border-radius: 7px;
+        border: none;
+        background: transparent;
+        color: var(--muted);
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        transition: background 0.12s ease, color 0.12s ease;
+      }
+
+      .icon-btn:hover {
+        background: var(--hover);
+        color: var(--text);
+      }
+
+      .icon-btn.active {
+        color: var(--accent);
+        background: var(--accent-soft);
+      }
+
+      /* ── Custom session popover ──────────────────────────────────── */
+      .session-popover {
+        position: absolute;
+        top: 44px;
+        left: 10px;
+        width: 236px;
+        max-height: 280px;
+        display: none;
+        flex-direction: column;
+        border-radius: 11px;
+        background: var(--popover);
+        border: 1px solid var(--border-strong);
+        box-shadow: var(--popover-shadow);
+        z-index: 30;
+        overflow: hidden;
+      }
+
+      .session-popover.open {
+        display: flex;
+      }
+
+      .session-list {
+        overflow-y: auto;
+        padding: 5px;
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+      }
+
+      .session-list::-webkit-scrollbar {
+        width: 4px;
+      }
+
+      .session-list::-webkit-scrollbar-thumb {
+        background: var(--border-strong);
+        border-radius: 999px;
+      }
+
+      .session-item {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 6px 8px;
+        border-radius: 7px;
+        border: none;
+        background: transparent;
+        color: var(--text-dim);
+        font: inherit;
+        font-size: 12.5px;
+        text-align: left;
+        cursor: pointer;
+        transition: background 0.1s ease, color 0.1s ease;
+      }
+
+      .session-item:hover {
+        background: var(--hover);
+        color: var(--text);
+      }
+
+      .session-item.is-active {
+        background: var(--active-bg);
+        color: var(--text);
+        font-weight: 500;
+      }
+
+      .session-item-title {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        flex: 1;
+      }
+
+      .session-item svg {
+        flex-shrink: 0;
+        color: var(--accent);
+      }
+
+      .popover-foot {
+        padding: 5px;
+        border-top: 1px solid var(--border);
+      }
+
+      .popover-action {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        padding: 6px 8px;
+        border-radius: 7px;
+        border: none;
+        background: transparent;
+        color: var(--muted);
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+        transition: background 0.1s ease, color 0.1s ease;
+      }
+
+      .popover-action:hover {
+        background: var(--danger-soft);
+        color: var(--danger);
+      }
+
+      /* ── Notice bar ──────────────────────────────────────────────── */
+      .notice-bar {
+        display: none;
+        padding: 6px 14px;
+        font-size: 11.5px;
+        line-height: 1.45;
+        background: var(--danger-soft);
+        color: var(--danger);
+        border-bottom: 1px solid var(--border);
+      }
+
+      .notice-bar.show {
+        display: block;
+      }
+
+      .notice-bar.info {
+        background: var(--accent-soft);
+        color: var(--accent);
+      }
+
+      /* ── Messages area ───────────────────────────────────────────── */
+      .messages {
+        flex: 1;
+        overflow-y: auto;
+        padding: 16px 14px 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .messages::-webkit-scrollbar {
+        width: 4px;
+      }
+
+      .messages::-webkit-scrollbar-track {
+        background: transparent;
+      }
+
+      .messages::-webkit-scrollbar-thumb {
+        background: transparent;
+        border-radius: 999px;
+      }
+
+      .messages:hover::-webkit-scrollbar-thumb {
+        background: var(--border-strong);
+      }
+
+      .empty-state {
+        margin: auto;
+        width: 100%;
+        max-width: 310px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        gap: 14px;
+        padding: 12px 6px 20px;
+      }
+
+      .empty-greeting {
+        font-family: "LXGW975Hei", "PingFang SC", sans-serif;
+        font-size: 15px;
+        font-weight: 500;
+        color: var(--text);
+        letter-spacing: 0.01em;
+      }
+
+      .quick-chips {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 7px;
+      }
+
+      .quick-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 28px;
+        padding: 0 11px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: transparent;
+        color: var(--text-dim);
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+        transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+      }
+
+      .quick-chip:hover {
+        background: var(--hover);
+        border-color: var(--border-strong);
+        color: var(--text);
+      }
+
+      .quick-chip svg {
+        color: var(--muted);
+        flex-shrink: 0;
+      }
+
+      .msg {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .msg.user {
+        align-self: flex-end;
+        max-width: 84%;
+      }
+
+      .msg.assistant {
+        align-self: stretch;
+        max-width: 100%;
+      }
+
+      .msg.user .bubble {
+        padding: 8px 13px;
+        border-radius: 16px 16px 4px 16px;
+        background: var(--user-bubble);
+        color: var(--text);
+        font-size: 13px;
+        line-height: 1.55;
+        word-break: break-word;
+      }
+
+      .msg.assistant .bubble {
+        padding: 2px 2px;
+        color: var(--text);
+        font-size: 13.2px;
+        line-height: 1.65;
+        word-break: break-word;
+      }
+
+      .spoken-tag {
+        font-family: "LXGW975Hei", "PingFang SC", sans-serif;
+        font-size: 12px;
+        line-height: 1.5;
+        color: var(--text-dim);
+        padding: 1px 0 1px 9px;
+        border-left: 2px solid var(--accent);
+      }
+
+      .bubble p {
+        margin: 0 0 7px;
+      }
+
+      .bubble p:last-child {
+        margin-bottom: 0;
+      }
+
+      .bubble ul,
+      .bubble ol {
+        margin: 4px 0 7px 18px;
+        padding: 0;
+      }
+
+      .bubble li {
+        margin-bottom: 3px;
+      }
+
+      .bubble code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11.5px;
+        padding: 1.5px 5px;
+        border-radius: 5px;
+        background: var(--code-bg);
+      }
+
+      .code-block {
+        margin: 8px 0;
+        border-radius: 9px;
+        border: 1px solid var(--border);
+        background: var(--code-bg);
+        overflow: hidden;
+      }
+
+      .code-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 4px 10px;
+        font-size: 11px;
+        color: var(--muted);
+        border-bottom: 1px solid var(--border);
+      }
+
+      .code-copy {
+        border: none;
+        background: transparent;
+        color: var(--text-dim);
+        font: inherit;
+        font-size: 11px;
+        cursor: pointer;
+        padding: 1px 5px;
+        border-radius: 4px;
+      }
+
+      .code-copy:hover {
+        background: var(--hover);
+        color: var(--text);
+      }
+
+      .code-block pre {
+        margin: 0;
+        padding: 9px 10px;
+        overflow-x: auto;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11.5px;
+        line-height: 1.5;
+      }
+
+      .md-link {
+        color: var(--accent);
+        text-decoration: underline;
+        text-underline-offset: 2px;
+        cursor: pointer;
+      }
+
+      .md-link:hover {
+        filter: brightness(1.12);
+      }
+
+      .md-h1,
+      .md-h2,
+      .md-h3,
+      .md-h4 {
+        margin: 10px 0 5px;
+        font-weight: 600;
+        color: var(--text);
+        line-height: 1.4;
+      }
+
+      .md-h1 { font-size: 15px; }
+      .md-h2 { font-size: 14px; }
+      .md-h3, .md-h4 { font-size: 13.2px; }
+
+      .md-quote {
+        margin: 6px 0;
+        padding: 2px 0 2px 10px;
+        border-left: 2px solid var(--border-strong);
+        color: var(--text-dim);
+      }
+
+      .md-hr {
+        border: none;
+        border-top: 1px solid var(--border);
+        margin: 10px 0;
+      }
+
+      .typing-dots {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        height: 20px;
+        padding: 0 2px;
+      }
+
+      .typing-dots i {
+        width: 5px;
+        height: 5px;
+        border-radius: 999px;
+        background: var(--muted);
+        animation: dotPulse 1.2s ease-in-out infinite;
+      }
+
+      .typing-dots i:nth-child(2) {
+        animation-delay: 0.18s;
+      }
+
+      .typing-dots i:nth-child(3) {
+        animation-delay: 0.36s;
+      }
+
+      @keyframes dotPulse {
+        0%, 80%, 100% { opacity: 0.3; transform: scale(0.85); }
+        40% { opacity: 1; transform: scale(1); }
+      }
+
+      /* ── Unified floating composer card ──────────────────────────── */
+      .composer-wrap {
+        flex-shrink: 0;
+        padding: 4px 10px 10px;
+      }
+
+      .composer-card {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 9px 10px 7px 12px;
+        border-radius: 14px;
+        background: var(--composer-bg);
+        border: 1px solid var(--border);
+        transition: border-color 0.14s ease, box-shadow 0.14s ease;
+      }
+
+      .composer-card:focus-within {
+        border-color: var(--border-focus);
+      }
+
+      .attachments {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        padding-bottom: 4px;
+      }
+
+      .attachments.empty {
+        display: none;
+      }
+
+      .att-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 6px 3px 5px;
+        border-radius: 8px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        font-size: 11.5px;
+        color: var(--text-dim);
+        max-width: 220px;
+      }
+
+      .att-chip img {
+        width: 24px;
+        height: 18px;
+        object-fit: cover;
+        border-radius: 4px;
+      }
+
+      .att-name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .att-rm {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 16px;
+        height: 16px;
+        border: none;
+        border-radius: 4px;
+        background: transparent;
+        color: var(--muted);
+        cursor: pointer;
+        padding: 0;
+      }
+
+      .att-rm:hover {
+        background: var(--hover);
+        color: var(--text);
+      }
+
+      textarea {
+        width: 100%;
+        min-height: 24px;
+        max-height: 108px;
+        resize: none;
+        border: none;
+        background: transparent;
+        color: var(--text);
+        font: inherit;
+        font-size: 13px;
+        line-height: 1.5;
+        padding: 0;
+        outline: none;
+        overflow-y: auto;
+        scrollbar-width: none;
+      }
+
+      textarea::-webkit-scrollbar {
+        display: none;
+      }
+
+      textarea::placeholder {
+        color: var(--muted);
+      }
+
+      .composer-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding-top: 2px;
+      }
+
+      .composer-tools {
+        display: flex;
+        align-items: center;
+        gap: 2px;
+      }
+
+      .tool-btn {
+        height: 26px;
+        padding: 0 7px;
+        border-radius: 7px;
+        border: none;
+        background: transparent;
+        color: var(--muted);
+        font: inherit;
+        font-size: 11.5px;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        transition: background 0.12s ease, color 0.12s ease;
+      }
+
+      .tool-btn:hover {
+        background: var(--hover);
+        color: var(--text);
+      }
+
+      .tool-btn.icon-only {
+        width: 26px;
+        padding: 0;
+        justify-content: center;
+      }
+
+      .tool-btn.voice-on {
+        color: var(--text-dim);
+      }
+
+      .composer-right {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+
+      .provider-label {
+        font-size: 11px;
+        color: var(--muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 130px;
+      }
+
+      .provider-label.err {
+        color: var(--danger);
+      }
+
+      .send-btn {
+        width: 28px;
+        height: 28px;
+        border-radius: 999px;
+        border: none;
+        background: var(--active-bg);
+        color: var(--muted);
+        cursor: default;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        transition: background 0.14s ease, color 0.14s ease, transform 0.1s ease;
+      }
+
+      .send-btn.ready {
+        background: var(--accent);
+        color: var(--accent-fg);
+        cursor: pointer;
+      }
+
+      .send-btn.ready:hover {
+        filter: brightness(1.08);
+      }
+
+      .send-btn.ready:active {
+        transform: scale(0.95);
+      }
+
+      .send-btn.stop {
+        background: var(--active-bg);
+        color: var(--text);
+        cursor: pointer;
+      }
+
+      .send-btn.stop:hover {
+        background: var(--danger-soft);
+        color: var(--danger);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <div class="header" id="headerBar">
+        <button type="button" class="session-trigger" id="sessionTrigger" aria-expanded="false" title="切换或管理对话">
+          <span class="session-trigger-label" id="sessionTitle">新对话</span>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </button>
+
+        <div class="header-actions">
+          <button type="button" class="icon-btn" id="newSessionBtn" title="新建对话 (⌘K)" aria-label="新建对话">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 20h9" />
+              <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+            </svg>
+          </button>
+          <button type="button" class="icon-btn" id="layoutBtn" title="切换贴靠立绘 / 居中悬浮" aria-label="切换布局"></button>
+          <button type="button" class="icon-btn" id="handoffBtn" title="携带上下文转交至工作台" aria-label="转交至工作台">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M7 17 17 7" />
+              <path d="M7 7h10v10" />
+            </svg>
+          </button>
+          <button type="button" class="icon-btn" id="closeBtn" title="收起 (Esc)" aria-label="收起">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 6 6 18" />
+              <path d="m6 6 12 12" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="session-popover no-drag" id="sessionPopover" role="menu">
+          <div class="session-list" id="sessionList"></div>
+          <div class="popover-foot">
+            <button type="button" class="popover-action" id="clearSessionBtn">
+              <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 6h18" />
+                <path d="M8 6V4h8v2" />
+                <path d="M19 6l-1 14H6L5 6" />
+              </svg>
+              <span>清空当前对话</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="notice-bar" id="noticeBar"></div>
+
+      <div class="messages" id="messages"></div>
+
+      <div class="composer-wrap">
+        <div class="composer-card">
+          <div class="attachments empty" id="attachments"></div>
+          <textarea id="chatInput" rows="1" placeholder="问问あすみ，或聊聊手头的事…"></textarea>
+          <div class="composer-bar">
+            <div class="composer-tools">
+              <button type="button" class="tool-btn" id="shotRegionBtn" title="框选屏幕区域提问">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M6 2v14a2 2 0 0 0 2 2h14" />
+                  <path d="M18 22V8a2 2 0 0 0-2-2H2" />
+                </svg>
+                <span>框选</span>
+              </button>
+              <button type="button" class="tool-btn" id="shotFullBtn" title="截取全屏发给あすみ">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect width="20" height="14" x="2" y="3" rx="2" />
+                  <path d="M8 21h8" />
+                  <path d="M12 17v4" />
+                </svg>
+                <span>全屏</span>
+              </button>
+              <button type="button" class="tool-btn icon-only" id="voiceBtn" title="开关语音朗读" aria-label="开关语音朗读"></button>
+            </div>
+
+            <div class="composer-right">
+              <span class="provider-label" id="providerBadge"></span>
+              <button type="button" class="send-btn" id="sendBtn" title="发送 (Enter)" aria-label="发送"></button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const $ = (id) => document.getElementById(id)
+      const invoke = (cmd, args) => window.asumi.invoke(cmd, args || {})
+
+      const ICONS = {
+        dockBeside:
+          '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>',
+        dockSpotlight:
+          '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="14" x="3" y="5" rx="2"/><path d="M8 12h8"/></svg>',
+        voiceOn:
+          '<svg width="14.5" height="14.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>',
+        voiceOff:
+          '<svg width="14.5" height="14.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" x2="16" y1="9" y2="15"/><line x1="16" x2="22" y1="9" y2="15"/></svg>',
+        send:
+          '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>',
+        stop:
+          '<svg width="10" height="10" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><rect width="10" height="10" x="1" y="1" rx="2"/></svg>',
+        check:
+          '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
+        file:
+          '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>',
+        closeSm:
+          '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>',
+        chipScreen:
+          '<svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/></svg>',
+        chipMusic:
+          '<svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>',
+        chipFocus:
+          '<svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>'
+      }
+
+      let store = { activeId: '', sessions: [] }
+      let layout = 'beside-pet'
+      let voiceOn = true
+      let streaming = false
+      let streamBubble = null
+      let streamText = ''
+      let streamVoice = null
+      let pendingAttachments = []
+
+      function applyTheme(pref) {
+        if (pref === 'light' || pref === 'dark') {
+          document.documentElement.dataset.theme = pref
+        } else {
+          const dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+          document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+        }
+      }
+
+      function escapeHtml(str) {
+        return String(str || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+      }
+
+      function renderInline(raw) {
+        const codes = []
+        let s = String(raw || '').replace(/`([^`\n]+)`/g, (_m, code) => {
+          const idx = codes.length
+          codes.push(escapeHtml(code))
+          return `\u0000INLINECODE_${idx}\u0000`
+        })
+        s = escapeHtml(s)
+        s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_m, label, url) => {
+          const cleanUrl = url.replace(/&amp;/g, '&').trim()
+          if (/^https?:\/\//i.test(cleanUrl)) {
+            const safeAttr = escapeHtml(cleanUrl)
+            return `<a href="#" class="md-link" data-url="${safeAttr}" title="${safeAttr}">${label}</a>`
+          }
+          return label
+        })
+        s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        s = s.replace(/__([^_]+)__/g, '<strong>$1</strong>')
+        s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>')
+        s = s.replace(/\*([^*\n]+)\*/g, '<em>$1</em>')
+        s = s.replace(/\u0000INLINECODE_(\d+)\u0000/g, (_m, idx) => `<code>${codes[Number(idx)] || ''}</code>`)
+        return s
+      }
+
+      function renderMarkdown(md) {
+        const blocks = []
+        let src = String(md || '').replace(/\r\n/g, '\n')
+        // 1. Closed fenced code blocks.
+        src = src.replace(/```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g, (_m, lang, code) => {
+          const idx = blocks.length
+          blocks.push({ lang: lang || 'text', code: code.replace(/\n$/, '') })
+          return `\n\u0000CODEBLOCK_${idx}\u0000\n`
+        })
+        // 2. Unclosed trailing fenced code block (common while streaming).
+        src = src.replace(/```([a-zA-Z0-9_+-]*)\n([\s\S]*)$/, (_m, lang, code) => {
+          const idx = blocks.length
+          blocks.push({ lang: lang || 'text', code: code.replace(/\n$/, '') })
+          return `\n\u0000CODEBLOCK_${idx}\u0000\n`
+        })
+
+        const lines = src.split('\n')
+        const out = []
+        let listTag = ''
+        const closeList = () => {
+          if (listTag) {
+            out.push(`</${listTag}>`)
+            listTag = ''
+          }
+        }
+
+        for (const rawLine of lines) {
+          const trimmed = rawLine.trim()
+          const codeMatch = trimmed.match(/^\u0000CODEBLOCK_(\d+)\u0000$/)
+          if (codeMatch) {
+            closeList()
+            const blk = blocks[Number(codeMatch[1])]
+            out.push(
+              `<div class="code-block"><div class="code-head"><span>${escapeHtml(blk.lang)}</span><button type="button" class="code-copy" data-code="${encodeURIComponent(blk.code)}">复制</button></div><pre><code>${escapeHtml(blk.code)}</code></pre></div>`
+            )
+            continue
+          }
+          if (trimmed === '') {
+            closeList()
+            continue
+          }
+          if (/^(?:---+|\*\*\*+|___+)$/.test(trimmed)) {
+            closeList()
+            out.push('<hr class="md-hr" />')
+            continue
+          }
+          const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/)
+          if (hMatch) {
+            closeList()
+            const lvl = hMatch[1].length
+            out.push(`<div class="md-h${lvl}">${renderInline(hMatch[2])}</div>`)
+            continue
+          }
+          const qMatch = trimmed.match(/^>\s?(.*)$/)
+          if (qMatch) {
+            closeList()
+            out.push(`<blockquote class="md-quote">${renderInline(qMatch[1])}</blockquote>`)
+            continue
+          }
+          const ulMatch = rawLine.match(/^\s*[-*+]\s+(.+)$/)
+          if (ulMatch) {
+            if (listTag !== 'ul') {
+              closeList()
+              out.push('<ul>')
+              listTag = 'ul'
+            }
+            out.push('<li>' + renderInline(ulMatch[1]) + '</li>')
+            continue
+          }
+          const olMatch = rawLine.match(/^\s*\d+\.\s+(.+)$/)
+          if (olMatch) {
+            if (listTag !== 'ol') {
+              closeList()
+              out.push('<ol>')
+              listTag = 'ol'
+            }
+            out.push('<li>' + renderInline(olMatch[1]) + '</li>')
+            continue
+          }
+          closeList()
+          out.push('<p>' + renderInline(rawLine) + '</p>')
+        }
+        closeList()
+        return out.join('')
+      }
+
+      function setNotice(msg, isInfo = false) {
+        const bar = $('noticeBar')
+        if (!msg) {
+          bar.classList.remove('show', 'info')
+          bar.textContent = ''
+          return
+        }
+        bar.textContent = msg
+        bar.classList.toggle('info', isInfo)
+        bar.classList.add('show')
+      }
+
+      function updateSendButton() {
+        const btn = $('sendBtn')
+        const hasContent = $('chatInput').value.trim().length > 0 || pendingAttachments.length > 0
+        if (streaming) {
+          btn.innerHTML = ICONS.stop
+          btn.classList.remove('ready')
+          btn.classList.add('stop')
+          btn.title = '停止生成'
+        } else {
+          btn.innerHTML = ICONS.send
+          btn.classList.remove('stop')
+          btn.classList.toggle('ready', hasContent)
+          btn.title = '发送 (Enter)'
+        }
+      }
+
+      function updateHeaderControls() {
+        const layoutBtn = $('layoutBtn')
+        layoutBtn.innerHTML = layout === 'spotlight' ? ICONS.dockSpotlight : ICONS.dockBeside
+        layoutBtn.title =
+          layout === 'spotlight'
+            ? '当前：居中悬浮（点击切换贴靠立绘）'
+            : '当前：贴靠立绘（点击切换居中悬浮）'
+
+        const voiceBtn = $('voiceBtn')
+        voiceBtn.innerHTML = voiceOn ? ICONS.voiceOn : ICONS.voiceOff
+        voiceBtn.classList.toggle('voice-on', voiceOn)
+        voiceBtn.title = voiceOn ? '语音播报：已开启（点击静音）' : '语音播报：已关闭（点击开启）'
+
+        updateSendButton()
+      }
+
+      function activeSession() {
+        return (store.sessions || []).find((s) => s.id === store.activeId) || null
+      }
+
+      function setPopoverOpen(open) {
+        const pop = $('sessionPopover')
+        const trigger = $('sessionTrigger')
+        pop.classList.toggle('open', open)
+        trigger.setAttribute('aria-expanded', open ? 'true' : 'false')
+      }
+
+      function renderSessions() {
+        const cur = activeSession()
+        $('sessionTitle').textContent = (cur && cur.title) || '新对话'
+        const list = $('sessionList')
+        list.replaceChildren()
+        for (const s of store.sessions || []) {
+          const btn = document.createElement('button')
+          btn.type = 'button'
+          btn.className = 'session-item' + (s.id === store.activeId ? ' is-active' : '')
+          const span = document.createElement('span')
+          span.className = 'session-item-title'
+          span.textContent = s.title || '新对话'
+          btn.append(span)
+          if (s.id === store.activeId) {
+            const check = document.createElement('span')
+            check.innerHTML = ICONS.check
+            btn.append(check)
+          }
+          btn.addEventListener('click', async () => {
+            setPopoverOpen(false)
+            if (s.id === store.activeId) return
+            const res = await invoke('chat_switch_session', { sessionId: s.id })
+            if (res && res.store) {
+              store = res.store
+              renderSessions()
+              renderMessages()
+            }
+          })
+          list.append(btn)
+        }
+      }
+
+      function appendMessageNode(msg, isPending = false) {
+        const wrap = document.createElement('div')
+        wrap.className = 'msg ' + (msg.role === 'user' ? 'user' : 'assistant')
+        if (msg.role === 'assistant' && msg.spokenZh) {
+          const tag = document.createElement('div')
+          tag.className = 'spoken-tag'
+          tag.textContent = msg.spokenZh
+          wrap.append(tag)
+        }
+        const bubble = document.createElement('div')
+        bubble.className = 'bubble'
+        if (isPending) {
+          bubble.innerHTML = '<span class="typing-dots"><i></i><i></i><i></i></span>'
+        } else if (msg.role === 'user') {
+          bubble.innerHTML = '<p>' + escapeHtml(msg.content).replace(/\n/g, '<br>') + '</p>'
+        } else {
+          bubble.innerHTML = renderMarkdown(msg.content)
+        }
+        wrap.append(bubble)
+        $('messages').append(wrap)
+        return { wrap, bubble }
+      }
+
+      function renderMessages() {
+        const box = $('messages')
+        box.replaceChildren()
+        const sess = activeSession()
+        if (!sess || !sess.messages || sess.messages.length === 0) {
+          const empty = document.createElement('div')
+          empty.className = 'empty-state'
+
+          const greeting = document.createElement('div')
+          greeting.className = 'empty-greeting'
+          greeting.textContent = '有什么想聊的吗，先輩？'
+
+          const chips = document.createElement('div')
+          chips.className = 'quick-chips'
+
+          const presets = [
+            { icon: ICONS.chipScreen, label: '看看屏幕', action: () => invoke('chat_capture_screen', { interactive: true }) },
+            { icon: ICONS.chipMusic, label: '聊聊正在放的歌', prompt: '正在播放什么歌？陪我聊聊这首曲子吧' },
+            { icon: ICONS.chipFocus, label: '25 分钟专注', prompt: '帮我开启 25 分钟番茄钟专注' }
+          ]
+          for (const p of presets) {
+            const chip = document.createElement('button')
+            chip.type = 'button'
+            chip.className = 'quick-chip'
+            chip.innerHTML = p.icon + '<span>' + escapeHtml(p.label) + '</span>'
+            chip.addEventListener('click', () => {
+              if (p.action) {
+                p.action()
+              } else if (p.prompt) {
+                $('chatInput').value = p.prompt
+                updateSendButton()
+                sendCurrent()
+              }
+            })
+            chips.append(chip)
+          }
+
+          empty.append(greeting, chips)
+          box.append(empty)
+          return
+        }
+        for (const m of sess.messages) {
+          appendMessageNode(m)
+        }
+        box.scrollTop = box.scrollHeight
+      }
+
+      function renderAttachments() {
+        const tray = $('attachments')
+        tray.replaceChildren()
+        tray.classList.toggle('empty', pendingAttachments.length === 0)
+        pendingAttachments.forEach((att, idx) => {
+          const chip = document.createElement('div')
+          chip.className = 'att-chip'
+          if (att.kind === 'image' && att.dataUrl) {
+            const img = document.createElement('img')
+            img.src = att.dataUrl
+            chip.append(img)
+          } else {
+            const icon = document.createElement('span')
+            icon.innerHTML = ICONS.file
+            chip.append(icon)
+          }
+          const name = document.createElement('span')
+          name.className = 'att-name'
+          name.textContent = att.name
+          const rm = document.createElement('button')
+          rm.type = 'button'
+          rm.className = 'att-rm'
+          rm.innerHTML = ICONS.closeSm
+          rm.addEventListener('click', () => {
+            pendingAttachments.splice(idx, 1)
+            renderAttachments()
+          })
+          chip.append(name, rm)
+          tray.append(chip)
+        })
+        updateSendButton()
+      }
+
+      async function bootstrap() {
+        const data = await invoke('chat_bootstrap')
+        if (!data) return
+        store = data.store || store
+        layout = data.layout || 'beside-pet'
+        voiceOn = data.voice !== false
+        applyTheme(data.theme || 'dark')
+        const prov = data.provider || {}
+        const badge = $('providerBadge')
+        badge.textContent = prov.ready ? (prov.label || '') : '未配置模型'
+        badge.classList.toggle('err', !prov.ready)
+        if (!prov.ready && prov.error) {
+          setNotice(prov.error, false)
+        } else {
+          setNotice('')
+        }
+        if (data.harness) {
+          $('handoffBtn').title = '携带上下文转交至 ' + data.harness
+        }
+        updateHeaderControls()
+        renderSessions()
+        renderMessages()
+      }
+
+      async function sendCurrent() {
+        if (streaming) {
+          await invoke('chat_stop')
+          return
+        }
+        const input = $('chatInput')
+        const text = input.value.trim()
+        if (!text && pendingAttachments.length === 0) return
+        setNotice('')
+
+        const atts = pendingAttachments.slice()
+        pendingAttachments = []
+        renderAttachments()
+        input.value = ''
+        input.style.height = 'auto'
+
+        const sess = activeSession()
+        if (!sess || sess.messages.length === 0) {
+          $('messages').replaceChildren()
+        }
+        const displayUser = text || ('发送了：' + atts.map((a) => a.name).join('、'))
+        appendMessageNode({ role: 'user', content: displayUser })
+
+        streamText = ''
+        streamVoice = null
+        const created = appendMessageNode({ role: 'assistant', content: '' }, true)
+        streamBubble = created
+        streaming = true
+        updateHeaderControls()
+        $('messages').scrollTop = $('messages').scrollHeight
+
+        const res = await invoke('chat_send', { text, attachments: atts })
+        if (!res || !res.ok) {
+          streaming = false
+          updateHeaderControls()
+          const err = (res && res.error) || '发送失败'
+          setNotice(err, false)
+          if (streamBubble) {
+            streamBubble.bubble.innerHTML = '<p>' + escapeHtml(err) + '</p>'
+          }
+          streamBubble = null
+        }
+      }
+
+      window.__asumiChatFocus = () => {
+        const input = $('chatInput')
+        if (input) input.focus()
+      }
+
+      window.__asumiChatRefreshMeta = () => {
+        if (!streaming) bootstrap().catch(() => {})
+      }
+
+      window.__asumiChatEvent = (ev) => {
+        if (!ev) return
+        if (ev.type === 'attachment' && ev.attachment) {
+          pendingAttachments.push(ev.attachment)
+          renderAttachments()
+          $('chatInput').focus()
+          return
+        }
+        if (ev.type === 'notice') {
+          setNotice(ev.message || '', false)
+          return
+        }
+        if (ev.type === 'voice' && streamBubble) {
+          streamVoice = ev
+          if (ev.zh) {
+            let tag = streamBubble.wrap.querySelector('.spoken-tag')
+            if (!tag) {
+              tag = document.createElement('div')
+              tag.className = 'spoken-tag'
+              streamBubble.wrap.prepend(tag)
+            }
+            tag.textContent = ev.zh
+          }
+          return
+        }
+        if (ev.type === 'delta' && streamBubble) {
+          streamText += String(ev.text || '')
+          streamBubble.bubble.innerHTML = renderMarkdown(streamText)
+          $('messages').scrollTop = $('messages').scrollHeight
+          return
+        }
+        if (ev.type === 'done') {
+          streaming = false
+          streamBubble = null
+          updateHeaderControls()
+          bootstrap().catch(() => {})
+          return
+        }
+        if (ev.type === 'stopped') {
+          streaming = false
+          streamBubble = null
+          updateHeaderControls()
+          return
+        }
+        if (ev.type === 'error') {
+          streaming = false
+          setNotice(ev.message || '请求出错', false)
+          if (streamBubble && !streamText) {
+            streamBubble.bubble.innerHTML = '<p>' + escapeHtml(ev.message || '请求出错') + '</p>'
+          }
+          streamBubble = null
+          updateHeaderControls()
+        }
+      }
+
+      // Drag borderless window from the header bar.
+      $('headerBar').addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return
+        if (e.target.closest('button, a, input, select, textarea, .no-drag')) return
+        invoke('chat_start_drag')
+      })
+
+      $('sessionTrigger').addEventListener('click', (e) => {
+        e.stopPropagation()
+        setPopoverOpen(!$('sessionPopover').classList.contains('open'))
+      })
+
+      document.addEventListener('click', (e) => {
+        if (!e.target.closest('#sessionPopover, #sessionTrigger')) {
+          setPopoverOpen(false)
+        }
+      })
+
+      $('messages').addEventListener('click', (e) => {
+        const link = e.target.closest('.md-link')
+        if (link) {
+          e.preventDefault()
+          const url = link.dataset.url || ''
+          if (url) invoke('chat_open_url', { url })
+          return
+        }
+        const btn = e.target.closest('.code-copy')
+        if (!btn) return
+        const code = decodeURIComponent(btn.dataset.code || '')
+        navigator.clipboard
+          .writeText(code)
+          .then(() => {
+            btn.textContent = '已复制'
+            setTimeout(() => {
+              btn.textContent = '复制'
+            }, 1200)
+          })
+          .catch(() => {})
+      })
+
+      $('sendBtn').addEventListener('click', sendCurrent)
+      $('closeBtn').addEventListener('click', () => {
+        if (document.activeElement && document.activeElement.blur) document.activeElement.blur()
+        invoke('chat_hide')
+      })
+      $('layoutBtn').addEventListener('click', async () => {
+        const res = await invoke('chat_toggle_layout')
+        if (res && res.layout) {
+          layout = res.layout
+          updateHeaderControls()
+        }
+      })
+      $('voiceBtn').addEventListener('click', async () => {
+        const res = await invoke('chat_toggle_voice')
+        if (res && typeof res.voice === 'boolean') {
+          voiceOn = res.voice
+          updateHeaderControls()
+        }
+      })
+      $('handoffBtn').addEventListener('click', async () => {
+        const res = await invoke('chat_handoff_to_harness')
+        if (res && res.copied) {
+          setNotice('已复制上下文并唤起工作台，直接 ⌘V 即可继续。', true)
+          setTimeout(() => setNotice(''), 2600)
+        }
+      })
+      $('newSessionBtn').addEventListener('click', async () => {
+        setPopoverOpen(false)
+        const res = await invoke('chat_new_session')
+        if (res && res.store) {
+          store = res.store
+          renderSessions()
+          renderMessages()
+          $('chatInput').focus()
+        }
+      })
+      $('clearSessionBtn').addEventListener('click', async () => {
+        setPopoverOpen(false)
+        const res = await invoke('chat_clear_session')
+        if (res && res.store) {
+          store = res.store
+          renderSessions()
+          renderMessages()
+        }
+      })
+      $('shotFullBtn').addEventListener('click', () => invoke('chat_capture_screen', { interactive: false }))
+      $('shotRegionBtn').addEventListener('click', () => invoke('chat_capture_screen', { interactive: true }))
+
+      function compressPastedImage(file) {
+        return new Promise((resolve) => {
+          const reader = new FileReader()
+          reader.onerror = () => resolve(null)
+          reader.onload = () => {
+            const img = new Image()
+            img.onerror = () => resolve(null)
+            img.onload = () => {
+              const maxDim = 1280
+              const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1))
+              const w = Math.max(1, Math.round((img.width || 1) * scale))
+              const h = Math.max(1, Math.round((img.height || 1) * scale))
+              const canvas = document.createElement('canvas')
+              canvas.width = w
+              canvas.height = h
+              const ctx = canvas.getContext('2d')
+              ctx.drawImage(img, 0, 0, w, h)
+              resolve(canvas.toDataURL('image/jpeg', 0.8))
+            }
+            img.src = String(reader.result || '')
+          }
+          reader.readAsDataURL(file)
+        })
+      }
+
+      $('chatInput').addEventListener('paste', async (e) => {
+        const items = (e.clipboardData && e.clipboardData.items) || []
+        const imgFiles = []
+        for (const item of items) {
+          if (item.kind === 'file' && item.type && item.type.startsWith('image/')) {
+            const f = item.getAsFile()
+            if (f) imgFiles.push(f)
+          }
+        }
+        if (imgFiles.length === 0) return
+        e.preventDefault()
+        for (const file of imgFiles) {
+          const dataUrl = await compressPastedImage(file)
+          if (!dataUrl) continue
+          pendingAttachments.push({
+            kind: 'image',
+            name: file.name && file.name !== 'image.png' ? file.name : '剪贴板截图',
+            path: '',
+            mime: 'image/jpeg',
+            dataUrl,
+            textPreview: '',
+            ocrText: '',
+            frontmostApp: ''
+          })
+        }
+        renderAttachments()
+      })
+
+      $('chatInput').addEventListener('input', (e) => {
+        e.target.style.height = 'auto'
+        e.target.style.height = Math.min(108, e.target.scrollHeight) + 'px'
+        updateSendButton()
+      })
+      $('chatInput').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+          e.preventDefault()
+          sendCurrent()
+        }
+      })
+
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          if ($('sessionPopover').classList.contains('open')) {
+            setPopoverOpen(false)
+          } else {
+            if (document.activeElement && document.activeElement.blur) document.activeElement.blur()
+            invoke('chat_hide')
+          }
+        } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+          e.preventDefault()
+          $('newSessionBtn').click()
+        }
+      })
+
+      updateHeaderControls()
+      bootstrap().catch(() => {})
+    </script>
+  </body>
+</html>

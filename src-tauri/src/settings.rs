@@ -38,6 +38,12 @@ pub const SPRITE_MODES: [&str; 3] = ["fixed", "subset", "all"];
 /// Settings window visual theme preference.
 pub const SETTINGS_THEMES: [&str; 3] = ["system", "light", "dark"];
 
+/// Quick Chat popup layout modes.
+pub const QUICK_CHAT_LAYOUTS: [&str; 2] = ["beside-pet", "spotlight"];
+
+/// Quick Chat LLM provider options.
+pub const CHAT_PROVIDERS: [&str; 4] = ["auto", "deepseek", "gemini", "openai"];
+
 /// Known external agent desktop applications that Asumi can launch.
 pub const KNOWN_HARNESSES: [&str; 3] = [
     "DeepSeek Harness Uncensored",
@@ -176,6 +182,58 @@ pub struct ShellSettings {
     pub agy_proxy_port: String,
     /// Settings UI color theme: `system` | `light` | `dark`.
     pub settings_theme: String,
+    /// Pet window overall opacity (`0.15..=1.0`).
+    pub pet_opacity: f64,
+    /// Pet window scale multiplier (`0.65..=1.35`).
+    pub pet_scale: f64,
+    /// Require holding `Shift` while left-dragging to move the pet window.
+    pub shift_drag: bool,
+    /// Manual quiet mode: mutes TTS playback and proactive reminders.
+    pub quiet_mode: bool,
+    /// Automatically enter quiet mode while a fullscreen app is frontmost.
+    pub auto_quiet_fullscreen: bool,
+    /// Automatic outfit schedule: `08:00–20:00` school uniform, `20:00–08:00` casual wear.
+    pub outfit_schedule: bool,
+    /// Automatically wear cat-ear headphones (`headphone` / `cloth4`) while music is playing.
+    pub music_headphones: bool,
+    /// Show synced desktop lyrics capsule above the pet while music plays.
+    pub desktop_lyrics: bool,
+    /// Open Quick Chat immediately when files are dragged onto the pet.
+    pub drop_to_chat: bool,
+    /// Enable rich DSH / DSHU agent event linkage on the pet.
+    pub agent_link_enabled: bool,
+    /// Global shortcut to toggle the Quick Chat window (default `CommandOrControl+E`).
+    pub hotkey_quick_chat: String,
+    /// Global shortcut to capture the screen and open Quick Chat (`CommandOrControl+Shift+E`).
+    pub hotkey_look_screen: String,
+    /// Quick Chat layout: `beside-pet` | `spotlight`.
+    pub quick_chat_layout: String,
+    /// Speak Quick Chat replies aloud via Asumi-TTS when not in quiet mode.
+    pub quick_chat_voice: bool,
+    /// Quick Chat LLM provider: `auto` | `deepseek` | `gemini` | `openai`.
+    pub chat_provider: String,
+    /// Optional custom OpenAI-compatible API base URL for Quick Chat.
+    pub chat_api_base: String,
+    /// Optional explicit API Key for Quick Chat (empty = auto-discover DSH/Gemini credentials).
+    pub chat_api_key: String,
+    /// Optional explicit model name for Quick Chat.
+    pub chat_model: String,
+    /// Enable full-bleed Asumi theme wallpapers in DSH/DSHU and Antigravity.
+    pub bg_enabled: bool,
+    /// Enable click-through hardware backdrop overlay tracking Antigravity's working window.
+    pub agy_bg_overlay: bool,
+    /// Background selection mode: `all` | `subset` | `fixed`.
+    pub bg_mode: String,
+    /// Active fixed background ID when `bg_mode == "fixed"`.
+    pub bg_fixed: String,
+    /// Selected background IDs when `bg_mode == "subset"`.
+    pub bg_subset: Vec<String>,
+    /// Wallpaper visibility strength (`0.08..=0.75`).
+    pub bg_opacity: f64,
+    /// Optional subtle wallpaper blur in px (`0.0..=12.0`).
+    pub bg_blur: f64,
+    /// Automatic random rotation interval in seconds (`0` = manual/startup only).
+    pub bg_interval_secs: u64,
 }
 
 impl Default for ShellSettings {
@@ -228,6 +286,32 @@ impl Default for ShellSettings {
             agy_inject_proxy: false,
             agy_proxy_port: String::new(),
             settings_theme: "dark".to_string(),
+            pet_opacity: 1.0,
+            pet_scale: 1.0,
+            shift_drag: false,
+            quiet_mode: false,
+            auto_quiet_fullscreen: true,
+            outfit_schedule: true,
+            music_headphones: true,
+            desktop_lyrics: true,
+            drop_to_chat: true,
+            agent_link_enabled: true,
+            hotkey_quick_chat: "CommandOrControl+E".to_string(),
+            hotkey_look_screen: "CommandOrControl+Shift+E".to_string(),
+            quick_chat_layout: "beside-pet".to_string(),
+            quick_chat_voice: true,
+            chat_provider: "auto".to_string(),
+            chat_api_base: String::new(),
+            chat_api_key: String::new(),
+            chat_model: String::new(),
+            bg_enabled: true,
+            agy_bg_overlay: true,
+            bg_mode: "all".to_string(),
+            bg_fixed: "bg-1.png".to_string(),
+            bg_subset: Vec::new(),
+            bg_opacity: 0.36,
+            bg_blur: 1.5,
+            bg_interval_secs: 300,
         }
     }
 }
@@ -282,6 +366,41 @@ impl ShellSettings {
         if !SETTINGS_THEMES.contains(&self.settings_theme.as_str()) {
             self.settings_theme = "dark".to_string();
         }
+        self.pet_opacity = if self.pet_opacity.is_finite() {
+            self.pet_opacity.clamp(0.15, 1.0)
+        } else {
+            1.0
+        };
+        self.pet_scale = if self.pet_scale.is_finite() {
+            self.pet_scale.clamp(0.65, 1.35)
+        } else {
+            1.0
+        };
+        if !QUICK_CHAT_LAYOUTS.contains(&self.quick_chat_layout.as_str()) {
+            self.quick_chat_layout = "beside-pet".to_string();
+        }
+        if !CHAT_PROVIDERS.contains(&self.chat_provider.as_str()) {
+            self.chat_provider = "auto".to_string();
+        }
+        if !matches!(self.bg_mode.as_str(), "all" | "subset" | "fixed") {
+            self.bg_mode = "all".to_string();
+        }
+        self.bg_opacity = if self.bg_opacity.is_finite() {
+            self.bg_opacity.clamp(0.08, 0.75)
+        } else {
+            0.36
+        };
+        self.bg_blur = if self.bg_blur.is_finite() {
+            self.bg_blur.clamp(0.0, 12.0)
+        } else {
+            1.5
+        };
+        self.bg_interval_secs = self.bg_interval_secs.min(3600);
+        self.hotkey_quick_chat = self.hotkey_quick_chat.trim().to_string();
+        self.hotkey_look_screen = self.hotkey_look_screen.trim().to_string();
+        self.chat_api_base = self.chat_api_base.trim().to_string();
+        self.chat_api_key = self.chat_api_key.trim().to_string();
+        self.chat_model = self.chat_model.trim().to_string();
         self.agy_proxy_port = self.agy_proxy_port.trim().to_string();
         self.feeds.retain(|f| !f.url.trim().is_empty());
         self

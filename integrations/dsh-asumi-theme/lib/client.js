@@ -34,7 +34,7 @@ window.__ModuleLoader__.load({
           widgetX: typeof p.widgetX === 'number' ? p.widgetX : null,
           widgetY: typeof p.widgetY === 'number' ? p.widgetY : null,
           syncMood: p.syncMood !== false,
-          intensity: typeof p.intensity === 'number' ? Math.max(0.2, Math.min(1, p.intensity)) : 0.78
+          intensity: typeof p.intensity === 'number' ? Math.max(0.2, Math.min(1.6, p.intensity)) : 0.78
         }
       } catch {
         return {
@@ -61,23 +61,38 @@ window.__ModuleLoader__.load({
 
     const ASUMI_TOKENS = {
       '--dsw-alias-bg-base': {
-        light: 'rgba(244, 248, 255, 0.74)',
-        dark: 'rgba(13, 18, 34, 0.72)'
+        light: 'rgba(246, 249, 255, 0.54)',
+        dark: 'rgba(11, 15, 28, 0.48)'
       },
-      '--dsw-alias-bg-layer-1': { light: '#ffffff', dark: '#151c33' },
-      '--dsw-alias-bg-layer-2': { light: '#f2f6fe', dark: '#1b2340' },
-      '--dsw-alias-bg-layer-3': { light: '#e8effc', dark: '#232d50' },
+      '--dsw-alias-bg-layer-1': {
+        light: 'rgba(255, 255, 255, 0.74)',
+        dark: 'rgba(17, 23, 42, 0.66)'
+      },
+      '--dsw-alias-bg-layer-2': {
+        light: 'rgba(242, 246, 254, 0.82)',
+        dark: 'rgba(24, 32, 58, 0.78)'
+      },
+      '--dsw-alias-bg-layer-3': {
+        light: 'rgba(232, 239, 252, 0.88)',
+        dark: 'rgba(32, 42, 74, 0.86)'
+      },
       '--dsw-alias-bg-overlay': { light: '#ffffff', dark: '#1c2442' },
-      '--dsw-alias-bg-module-platform': { light: '#eef3fc', dark: '#18203a' },
+      '--dsw-alias-bg-module-platform': {
+        light: 'rgba(238, 243, 252, 0.78)',
+        dark: 'rgba(20, 28, 52, 0.72)'
+      },
       '--dsw-alias-bg-multi-select': { light: '#eef3fc', dark: '#18203a' },
-      '--dsw-alias-bg-document-preview': { light: '#edf2fb', dark: '#0f1428' },
+      '--dsw-alias-bg-document-preview': {
+        light: 'rgba(237, 242, 251, 0.88)',
+        dark: 'rgba(15, 20, 40, 0.88)'
+      },
       '--dsw-alias-bg-skeleton': {
         light: 'rgba(74, 92, 196, 0.08)',
         dark: 'rgba(138, 180, 248, 0.10)'
       },
       '--dsw-specific-sidebar-fill': {
-        light: 'rgba(226, 236, 253, 0.62)',
-        dark: 'rgba(11, 15, 29, 0.66)'
+        light: 'rgba(230, 239, 254, 0.58)',
+        dark: 'rgba(10, 14, 26, 0.56)'
       },
       '--dsw-specific-selector': { light: '#ebf1fc', dark: '#212b4c' },
       '--dsw-specific-input-major': {
@@ -267,34 +282,44 @@ html[data-theme="dark"] .asumi-theme-backdrop {
   100% { transform: translate3d(-1%, 2.5%, 0) scale(1.02); }
 }
 
-/* Soft luminous Asumi portrait woven into the backdrop (kept clear of bottom-right pet) */
-.asumi-theme-portrait {
+/* Full-bleed cross-fading Asumi CG wallpaper layers (synced with Asumi Settings) */
+.asumi-theme-bg-wrap {
   position: absolute;
-  right: 9%;
-  bottom: -2%;
-  height: min(68vh, 520px);
-  width: auto;
-  opacity: 0.17;
+  inset: -12px;
   pointer-events: none;
   user-select: none;
-  -webkit-mask-image: linear-gradient(to top, transparent 0%, rgba(0,0,0,0.85) 20%, #000 72%, transparent 100%);
-  mask-image: linear-gradient(to top, transparent 0%, rgba(0,0,0,0.85) 20%, #000 72%, transparent 100%);
-  filter: drop-shadow(0 0 28px rgba(138, 180, 248, 0.28));
-  animation: asumi-portrait-float 6.4s ease-in-out infinite;
+  transition: opacity 0.35s ease, filter 0.35s ease;
 }
 
-body[data-ds-dark-theme] .asumi-theme-portrait,
-html[data-theme="dark"] .asumi-theme-portrait {
-  opacity: 0.20;
+.asumi-theme-bg-layer {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center 22%;
+  background-repeat: no-repeat;
+  opacity: 0;
+  transition: opacity 0.85s ease;
+  will-change: opacity;
 }
 
-.asumi-theme-backdrop[data-portrait="off"] .asumi-theme-portrait {
+.asumi-theme-bg-layer.active {
+  opacity: 1;
+}
+
+.asumi-theme-bg-veil {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 95% 85% at 55% 40%, transparent 10%, rgba(244, 248, 255, 0.32) 100%);
+  pointer-events: none;
+}
+
+body[data-ds-dark-theme] .asumi-theme-bg-veil,
+html[data-theme="dark"] .asumi-theme-bg-veil {
+  background: radial-gradient(ellipse 95% 85% at 55% 40%, rgba(8, 12, 24, 0.10) 0%, rgba(8, 12, 24, 0.44) 100%);
+}
+
+.asumi-theme-backdrop[data-portrait="off"] .asumi-theme-bg-wrap {
   display: none;
-}
-
-@keyframes asumi-portrait-float {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-6px); }
 }
 
 .asumi-theme-snow {
@@ -626,20 +651,117 @@ html[data-theme="dark"] .asumi-theme-portrait {
       const aurora = document.createElement('div')
       aurora.className = 'asumi-theme-aurora'
 
-      const portrait = document.createElement('img')
-      portrait.className = 'asumi-theme-portrait'
-      portrait.alt = ''
-      portrait.draggable = false
-      portrait.src = '/dsh-asumi/assets/asumi-mid.png'
-      portrait.addEventListener('error', () => {
-        portrait.style.display = 'none'
-      })
+      const bgWrap = document.createElement('div')
+      bgWrap.className = 'asumi-theme-bg-wrap'
+      const bgLayerA = document.createElement('div')
+      bgLayerA.className = 'asumi-theme-bg-layer'
+      const bgLayerB = document.createElement('div')
+      bgLayerB.className = 'asumi-theme-bg-layer'
+      const bgVeil = document.createElement('div')
+      bgVeil.className = 'asumi-theme-bg-veil'
+      bgWrap.append(bgLayerA, bgLayerB, bgVeil)
 
       const canvas = document.createElement('canvas')
       canvas.className = 'asumi-theme-snow'
 
-      root.append(aurora, portrait, canvas)
+      root.append(aurora, bgWrap, canvas)
       document.body.prepend(root)
+
+      let bgState = {
+        enabled: true,
+        opacity: 0.36,
+        blur: 1.5,
+        intervalSecs: 300,
+        activeId: '',
+        activeUrl: '',
+        offlineFallback: false,
+        items: []
+      }
+      let activeSlot = 'A'
+      let shownUrl = ''
+      let lastOfflineSwitch = Date.now()
+
+      function crossFadeTo(url) {
+        if (!url || url === shownUrl) return
+        const img = new Image()
+        img.onload = () => {
+          shownUrl = url
+          const nextEl = activeSlot === 'A' ? bgLayerB : bgLayerA
+          const prevEl = activeSlot === 'A' ? bgLayerA : bgLayerB
+          nextEl.style.backgroundImage = `url("${url}")`
+          nextEl.classList.add('active')
+          prevEl.classList.remove('active')
+          activeSlot = activeSlot === 'A' ? 'B' : 'A'
+        }
+        img.src = url
+      }
+
+      function pickOfflineNext() {
+        const list = bgState.items || []
+        if (list.length === 0) return
+        const pool = list.length > 1 ? list.filter((it) => it.url !== shownUrl) : list
+        const chosen = pool[Math.floor(Math.random() * pool.length)]
+        if (chosen && chosen.url) {
+          bgState.activeId = chosen.id
+          bgState.activeUrl = chosen.url
+          lastOfflineSwitch = Date.now()
+          crossFadeTo(chosen.url)
+        }
+      }
+
+      function applyBackgroundPayload(payload) {
+        if (!payload || !payload.ok) return
+        bgState = {
+          enabled: payload.enabled !== false,
+          opacity: typeof payload.opacity === 'number' ? payload.opacity : 0.36,
+          blur: typeof payload.blur === 'number' ? payload.blur : 1.5,
+          intervalSecs: typeof payload.intervalSecs === 'number' ? payload.intervalSecs : 300,
+          activeId: payload.activeId || '',
+          activeUrl: payload.activeUrl || '',
+          offlineFallback: Boolean(payload.offlineFallback),
+          items: Array.isArray(payload.items) ? payload.items : []
+        }
+        if (bgState.enabled) {
+          if (bgState.offlineFallback) {
+            if (!shownUrl) {
+              pickOfflineNext()
+            } else if (
+              bgState.intervalSecs > 0 &&
+              Date.now() - lastOfflineSwitch >= bgState.intervalSecs * 1000
+            ) {
+              pickOfflineNext()
+            }
+          } else if (bgState.activeUrl) {
+            crossFadeTo(bgState.activeUrl)
+          }
+        }
+        applyStyleState()
+      }
+
+      async function pollBackgrounds() {
+        try {
+          const res = await fetch('/dsh-asumi/backgrounds', { cache: 'no-store' })
+          if (res.ok) applyBackgroundPayload(await res.json())
+        } catch {
+          /* ignore */
+        }
+      }
+
+      async function nextBackground() {
+        try {
+          const res = await fetch('/dsh-asumi/backgrounds/next', { method: 'POST' })
+          if (res.ok) {
+            const data = await res.json()
+            if (data && data.ok) {
+              applyBackgroundPayload(data)
+              return
+            }
+          }
+        } catch {
+          /* fall back to offline random rotation */
+        }
+        pickOfflineNext()
+      }
 
       const ctx2d = canvas.getContext('2d')
       const particles = []
@@ -681,9 +803,15 @@ html[data-theme="dark"] .asumi-theme-portrait {
 
       function applyStyleState() {
         const prefs = getPrefs()
-        root.style.opacity = String(prefs.intensity)
+        root.style.opacity = '1'
         root.dataset.aurora = prefs.aurora ? 'on' : 'off'
-        root.dataset.portrait = prefs.portrait ? 'on' : 'off'
+        root.dataset.portrait = prefs.portrait && bgState.enabled ? 'on' : 'off'
+        const scaledOpacity = Math.max(
+          0.08,
+          Math.min(0.95, (bgState.opacity || 0.36) * (prefs.intensity / 0.78))
+        )
+        bgWrap.style.opacity = String(scaledOpacity)
+        bgWrap.style.filter = bgState.blur > 0 ? `blur(${bgState.blur}px)` : 'none'
         canvas.style.display = prefs.snow ? 'block' : 'none'
       }
 
@@ -732,12 +860,18 @@ html[data-theme="dark"] .asumi-theme-portrait {
       }
 
       applyStyleState()
+      void pollBackgrounds()
+      const bgPollId = window.setInterval(() => {
+        if (!document.hidden) void pollBackgrounds()
+      }, 5000)
       window.addEventListener('resize', resize)
       rafId = window.requestAnimationFrame(frame)
 
       return {
         refresh: applyStyleState,
+        nextBackground,
         dispose() {
+          window.clearInterval(bgPollId)
           if (rafId !== null) window.cancelAnimationFrame(rafId)
           window.removeEventListener('resize', resize)
           root.remove()
@@ -745,7 +879,7 @@ html[data-theme="dark"] .asumi-theme-portrait {
       }
     }
 
-    function mountCompanionUI(getPrefs, setPrefs) {
+    function mountCompanionUI(getPrefs, setPrefs, onNextBg) {
       let liveState = { ok: false, companionshipDays: 1 }
       let whisperIdx = 0
       let isThinking = false
@@ -770,11 +904,12 @@ html[data-theme="dark"] .asumi-theme-portrait {
         '</div>' +
         '<label class="asumi-panel-row"><span>飘雪结晶</span><input type="checkbox" data-pref="snow" ' + (prefs.snow ? 'checked' : '') + ' /></label>' +
         '<label class="asumi-panel-row"><span>极光氛围</span><input type="checkbox" data-pref="aurora" ' + (prefs.aurora ? 'checked' : '') + ' /></label>' +
-        '<label class="asumi-panel-row"><span>背景角色立绘</span><input type="checkbox" data-pref="portrait" ' + (prefs.portrait ? 'checked' : '') + ' /></label>' +
+        '<label class="asumi-panel-row"><span>主题背景 CG</span><input type="checkbox" data-pref="portrait" ' + (prefs.portrait ? 'checked' : '') + ' /></label>' +
         '<label class="asumi-panel-row"><span>页面 Q 版陪伴挂件</span><input type="checkbox" data-pref="widget" ' + (prefs.widget ? 'checked' : '') + ' /></label>' +
         '<label class="asumi-panel-row"><span>思考时同步桌宠表情</span><input type="checkbox" data-pref="syncMood" ' + (prefs.syncMood ? 'checked' : '') + ' /></label>' +
-        '<label class="asumi-panel-row"><span>背景浓度</span><input type="range" min="0.2" max="1" step="0.04" data-pref="intensity" value="' + prefs.intensity + '" /></label>' +
+        '<label class="asumi-panel-row"><span>背景清晰度</span><input type="range" min="0.2" max="1.6" step="0.05" data-pref="intensity" value="' + prefs.intensity + '" /></label>' +
         '<div class="asumi-panel-actions">' +
+          '<button type="button" class="asumi-panel-btn" data-action="next-bg" style="grid-column:1 / -1">换一张背景 CG</button>' +
           '<button type="button" class="asumi-panel-btn" data-action="glad">开心表情</button>' +
           '<button type="button" class="asumi-panel-btn" data-action="serious">认真模式</button>' +
           '<button type="button" class="asumi-panel-btn" data-action="ghost">透明陪伴</button>' +
@@ -936,7 +1071,9 @@ html[data-theme="dark"] .asumi-theme-portrait {
         const btn = e.target.closest('[data-action]')
         if (!btn) return
         const action = btn.dataset.action
-        if (action === 'glad' || action === 'serious') {
+        if (action === 'next-bg') {
+          if (typeof onNextBg === 'function') void onNextBg()
+        } else if (action === 'glad' || action === 'serious') {
           void sendAsumiEvent({ type: 'pet-state', state: action })
         } else if (action === 'ghost' || action === 'always') {
           void sendAsumiEvent({ type: 'pet-mode', mode: action })
@@ -1015,7 +1152,7 @@ html[data-theme="dark"] .asumi-theme-portrait {
           if (backdrop) backdrop.refresh()
         }
 
-        ctx.effect(() => mountCompanionUI(getPrefs, setPrefs))
+        ctx.effect(() => mountCompanionUI(getPrefs, setPrefs, () => backdrop && backdrop.nextBackground()))
 
         let disposed = false
         let attempts = 0

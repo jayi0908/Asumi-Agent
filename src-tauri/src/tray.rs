@@ -130,6 +130,8 @@ fn snowflake(color: u8) -> Image<'static> {
 }
 
 fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+    let quick_chat = MenuItemBuilder::with_id(menu::ITEM_QUICK_CHAT, "快速对话 (⌘E)").build(app)?;
+    let look_screen = MenuItemBuilder::with_id(menu::ITEM_LOOK_SCREEN, "让あすみ看看屏幕 (⌘⇧E)").build(app)?;
     let app_label = format!("打开 {}", crate::settings::get().dsh_app);
     let open_dsh = MenuItemBuilder::with_id(ITEM_OPEN_DSH, app_label).build(app)?;
     let force_speak = menu::force_speak_item(app)?;
@@ -138,6 +140,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .build(app)?;
     let quit = MenuItemBuilder::with_id(menu::ITEM_QUIT, "退出 Asumi").build(app)?;
 
+    let differential = menu::differential_submenu(app)?;
     let presence = menu::presence_submenu(app)?;
     let appearance = menu::appearance_submenu(app)?;
     let refresh_sprite = menu::refresh_sprite_item(app)?;
@@ -146,12 +149,16 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let focus_menu = menu::focus_submenu(app)?;
 
     MenuBuilder::new(app)
+        .item(&quick_chat)
+        .item(&look_screen)
+        .item(&PredefinedMenuItem::separator(app)?)
         .item(&open_dsh)
         .item(&force_speak)
         .item(&PredefinedMenuItem::separator(app)?)
+        .item(&differential)
+        .item(&refresh_sprite)
         .item(&presence)
         .item(&appearance)
-        .item(&refresh_sprite)
         .item(&controls)
         .item(&audio_menu)
         .item(&focus_menu)

@@ -66,6 +66,7 @@ embarrassed 窘迫、cry 急哭、disgust 嫌弃、excited 兴奋";
 
 static BOUND_PORT: AtomicU16 = AtomicU16::new(DEFAULT_PORT);
 static SCREENSHOT_SEQ: AtomicU64 = AtomicU64::new(0);
+static LAST_AGENT_VOICE_TS: AtomicU64 = AtomicU64::new(0);
 
 /// Resolve the port to listen on: `ASUMI_MCP_PORT` env var overrides settings.
 pub fn configured_port() -> u16 {
@@ -176,6 +177,7 @@ fn handle_connection(app: AppHandle, stream: TcpStream) {
                 "forceSpeak": current.force_speak,
                 "presence": current.presence,
                 "companionshipDays": companion::companionship_days(),
+                "nowPlaying": music::brief_now_playing_hint(),
             }))
             .unwrap_or_else(|_| b"{}".to_vec());
             write_response(
@@ -186,6 +188,62 @@ fn handle_connection(app: AppHandle, stream: TcpStream) {
                 "application/json",
                 &body,
             );
+        }
+        ("GET", "/backgrounds") => {
+            let body = serde_json::to_vec(&crate::backgrounds::snapshot(&app))
+                .unwrap_or_else(|_| b"{}".to_vec());
+            write_response(
+                &mut writer,
+                200,
+                "OK",
+                &[
+                    ("Access-Control-Allow-Origin", "*"),
+                    ("Cache-Control", "no-store"),
+                ],
+                "application/json",
+                &body,
+            );
+        }
+        ("POST", "/backgrounds/next") => {
+            let body = serde_json::to_vec(&crate::backgrounds::next(&app))
+                .unwrap_or_else(|_| b"{}".to_vec());
+            write_response(
+                &mut writer,
+                200,
+                "OK",
+                &[
+                    ("Access-Control-Allow-Origin", "*"),
+                    ("Cache-Control", "no-store"),
+                ],
+                "application/json",
+                &body,
+            );
+        }
+        ("GET", p) if p.starts_with("/backgrounds/file/") => {
+            let raw_id = p.trim_start_matches("/backgrounds/file/");
+            let decoded = decode_uri_component(raw_id);
+            if let Some((mime, bytes)) = crate::backgrounds::read_image_bytes(&app, &decoded) {
+                write_response(
+                    &mut writer,
+                    200,
+                    "OK",
+                    &[
+                        ("Access-Control-Allow-Origin", "*"),
+                        ("Cache-Control", "public, max-age=3600"),
+                    ],
+                    mime,
+                    &bytes,
+                );
+            } else {
+                write_response(
+                    &mut writer,
+                    404,
+                    "Not Found",
+                    &[("Access-Control-Allow-Origin", "*")],
+                    "application/json",
+                    b"{\"error\":\"background not found\"}",
+                );
+            }
         }
         ("POST", "/event") => handle_event_post(&app, &req.body, &mut writer),
         _ => {
@@ -367,6 +425,26 @@ fn handle_mcp_post(app: &AppHandle, body: &[u8], writer: &mut TcpStream) {
     }
 }
 
+fn decode_uri_component(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex, 16) {
+                    out.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| input.to_string())
+}
+
 fn dispatch_jsonrpc(app: &AppHandle, message: &Value) -> Option<Value> {
     let method = message.get("method").and_then(|v| v.as_str()).unwrap_or("");
     let id = message.get("id").cloned();
@@ -495,6 +573,17 @@ fn handle_event_post(app: &AppHandle, body: &[u8], writer: &mut TcpStream) {
                     eprintln!("[asumi] event audio failed: {error}");
                 }
             }
+        }
+        "agent-event" => {
+            handle_agent_event(app, &message);
+        }
+        "appearance" => {
+            let outfit = message.get("outfit").and_then(|v| v.as_str());
+            let group = message.get("group").and_then(|v| v.as_str());
+            let action = message.get("action").and_then(|v| v.as_str());
+            let emotion = message.get("emotion").and_then(|v| v.as_str());
+            let blush = message.get("blush").and_then(|v| v.as_bool());
+            pet::set_differential(app, outfit, group, action, emotion, blush);
         }
         _ => {
             write_response(
@@ -788,6 +877,39 @@ fn tool_definitions() -> Value {
                 },
                 "required": ["track", "note"]
             }
+        },
+        {
+            "name": "asumi_appearance",
+            "description": "切换あすみ桌宠的服装、姿态、表情或脸红差分。服装支持 uniform（千玉学园校服）、headphone（校服·猫耳耳机）、casual（连帽私服）、hoodie（猫耳兜帽私服）、auto（恢复时段自动换装）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "outfit": {
+                        "type": "string",
+                        "enum": ["uniform", "headphone", "casual", "hoodie", "auto"],
+                        "description": "（可选）目标服装"
+                    },
+                    "group": {
+                        "type": "string",
+                        "enum": ["a", "b"],
+                        "description": "（可选）姿态组：a 正面 / b 侧身"
+                    },
+                    "action": {
+                        "type": "string",
+                        "enum": ["action1", "action2"],
+                        "description": "（可选）手势动作"
+                    },
+                    "emotion": {
+                        "type": "string",
+                        "enum": EMOTIONS,
+                        "description": format!("（可选）表情差分：{EMOTION_LABELS}")
+                    },
+                    "blush": {
+                        "type": "boolean",
+                        "description": "（可选）是否叠加脸红差分"
+                    }
+                }
+            }
         }
     ])
 }
@@ -812,6 +934,7 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value) -> Value {
         "asumi_music" => tool_music(app),
         "asumi_music_analyze" => tool_music_analyze(app, args),
         "asumi_music_note" => tool_music_note(app, args),
+        "asumi_appearance" => tool_appearance(app, args),
         other => json!({
             "isError": true,
             "content": [{ "type": "text", "text": format!("未知工具：{other}") }]
@@ -1100,6 +1223,179 @@ pub(crate) fn run_osascript(script: &str, timeout: std::time::Duration) -> Resul
             Err(e) => return Err(format!("等待 osascript 失败：{e}")),
         }
     }
+}
+
+/// Return the frontmost macOS app & window title as a concise string (shared with Quick Chat).
+#[cfg(target_os = "macos")]
+pub fn frontmost_context() -> Option<String> {
+    let script = r#"tell application "System Events"
+        set frontApp to first application process whose frontmost is true
+        set appName to name of frontApp
+        set winTitle to ""
+        try
+            set winTitle to name of front window of frontApp
+        end try
+        return appName & " || " & winTitle
+    end tell"#;
+    let text = run_osascript(script, std::time::Duration::from_secs(2)).ok()?;
+    let (app_name, win_title) = text.split_once(" || ").unwrap_or((text.as_str(), ""));
+    let app_name = app_name.trim();
+    let win_title = win_title.trim();
+    if app_name.is_empty() {
+        return None;
+    }
+    if win_title.is_empty() {
+        Some(app_name.to_string())
+    } else {
+        Some(format!("{app_name} · {win_title}"))
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn frontmost_context() -> Option<String> {
+    None
+}
+
+fn friendly_tool_label(tool: &str) -> String {
+    let lower = tool.trim().to_ascii_lowercase();
+    if lower.contains("bash") || lower.contains("shell") || lower.contains("command") || lower.contains("terminal") {
+        "正在执行终端命令".to_string()
+    } else if lower.contains("read") || lower.contains("grep") || lower.contains("glob") || lower.contains("search") {
+        "正在查阅代码与资料".to_string()
+    } else if lower.contains("edit") || lower.contains("write") || lower.contains("patch") {
+        "正在编写与修改文件".to_string()
+    } else if lower.contains("web") || lower.contains("fetch") || lower.contains("browser") {
+        "正在检索网页信息".to_string()
+    } else if lower.is_empty() {
+        "正在处理任务".to_string()
+    } else {
+        format!("正在使用 {tool}")
+    }
+}
+
+fn can_emit_agent_voice() -> bool {
+    if companion::is_quiet() || tts::is_speaking() {
+        return false;
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let prev = LAST_AGENT_VOICE_TS.load(Ordering::Relaxed);
+    if now.saturating_sub(prev) < 22 {
+        return false;
+    }
+    LAST_AGENT_VOICE_TS.store(now, Ordering::Relaxed);
+    true
+}
+
+fn handle_agent_event(app: &AppHandle, message: &Value) {
+    if !settings::get().agent_link_enabled {
+        return;
+    }
+    let state = message.get("state").and_then(|v| v.as_str()).unwrap_or("idle");
+    let tool = message.get("tool").and_then(|v| v.as_str()).unwrap_or("");
+    let turn_ms = message
+        .get("turnDurationMs")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+
+    match state {
+        "thinking" => {
+            if !tts::is_speaking() {
+                pet::set_emotion(app, "serious");
+            }
+            pet::set_agent_status(app, &json!({ "text": "💭 正在思考中…", "tone": "info" }));
+        }
+        "working" => {
+            if !tts::is_speaking() {
+                pet::set_emotion(app, "serious");
+            }
+            let label = friendly_tool_label(tool);
+            pet::set_agent_status(app, &json!({ "text": format!("🔧 {label}…"), "tone": "info" }));
+        }
+        "waiting_approval" => {
+            pet::set_emotion(app, "surprised");
+            pet::set_agent_status(
+                app,
+                &json!({ "text": "🙋 等待先輩审批权限", "tone": "warn" }),
+            );
+            if can_emit_agent_voice() {
+                let handle = app.clone();
+                let line = (
+                    "あの、先輩……確認が必要な操作がありますよ。".to_string(),
+                    "那个，先輩……工作台这里有需要您审批的操作哦。".to_string(),
+                    "surprised".to_string(),
+                );
+                std::thread::spawn(move || tts::say(&handle, &[line]));
+            }
+        }
+        "waiting_question" => {
+            pet::set_emotion(app, "doubt");
+            pet::set_agent_status(
+                app,
+                &json!({ "text": "💬 有问题请先輩确认", "tone": "warn" }),
+            );
+            if can_emit_agent_voice() {
+                let handle = app.clone();
+                let line = (
+                    "先輩、ちょっと確認したいことがあります……".to_string(),
+                    "先輩，工作台这里有个问题想请您确认一下……".to_string(),
+                    "doubt".to_string(),
+                );
+                std::thread::spawn(move || tts::say(&handle, &[line]));
+            }
+        }
+        "error" => {
+            pet::set_emotion(app, "helpless");
+            pet::set_agent_status(
+                app,
+                &json!({ "text": "⚠️ 任务似乎遇到了报错", "tone": "err", "ttlMs": 6000 }),
+            );
+            if can_emit_agent_voice() {
+                let handle = app.clone();
+                let line = (
+                    "うう……すみません先輩、エラーが出ちゃいました……".to_string(),
+                    "呜……抱歉先輩，工作台那边好像遇到报错了……".to_string(),
+                    "helpless".to_string(),
+                );
+                std::thread::spawn(move || tts::say(&handle, &[line]));
+            }
+        }
+        "completed" => {
+            pet::set_agent_status(
+                app,
+                &json!({ "text": "✨ 任务完成啦", "tone": "info", "ttlMs": 3200 }),
+            );
+            if turn_ms >= 20_000 && can_emit_agent_voice() {
+                let handle = app.clone();
+                let line = (
+                    "先輩、お待たせしました！作業が終わりましたよ。".to_string(),
+                    "先輩久等啦！后台的任务已经完成了哦。".to_string(),
+                    "glad".to_string(),
+                );
+                std::thread::spawn(move || tts::say(&handle, &[line]));
+            } else if !tts::is_speaking() {
+                pet::set_emotion(app, "relieved");
+            }
+        }
+        _ => {
+            pet::set_agent_status(app, &json!({ "text": "" }));
+            if !tts::is_speaking() {
+                pet::set_emotion(app, "default");
+            }
+        }
+    }
+}
+
+fn tool_appearance(app: &AppHandle, args: &Value) -> Value {
+    let outfit = args.get("outfit").and_then(|v| v.as_str());
+    let group = args.get("group").and_then(|v| v.as_str());
+    let action = args.get("action").and_then(|v| v.as_str());
+    let emotion = args.get("emotion").and_then(|v| v.as_str());
+    let blush = args.get("blush").and_then(|v| v.as_bool());
+    pet::set_differential(app, outfit, group, action, emotion, blush);
+    text_result("已切换あすみ的外观差分。", false)
 }
 
 #[cfg(target_os = "macos")]

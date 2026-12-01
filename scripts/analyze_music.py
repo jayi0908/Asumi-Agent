@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
+import html
 import io
 import json
 import os
@@ -21,6 +23,7 @@ import shutil
 import subprocess
 import time
 import unicodedata
+import urllib.error
 import urllib.parse
 import urllib.request
 import warnings
@@ -30,6 +33,11 @@ from typing import Any
 warnings.filterwarnings("ignore")
 
 LRCLIB_USER_AGENT = "Asumi-Agent/0.1 (companion-music)"
+BROWSER_UA = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+)
+LYRICS_CACHE_VERSION = 3
 SAMPLE_RATE = 22050
 MAX_ANALYZE_SECS = 240
 
@@ -157,56 +165,577 @@ def build_lyrics_excerpt(lines: list[str], limit: int = 26) -> str:
     return "\n".join(head + [f"……（中间省略 {len(cleaned) - limit} 行）……"] + tail)
 
 
-def fetch_lrclib(
-    title: str,
-    artist: str,
-    album: str = "",
-    position: float | None = None,
-    embedded_lyrics: str = "",
-) -> dict[str, Any]:
-    title = unicodedata.normalize("NFC", title or "").strip()
-    artist = unicodedata.normalize("NFC", artist or "").strip()
-    album = unicodedata.normalize("NFC", album or "").strip()
+_LRC_TIME_RE = re.compile(r"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]")
+_LRC_OFFSET_RE = re.compile(r"\[offset:\s*([+-]?\d+)\s*\]", re.IGNORECASE)
+_LRC_INLINE_TIMING_RE = re.compile(r"<(?:\d+,\d+|\d{1,2}:\d{2}(?:[.:]\d{1,3})?)>")
+_LRCX_META_LINE_RE = re.compile(r"\[(?:tt|tr|tl|romaji|furigana|kana|bg)(?::[^\]]*)?\]", re.IGNORECASE)
+_LRC_CREDIT_RE = re.compile(
+    r"^(?:作词|作曲|编曲|填词|原唱|翻唱|制作人|音乐制作|制作|监制|出品人|出品|录音|混音|母带|和声|"
+    r"吉他|贝斯|鼓|键盘|企划|统筹|视觉|封面|视频|推广|发行|鸣谢|[^\s:：]{1,4}实录|词|曲|OP|SP)\s*[:：]",
+    re.IGNORECASE,
+)
+_INSTRUMENTAL_PATTERNS = (
+    "纯音乐，请欣赏",
+    "纯音乐,请欣赏",
+    "没有填词的纯音乐",
+    "此歌曲为没有填词",
+    "该歌曲为纯音乐",
+    "暂无歌词",
+    "无歌词",
+    "instrumental",
+    "no lyrics",
+)
+_ARTIST_SEP_RE = re.compile(r"\s*(?:[、/／&×,，;；\-]|\bfeat\b\.?|\bft\b\.?)\s*", re.IGNORECASE)
+_UNKNOWN_ARTISTS = frozenset({"unknown", "unknown artist", "未知艺人", "未知歌手", "群星", "various artists", "va"})
+_TRACK_NUM_PREFIX_RE = re.compile(r"^(?:\d{1,2}[._\-\s]+|track\s*\d{1,2}\s*[-._]?\s*)", re.IGNORECASE)
+_AUDIO_EXT_RE = re.compile(r"\.(?:mp3|flac|wav|m4a|aac|ogg|ape|alac)$", re.IGNORECASE)
+_NOISE_TAG_RE = re.compile(
+    r"(?:[\[\(【（]\s*(?:320k|128k|flac|hi-?res|无损|高清|超清|4k|8k|1080p|official\s*(?:mv|video|audio)|"
+    r"官方(?:mv|版|音频)?|完整版|歌词版|中字|双语|动态歌词)\s*[\]\)】）])|"
+    r"(?:[\s_\-–—|·]*(?:哔哩哔哩(?:_bilibili)?|bilibili(?:\.com)?|youtube(?:\s+music)?|网易云音乐|qq音乐|酷狗音乐)\s*$)",
+    re.IGNORECASE,
+)
+_COMPACT_RE = re.compile(r"[\s\-–—|·_/、,，;；:：'\"“”‘’（）()【】\[\]「」『』《》.!?！？]+")
 
-    item: dict[str, Any] | None = None
-    source = "none"
-    if title and artist:
-        params: dict[str, str] = {"track_name": title, "artist_name": artist}
-        if album:
-            params["album_name"] = album
+
+def _compact(text: str) -> str:
+    return _COMPACT_RE.sub("", unicodedata.normalize("NFC", str(text or "")).lower())
+
+
+def _has_kana(text: str) -> bool:
+    return any("\u3040" <= ch <= "\u30ff" for ch in text)
+
+
+def _name_matches(candidate: str, wanted: str) -> bool:
+    a = re.sub(r"\s+", "", unicodedata.normalize("NFC", str(candidate or "")).lower())
+    b = re.sub(r"\s+", "", unicodedata.normalize("NFC", str(wanted or "")).lower())
+    if not a or not b:
+        return False
+    if a in b or b in a:
+        return True
+    parts_a = [re.sub(r"\s+", "", p) for p in _ARTIST_SEP_RE.split(str(candidate or "").lower()) if p.strip()]
+    parts_b = [re.sub(r"\s+", "", p) for p in _ARTIST_SEP_RE.split(str(wanted or "").lower()) if p.strip()]
+    return any(pa == pb or (len(pa) >= 2 and len(pb) >= 2 and (pa in pb or pb in pa)) for pa in parts_a for pb in parts_b)
+
+
+def clean_music_query(title: str, artist: str) -> tuple[str, str, list[tuple[str, str]]]:
+    """Clean dirty imported MP3 titles/artists and generate ordered `(title, artist)` search pairs."""
+    raw_title = unicodedata.normalize("NFC", title or "").strip()
+    raw_artist = unicodedata.normalize("NFC", artist or "").strip()
+    if raw_artist.lower() in _UNKNOWN_ARTISTS:
+        raw_artist = ""
+
+    cleaned = _AUDIO_EXT_RE.sub("", raw_title).strip()
+    cleaned = _TRACK_NUM_PREFIX_RE.sub("", cleaned).strip()
+    cleaned = _NOISE_TAG_RE.sub("", cleaned).strip()
+    if len(_compact(cleaned)) < 2:
+        cleaned = raw_title
+
+    pairs: list[tuple[str, str]] = []
+
+    def add_pair(t: str, a: str) -> None:
+        t, a = t.strip(), a.strip()
+        if not t:
+            return
+        if (t, a) not in pairs:
+            pairs.append((t, a))
+
+    add_pair(cleaned, raw_artist)
+    if cleaned != raw_title:
+        add_pair(raw_title, raw_artist)
+
+    # Imported MP3s often stuff "Artist - Title" or "Title - Artist" into Title with empty Artist.
+    if not raw_artist:
+        m = re.split(r"\s+[-–—]\s+", cleaned, maxsplit=1)
+        if len(m) == 2 and len(_compact(m[0])) >= 2 and len(_compact(m[1])) >= 2:
+            add_pair(m[0], m[1])
+            add_pair(m[1], m[0])
+        m2 = re.match(r"^[【\[]([^】\]]+)[】\]]\s*(.+)$", cleaned)
+        if m2 and len(_compact(m2.group(2))) >= 2:
+            add_pair(m2.group(2), m2.group(1))
+            add_pair(m2.group(2), "")
+
+    # Strip parenthetical suffixes like "(英文版)" or "(Cover)" as a broader fallback.
+    no_paren = re.sub(r"\s*[\(（][^\)）]{1,30}[\)）]\s*$", "", cleaned).strip()
+    if no_paren and no_paren != cleaned and len(_compact(no_paren)) >= 2:
+        add_pair(no_paren, raw_artist)
+
+    return cleaned, raw_artist, pairs
+
+
+def sanitize_and_parse_lrc(raw_text: str) -> tuple[list[tuple[float, str]], str, bool]:
+    """Parse `.lrc` / `.lrcx`, strip credits & translation/karaoke tags, detect instrumentals,
+    and return `(parsed_lines, canonical_lrc, is_instrumental)`."""
+    if not raw_text:
+        return [], "", False
+    text = html.unescape(raw_text).replace("\r\n", "\n").replace("\r", "\n")
+
+    offset_sec = 0.0
+    m_off = _LRC_OFFSET_RE.search(text)
+    if m_off:
         try:
-            url = f"https://lrclib.net/api/get?{urllib.parse.urlencode(params)}"
-            candidate = http_get_json(url)
-            if isinstance(candidate, dict) and (candidate.get("syncedLyrics") or candidate.get("plainLyrics")):
-                item = candidate
-                source = "lrclib"
+            offset_sec = int(m_off.group(1)) / 1000.0
         except Exception:
-            item = None
+            offset_sec = 0.0
 
-        if item is None:
+    rows: list[tuple[float, str]] = []
+    seen_ts: set[int] = set()
+    for line in text.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        if _LRCX_META_LINE_RE.search(s):
+            continue
+        stamps = list(_LRC_TIME_RE.finditer(s))
+        if not stamps:
+            continue
+        body = s[stamps[-1].end():].strip()
+        body = _LRC_INLINE_TIMING_RE.sub("", body).strip()
+        if body and _LRC_CREDIT_RE.match(body):
+            continue
+        for st in stamps:
+            mm = int(st.group(1))
+            ss = int(st.group(2))
+            frac = st.group(3)
+            # LyricsKit (灵动歌词 / LyricsX): delayedPosition = position + offset_ms / 1000.0,
+            # so a line stamped at raw_sec triggers at position = raw_sec - offset_sec.
+            sec = mm * 60 + ss + (int(frac) / (10 ** len(frac)) if frac else 0.0) - offset_sec
+            sec = max(0.0, sec)
+            # In bilingual `.lrcx`, a second line at the exact same millisecond is often a translation.
+            ts_ms = int(round(sec * 1000))
+            if ts_ms in seen_ts and body:
+                continue
+            seen_ts.add(ts_ms)
+            rows.append((sec, body))
+
+    rows.sort(key=lambda item: item[0])
+    non_empty = [t.lower() for _, t in rows if t]
+    if non_empty and len(non_empty) <= 3 and all(any(p in t for p in _INSTRUMENTAL_PATTERNS) for t in non_empty):
+        return [], "", True
+
+    canonical_lines = []
+    for sec, body in rows:
+        mins = int(sec // 60)
+        rem = sec - mins * 60
+        canonical_lines.append(f"[{mins:02d}:{rem:05.2f}] {body}".rstrip())
+    return rows, "\n".join(canonical_lines), False
+
+
+def find_local_lrc_file(
+    raw_title: str,
+    raw_artist: str,
+    cleaned_title: str = "",
+    cleaned_artist: str = "",
+    track_path: str = "",
+) -> tuple[str, str, str, int]:
+    """Check sidecar `.lrcx`/`.lrc` next to the audio file, plus 灵动歌词 (App Group) & LyricsX folders.
+    Returns `(raw_content, source_label, matched_file_path, matched_mtime_ns)`."""
+    if track_path:
+        p = Path(track_path)
+        for ext in (".lrcx", ".lrc"):
+            sidecar = p.with_suffix(ext)
+            if sidecar.is_file():
+                try:
+                    mtime_ns = sidecar.stat().st_mtime_ns
+                    return sidecar.read_text(encoding="utf-8", errors="ignore"), "local-sidecar", str(sidecar), mtime_ns
+                except Exception:
+                    pass
+
+    rt = unicodedata.normalize("NFC", raw_title or "").strip()
+    ra = unicodedata.normalize("NFC", raw_artist or "").strip()
+    ct_raw = unicodedata.normalize("NFC", cleaned_title or rt).strip()
+    ca_raw = unicodedata.normalize("NFC", cleaned_artist or ra).strip()
+    c_title = _compact(ct_raw) or _compact(rt)
+    c_artist = _compact(ca_raw) or _compact(ra)
+    if len(c_title) < 2:
+        return "", "", "", 0
+
+    # Build exact 灵动歌词 filename stems: `<Title> - <Artist>` (including `<Title> - ` when artist is empty,
+    # and `/` -> `:` POSIX filename escaping used by macOS / Dynamic Lyrics).
+    exact_stems: set[str] = set()
+    for t_cand, a_cand in ((rt, ra), (ct_raw, ca_raw)):
+        if not t_cand:
+            continue
+        t_colon = t_cand.replace("/", ":")
+        a_colon = a_cand.replace("/", ":")
+        exact_stems.add(f"{t_cand} - {a_cand}".lower())
+        exact_stems.add(f"{t_colon} - {a_colon}".lower())
+        if not a_cand:
+            exact_stems.add(t_cand.lower())
+            exact_stems.add(t_colon.lower())
+
+    home = Path.home()
+    dirs = [
+        (home / "Library/Group Containers/NAC5X5LCW4.com.bing.lyrics/lyrics", "dynamic-lyrics", 30),
+        (home / "Library/Group Containers/NAC5X5LCW4.com.bing.lyrics/Documents", "dynamic-lyrics-doc", 20),
+        (home / "Library/Containers/com.bing.lyrics/Data/Documents", "dynamic-lyrics-sandbox", 10),
+        (home / "Music/LyricsX", "lyricsx-local", 5),
+    ]
+    best_rank = (-1, -1)
+    best_content = ""
+    best_src = ""
+    best_path = ""
+    best_mtime = 0
+
+    for d, src_label, dir_bonus in dirs:
+        if not d.is_dir():
+            continue
+        try:
+            entries = list(d.iterdir())
+        except OSError:
+            continue
+        for f in entries:
+            if f.suffix.lower() not in (".lrcx", ".lrc") or not f.is_file():
+                continue
+            stem_nfc = unicodedata.normalize("NFC", f.stem)
+            stem_lower = stem_nfc.lower()
+
+            score = 0
+            if stem_lower in exact_stems:
+                score = 220 + dir_bonus
+            else:
+                parts = stem_nfc.split(" - ", 1)
+                f_title = parts[0].strip()
+                f_artist = parts[1].strip() if len(parts) == 2 else ""
+                c_ft = _compact(f_title)
+                if not c_ft:
+                    continue
+                if c_ft == c_title or c_ft == _compact(rt):
+                    if c_artist:
+                        if f_artist and _name_matches(f_artist.replace(":", "/"), ra or ca_raw):
+                            score = 180 + dir_bonus
+                        elif not f_artist:
+                            score = 140 + dir_bonus
+                        else:
+                            # Different artist with same title — skip so we don't pick a wrong cover.
+                            continue
+                    else:
+                        score = 175 + dir_bonus if not f_artist else 150 + dir_bonus
+                elif not f_artist and c_title in c_ft and len(c_title) >= 3:
+                    score = 100 + dir_bonus
+                else:
+                    continue
+
             try:
-                q = urllib.parse.urlencode({"q": f"{title} {artist}"})
-                results = http_get_json(f"https://lrclib.net/api/search?{q}")
-                if isinstance(results, list):
-                    for cand in results:
-                        if isinstance(cand, dict) and (cand.get("syncedLyrics") or cand.get("plainLyrics")):
-                            item = cand
-                            source = "lrclib-search"
-                            break
+                mtime_ns = f.stat().st_mtime_ns
+            except OSError:
+                mtime_ns = 0
+            rank = (score, mtime_ns)
+            if rank > best_rank:
+                try:
+                    content = f.read_text(encoding="utf-8", errors="ignore")
+                except Exception:
+                    continue
+                best_rank = rank
+                best_content = content
+                best_src = src_label
+                best_path = str(f)
+                best_mtime = mtime_ns
+
+    return best_content, best_src, best_path, best_mtime
+
+
+def lyric_http_get_json(url: str, *, referer: str | None = None, deadline: float | None = None) -> Any:
+    """Direct-first HTTP JSON GET with one system-proxy fallback (avoids VPN stalls on CN lyric APIs)."""
+    headers = {"User-Agent": BROWSER_UA}
+    if referer:
+        headers["Referer"] = referer
+    req = urllib.request.Request(url, headers=headers)
+    now = time.monotonic()
+    if deadline is None:
+        deadline = now + 5.5
+    timeout = max(0.5, min(4.5, deadline - now))
+    raw_bytes: bytes | None = None
+    direct_err: Exception | None = None
+    try:
+        direct_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with direct_opener.open(req, timeout=timeout) as resp:
+            raw_bytes = resp.read()
+    except Exception as exc:
+        direct_err = exc
+
+    if direct_err is not None:
+        status = getattr(direct_err, "code", None)
+        if status in (401, 403, 404, 429, 503):
+            return None
+        left = deadline - time.monotonic()
+        if left < 0.5:
+            return None
+        try:
+            with urllib.request.urlopen(req, timeout=min(4.0, left)) as resp:
+                raw_bytes = resp.read()
+        except Exception:
+            return None
+
+    if not raw_bytes:
+        return None
+    text = raw_bytes.decode("utf-8", "replace").strip()
+    if not text.startswith(("{", "[")):
+        s_idx, e_idx = text.find("("), text.rfind(")")
+        if s_idx != -1 and e_idx > s_idx:
+            text = text[s_idx + 1:e_idx]
+    try:
+        return json.loads(text)
+    except Exception:
+        return None
+
+
+def _score_candidate(
+    cand_title: str,
+    cand_artist: str,
+    cand_dur: float | None,
+    want_title: str,
+    want_artist: str,
+    want_dur: float | None,
+) -> float:
+    ct, wt = _compact(cand_title), _compact(want_title)
+    score = 0.0
+    if ct and wt:
+        if ct == wt:
+            score += 45.0
+        elif wt in ct or ct in wt:
+            score += 28.0
+        else:
+            score -= 10.0
+    if want_artist:
+        if _name_matches(cand_artist, want_artist):
+            score += 35.0
+        else:
+            score -= 22.0
+    if want_dur and want_dur > 0 and cand_dur and cand_dur > 0:
+        diff = abs(cand_dur - want_dur)
+        if diff <= 4.0:
+            score += 25.0
+        elif diff <= 12.0:
+            score += 12.0
+        elif diff > 25.0:
+            score -= 20.0
+    return score
+
+
+def _fetch_provider_lrclib(
+    pairs: list[tuple[str, str]], album: str, duration: float | None, deadline: float
+) -> tuple[str, str, float, bool] | None:
+    title, artist = pairs[0]
+    dur_val = float(duration) if duration is not None and duration > 0 else None
+    item: dict[str, Any] | None = None
+
+    if title and artist:
+        base_params: dict[str, str] = {"track_name": title, "artist_name": artist}
+        if dur_val is not None:
+            base_params["duration"] = str(int(round(dur_val)))
+        attempts = [{**base_params, "album_name": album}, base_params] if album else [base_params]
+        for params in attempts:
+            cand = lyric_http_get_json(
+                f"https://lrclib.net/api/get?{urllib.parse.urlencode(params)}", deadline=deadline
+            )
+            if isinstance(cand, dict) and (cand.get("syncedLyrics") or cand.get("instrumental")):
+                item = cand
+                break
+
+    if item is None:
+        best_sc = -999.0
+        for q_title, q_artist in pairs[:2]:
+            q_str = f"{q_title} {q_artist}".strip()
+            results = lyric_http_get_json(
+                f"https://lrclib.net/api/search?{urllib.parse.urlencode({'q': q_str})}", deadline=deadline
+            )
+            if not isinstance(results, list):
+                continue
+            for cand in results:
+                if not isinstance(cand, dict) or not cand.get("syncedLyrics"):
+                    continue
+                sc = _score_candidate(
+                    cand.get("trackName") or "",
+                    cand.get("artistName") or "",
+                    float(cand["duration"]) if cand.get("duration") else None,
+                    q_title,
+                    q_artist,
+                    dur_val,
+                )
+                if sc > best_sc:
+                    best_sc = sc
+                    item = cand
+            if item is not None and best_sc >= 20:
+                break
+
+    if not item:
+        return None
+    if item.get("instrumental") and not item.get("syncedLyrics"):
+        return ("lrclib", "", 60.0, True)
+    raw = str(item.get("syncedLyrics") or "")
+    if not raw:
+        return None
+    sc = _score_candidate(
+        item.get("trackName") or title,
+        item.get("artistName") or artist,
+        float(item["duration"]) if item.get("duration") else dur_val,
+        title,
+        artist,
+        dur_val,
+    )
+    return ("lrclib", raw, sc, False)
+
+
+def _fetch_provider_qq(
+    pairs: list[tuple[str, str]], duration: float | None, deadline: float
+) -> tuple[str, str, float, bool] | None:
+    dur_val = float(duration) if duration is not None and duration > 0 else None
+    for q_title, q_artist in pairs[:2]:
+        q = urllib.parse.quote(f"{q_title} {q_artist}".strip())
+        search = lyric_http_get_json(
+            f"https://c.y.qq.com/soso/fcgi-bin/client_search_cp?w={q}&format=json&n=8&p=1&cr=1&aggr=1",
+            referer="https://y.qq.com/",
+            deadline=deadline,
+        )
+        songs = (((search or {}).get("data") or {}).get("song") or {}).get("list") or []
+        best_song = None
+        best_sc = -999.0
+        for song in songs:
+            singers = "/".join(str(s.get("name") or "") for s in (song.get("singer") or []))
+            sc = _score_candidate(
+                song.get("songname") or "",
+                singers,
+                float(song["interval"]) if song.get("interval") else None,
+                q_title,
+                q_artist,
+                dur_val,
+            )
+            if sc > best_sc:
+                best_sc = sc
+                best_song = song
+        if not best_song or not best_song.get("songmid") or best_sc < 10:
+            continue
+        mid = best_song["songmid"]
+        payload = lyric_http_get_json(
+            f"https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid={mid}&format=json&nobase64=1&g_tk=5381",
+            referer="https://y.qq.com/",
+            deadline=deadline,
+        )
+        raw = str((payload or {}).get("lyric") or "")
+        if raw:
+            return ("qq", raw, best_sc, False)
+    return None
+
+
+def _fetch_provider_netease(
+    pairs: list[tuple[str, str]], duration: float | None, deadline: float
+) -> tuple[str, str, float, bool] | None:
+    dur_val = float(duration) if duration is not None and duration > 0 else None
+    for q_title, q_artist in pairs[:2]:
+        q = urllib.parse.quote(f"{q_title} {q_artist}".strip())
+        search = lyric_http_get_json(
+            f"https://music.163.com/api/cloudsearch/pc?s={q}&type=1&offset=0&limit=8",
+            referer="https://music.163.com/",
+            deadline=deadline,
+        )
+        songs = ((search or {}).get("result") or {}).get("songs") or []
+        best_song = None
+        best_sc = -999.0
+        for song in songs:
+            ar_list = song.get("ar") or song.get("artists") or []
+            singers = "/".join(str(a.get("name") or "") for a in ar_list)
+            dt_ms = song.get("dt") or song.get("duration") or 0
+            sc = _score_candidate(
+                song.get("name") or "",
+                singers,
+                (float(dt_ms) / 1000.0) if dt_ms else None,
+                q_title,
+                q_artist,
+                dur_val,
+            )
+            if sc > best_sc:
+                best_sc = sc
+                best_song = song
+        if not best_song or not best_song.get("id") or best_sc < 10:
+            continue
+        sid = best_song["id"]
+        payload = lyric_http_get_json(
+            f"https://music.163.com/api/song/lyric?id={sid}&lv=-1&kv=-1&tv=-1",
+            referer="https://music.163.com/",
+            deadline=deadline,
+        )
+        raw = str(((payload or {}).get("lrc") or {}).get("lyric") or "")
+        if raw:
+            return ("netease", raw, best_sc, False)
+    return None
+
+
+def _fetch_provider_kugou(
+    pairs: list[tuple[str, str]], duration: float | None, deadline: float
+) -> tuple[str, str, float, bool] | None:
+    dur_val = float(duration) if duration is not None and duration > 0 else None
+    for q_title, q_artist in pairs[:2]:
+        q = urllib.parse.quote(f"{q_title} {q_artist}".strip())
+        search = lyric_http_get_json(
+            f"http://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword={q}&page=1&pagesize=8&showtype=1",
+            deadline=deadline,
+        )
+        songs = ((search or {}).get("data") or {}).get("info") or []
+        best_song = None
+        best_sc = -999.0
+        for song in songs:
+            sc = _score_candidate(
+                song.get("songname") or song.get("filename") or "",
+                song.get("singername") or "",
+                float(song["duration"]) if song.get("duration") else None,
+                q_title,
+                q_artist,
+                dur_val,
+            )
+            if sc > best_sc:
+                best_sc = sc
+                best_song = song
+        if not best_song or not best_song.get("hash") or best_sc < 10:
+            continue
+        hsh = best_song["hash"]
+        dur_ms = int(float(best_song.get("duration") or dur_val or 0) * 1000)
+        ksearch = lyric_http_get_json(
+            f"http://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword=&duration={dur_ms}&hash={hsh}&album_audio_id=",
+            deadline=deadline,
+        )
+        cands = (ksearch or {}).get("candidates") or []
+        if not cands:
+            continue
+        cid, accesskey = cands[0].get("id"), cands[0].get("accesskey")
+        if not cid or not accesskey:
+            continue
+        kdl = lyric_http_get_json(
+            f"http://lyrics.kugou.com/download?ver=1&client=pc&id={cid}&accesskey={accesskey}&fmt=lrc&charset=utf8",
+            deadline=deadline,
+        )
+        b64 = (kdl or {}).get("content") or ""
+        if b64:
+            try:
+                raw = base64.b64decode(b64).decode("utf-8", "replace")
+                if raw:
+                    return ("kugou", raw, best_sc, False)
             except Exception:
-                item = None
+                continue
+    return None
 
-    synced_raw = (item or {}).get("syncedLyrics") or ""
-    plain_raw = (item or {}).get("plainLyrics") or ""
-    if not synced_raw and not plain_raw and embedded_lyrics.strip():
-        plain_raw = embedded_lyrics.strip()
-        source = "embedded"
 
+def _build_lyrics_result(
+    source: str,
+    raw_synced: str,
+    plain_raw: str,
+    position: float | None,
+    instrumental: bool = False,
+) -> dict[str, Any]:
+    parsed, canonical_lrc, detected_inst = sanitize_and_parse_lrc(raw_synced)
+    if instrumental or detected_inst:
+        return {
+            "source": source,
+            "has_synced": False,
+            "instrumental": True,
+            "synced_lyrics": "",
+            "synced_window": "",
+            "lyrics_excerpt": "",
+        }
     synced_window = ""
     lyrics_excerpt = ""
-    if synced_raw:
-        parsed = parse_lrc(synced_raw)
-        if parsed and position is not None and position >= 0:
+    if parsed:
+        if position is not None and position >= 0:
             cur_idx = 0
             for idx, (ts, _txt) in enumerate(parsed):
                 if ts <= position + 0.5:
@@ -221,16 +750,93 @@ def fetch_lrclib(
                 mark = "▶" if idx == cur_idx else " "
                 win_lines.append(f"{mark} [{fmt_mmss(ts)}] {txt}")
             synced_window = "\n".join(win_lines)
-        lyrics_excerpt = build_lyrics_excerpt([txt for _, txt in parsed])
+        lyrics_excerpt = build_lyrics_excerpt([txt for _, txt in parsed if txt])
     elif plain_raw:
         lyrics_excerpt = build_lyrics_excerpt(plain_raw.splitlines())
 
     return {
         "source": source,
-        "has_synced": bool(synced_raw),
+        "has_synced": bool(parsed),
+        "instrumental": False,
+        "synced_lyrics": canonical_lrc,
         "synced_window": synced_window,
         "lyrics_excerpt": lyrics_excerpt,
     }
+
+
+def fetch_lrclib(
+    title: str,
+    artist: str,
+    album: str = "",
+    duration: float | None = None,
+    position: float | None = None,
+    embedded_lyrics: str = "",
+    track_path: str = "",
+) -> dict[str, Any]:
+    """Unified multi-source lyrics fetcher (local `.lrcx`/`.lrc` + QQ / NetEase / Kugou / LRCLIB)."""
+    cleaned_title, cleaned_artist, pairs = clean_music_query(title, artist)
+
+    # 1. Local `.lrcx` / `.lrc` (audio sidecar + 灵动歌词 Dynamic Lyrics + LyricsX) — highest priority
+    # so per-song user choices & `[offset:±ms]` adjustments always override embedded tags or online defaults.
+    local_raw, local_src, local_path, local_mtime = find_local_lrc_file(
+        title, artist, cleaned_title, cleaned_artist, track_path
+    )
+    if local_raw:
+        res = _build_lyrics_result(local_src, local_raw, "", position)
+        if res["has_synced"] or res["instrumental"]:
+            res["local_path"] = local_path
+            res["local_mtime"] = local_mtime
+            return res
+
+    # 2. Embedded synced lyrics in Apple Music track tag.
+    if embedded_lyrics.strip() and _LRC_TIME_RE.search(embedded_lyrics):
+        return _build_lyrics_result("embedded", embedded_lyrics, "", position)
+
+    if not pairs:
+        return _build_lyrics_result("embedded" if embedded_lyrics.strip() else "none", "", embedded_lyrics.strip(), position)
+
+    # 3. Concurrent 4-provider online search (LyricsKit / 灵动歌词 / dsh-pet-indesktop parity).
+    is_jp = _has_kana(f"{title} {artist}")
+    source_bonus = (
+        {"lrclib": 6.0, "netease": 4.0, "qq": 2.0, "kugou": 0.0}
+        if is_jp
+        else {"qq": 6.0, "netease": 4.0, "kugou": 2.0, "lrclib": 0.0}
+    )
+
+    deadline = time.monotonic() + 6.5
+    candidates: list[tuple[float, str, str, bool]] = []
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = [
+            pool.submit(_fetch_provider_lrclib, pairs, album, duration, deadline),
+            pool.submit(_fetch_provider_qq, pairs, duration, deadline),
+            pool.submit(_fetch_provider_netease, pairs, duration, deadline),
+            pool.submit(_fetch_provider_kugou, pairs, duration, deadline),
+        ]
+        try:
+            for fut in as_completed(futures, timeout=6.8):
+                try:
+                    hit = fut.result()
+                except Exception:
+                    continue
+                if not hit:
+                    continue
+                src, raw, base_sc, is_inst = hit
+                parsed, _, det_inst = sanitize_and_parse_lrc(raw)
+                if is_inst or det_inst:
+                    candidates.append((base_sc + source_bonus.get(src, 0.0) - 10.0, src, "", True))
+                elif parsed:
+                    candidates.append((base_sc + source_bonus.get(src, 0.0), src, raw, False))
+        except Exception:
+            pass
+
+    if candidates:
+        candidates.sort(key=lambda x: x[0], reverse=True)
+        _, best_src, best_raw, best_inst = candidates[0]
+        return _build_lyrics_result(best_src, best_raw, "", position, instrumental=best_inst)
+
+    if embedded_lyrics.strip():
+        return _build_lyrics_result("embedded", "", embedded_lyrics.strip(), position)
+    return _build_lyrics_result("none", "", "", position)
 
 
 def probe_metadata(audio_path: Path) -> dict[str, Any]:
@@ -751,8 +1357,15 @@ def cmd_analyze(args: argparse.Namespace) -> dict[str, Any]:
             artist = fingerprint.get("artist") or artist
 
     lyrics = {"source": "none", "has_synced": False, "synced_window": "", "lyrics_excerpt": ""}
-    if artist and title:
-        lyrics = fetch_lrclib(title, artist, album=album, embedded_lyrics=tags.get("lyrics", ""))
+    if title:
+        lyrics = fetch_lrclib(
+            title,
+            artist,
+            album=album,
+            duration=meta.get("duration_sec"),
+            embedded_lyrics=tags.get("lyrics", ""),
+            track_path=str(audio_path),
+        )
 
     mir = analyze_mir(audio_path, meta.get("duration_sec"))
     gemini = (
@@ -794,21 +1407,86 @@ def cmd_lyrics(args: argparse.Namespace) -> dict[str, Any]:
     title = unicodedata.normalize("NFC", args.title or "").strip()
     artist = unicodedata.normalize("NFC", args.artist or "").strip()
     album = unicodedata.normalize("NFC", args.album or "").strip()
-    lyrics = fetch_lrclib(
-        title,
-        artist,
-        album=album,
-        position=args.position,
-        embedded_lyrics=args.embedded_lyrics or "",
-    )
+    track_path = args.track_path or ""
     cache_path = Path(args.cache).expanduser() if args.cache else None
-    notes: list[str] = []
-    if cache_path:
-        cache = load_cache(cache_path)
-        key = track_cache_key(title, artist)
-        entry = cache["entries"].get(key)
-        if isinstance(entry, dict):
-            notes = list(entry.get("notes") or [])
+    cache = load_cache(cache_path) if cache_path else {"version": 1, "entries": {}}
+    key = track_cache_key(title, artist)
+    entry = cache["entries"].get(key) if isinstance(cache.get("entries"), dict) else None
+    notes: list[str] = list(entry.get("notes") or []) if isinstance(entry, dict) else []
+    cached_ver = int(entry.get("lyrics_v") or 0) if isinstance(entry, dict) else 0
+    cached_synced = (entry.get("synced_lyrics") or "") if isinstance(entry, dict) else ""
+    cached_inst = bool(entry.get("instrumental")) if isinstance(entry, dict) else False
+    cached_local_path = str(entry.get("local_path") or "") if isinstance(entry, dict) else ""
+    cached_local_mtime = int(entry.get("local_mtime") or 0) if isinstance(entry, dict) else 0
+
+    cleaned_title, cleaned_artist, _ = clean_music_query(title, artist)
+    local_raw, local_src, local_path, local_mtime = find_local_lrc_file(
+        title, artist, cleaned_title, cleaned_artist, track_path
+    )
+
+    lyrics: dict[str, Any] | None = None
+    save_needed = False
+
+    if local_raw:
+        if (
+            not args.refresh
+            and cached_ver >= LYRICS_CACHE_VERSION
+            and cached_local_path == local_path
+            and cached_local_mtime == local_mtime
+            and (cached_synced or cached_inst)
+        ):
+            lyrics = _build_lyrics_result(
+                local_src, cached_synced, "", args.position, instrumental=cached_inst
+            )
+            lyrics["local_path"] = local_path
+            lyrics["local_mtime"] = local_mtime
+        else:
+            cand = _build_lyrics_result(local_src, local_raw, "", args.position)
+            if cand["has_synced"] or cand["instrumental"]:
+                cand["local_path"] = local_path
+                cand["local_mtime"] = local_mtime
+                lyrics = cand
+                save_needed = True
+
+    if lyrics is None:
+        if (
+            not args.refresh
+            and cached_ver >= LYRICS_CACHE_VERSION
+            and not cached_local_path
+            and (cached_synced or cached_inst)
+        ):
+            lyrics = _build_lyrics_result(
+                "cache", cached_synced, "", args.position, instrumental=cached_inst
+            )
+            lyrics["local_path"] = ""
+            lyrics["local_mtime"] = 0
+        else:
+            lyrics = fetch_lrclib(
+                title,
+                artist,
+                album=album,
+                duration=args.duration,
+                position=args.position,
+                embedded_lyrics=args.embedded_lyrics or "",
+                track_path=track_path,
+            )
+            lyrics.setdefault("local_path", "")
+            lyrics.setdefault("local_mtime", 0)
+            save_needed = bool(lyrics.get("synced_lyrics") or lyrics.get("instrumental"))
+
+    if save_needed and cache_path and (lyrics.get("synced_lyrics") or lyrics.get("instrumental")):
+        if not isinstance(entry, dict):
+            entry = {"cache_key": key, "title": title, "artist": artist, "notes": notes}
+            cache["entries"][key] = entry
+        entry["synced_lyrics"] = lyrics.get("synced_lyrics") or ""
+        entry["instrumental"] = bool(lyrics.get("instrumental"))
+        entry["lyrics_source"] = lyrics.get("source") or ""
+        entry["local_path"] = lyrics.get("local_path") or ""
+        entry["local_mtime"] = int(lyrics.get("local_mtime") or 0)
+        entry["lyrics_v"] = LYRICS_CACHE_VERSION
+        entry["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        save_cache(cache_path, cache)
+
     return {
         "ok": True,
         "title": title,
@@ -844,8 +1522,10 @@ def main() -> None:
     parser.add_argument("--title", default="")
     parser.add_argument("--artist", default="")
     parser.add_argument("--album", default="")
+    parser.add_argument("--duration", type=float, default=None)
     parser.add_argument("--position", type=float, default=None)
     parser.add_argument("--embedded-lyrics", default="")
+    parser.add_argument("--track-path", default="")
     parser.add_argument("--key", default="")
     parser.add_argument("--gemini-model", default="gemini-2.5-flash")
     args = parser.parse_args()

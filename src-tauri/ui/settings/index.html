@@ -661,6 +661,43 @@
         display: block;
       }
 
+      .bg-thumb-box {
+        width: 68px;
+        height: 40px;
+        border-radius: 6px;
+        background: rgba(148, 163, 184, 0.14);
+        border: 1px solid var(--border);
+        flex-shrink: 0;
+        overflow: hidden;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .bg-thumb {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+      }
+
+      .bg-del-btn {
+        border: none;
+        background: transparent;
+        color: var(--muted);
+        font-size: 13px;
+        line-height: 1;
+        padding: 3px 5px;
+        border-radius: 5px;
+        cursor: pointer;
+        flex-shrink: 0;
+      }
+
+      .bg-del-btn:hover {
+        background: rgba(248, 113, 113, 0.16);
+        color: #f87171;
+      }
+
       .body-meta {
         min-width: 0;
         flex: 1;
@@ -871,6 +908,12 @@
           </svg>
           通用
         </button>
+        <button class="nav-item" data-tab="chat">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+          </svg>
+          对话与热键
+        </button>
         <button class="nav-item" data-tab="appearance">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
             <rect x="3" y="3" width="18" height="14" rx="2" />
@@ -995,6 +1038,82 @@
           </div>
         </section>
 
+        <!-- 1.5 对话与热键 -->
+        <section class="tab-panel" data-panel="chat">
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">快速对话全局快捷键</div>
+              <div class="row-desc">随时拉起 / 收起あすみ快捷对话窗（默认 CommandOrControl+E，留空禁用）</div>
+            </div>
+            <div class="row-control">
+              <input id="hotkeyQuickChat" type="text" class="w-md" placeholder="CommandOrControl+E" />
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">看看屏幕全局快捷键</div>
+              <div class="row-desc">一键截屏并打开快捷对话窗提问（默认 CommandOrControl+Shift+E）</div>
+            </div>
+            <div class="row-control">
+              <input id="hotkeyLookScreen" type="text" class="w-md" placeholder="CommandOrControl+Shift+E" />
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">快捷对话窗弹出位置</div>
+              <div class="row-desc">可在贴靠立绘旁的 Galgame 卡片与屏幕居中悬浮条之间自由切换</div>
+            </div>
+            <div class="row-control">
+              <select id="quickChatLayout" class="w-md">
+                <option value="beside-pet">贴靠立绘旁</option>
+                <option value="spotlight">屏幕居中悬浮</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">快捷对话自动语音朗读</div>
+              <div class="row-desc">回复时同步通过 Asumi-TTS 念出日语短句（免打扰静音开启时自动跳过）</div>
+            </div>
+            <div class="row-control">
+              <label class="switch"><input id="quickChatVoice" type="checkbox" /><span class="track"></span></label>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">快捷对话模型来源</div>
+              <div class="row-desc">默认自动复用本机 DSH / DSHU 的 DeepSeek 或 Gemini 凭据，无需重复登录</div>
+            </div>
+            <div class="row-control">
+              <select id="chatProvider" class="w-md">
+                <option value="auto">自动探测（优先本机凭据）</option>
+                <option value="deepseek">DeepSeek</option>
+                <option value="gemini">Google Gemini</option>
+                <option value="openai">自定义 OpenAI 兼容</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="sub-group">
+            <div class="sub-row">
+              <span class="sub-label">API 地址</span>
+              <input id="chatApiBase" type="text" class="w-full" placeholder="留空按服务商默认（如 https://api.deepseek.com）" />
+            </div>
+            <div class="sub-row">
+              <span class="sub-label">模型名称</span>
+              <input id="chatModel" type="text" class="w-full" placeholder="留空默认（DeepSeek: deepseek-chat / Gemini: gemini-2.5-flash）" />
+            </div>
+            <div class="sub-row">
+              <span class="sub-label">API Key</span>
+              <input id="chatApiKey" type="password" class="w-full" placeholder="留空自动读取环境变量或 DSH .credentials.yaml" />
+            </div>
+          </div>
+        </section>
+
         <!-- 2. 外观 -->
         <section class="tab-panel" data-panel="appearance">
           <div class="setting-row block">
@@ -1083,6 +1202,7 @@
             <div class="bodies-grid" id="spriteBodies"></div>
             <div class="btn-row">
               <button id="refreshSprite" type="button" class="btn btn-accent">刷新立绘</button>
+              <button id="resetDifferentials" type="button" class="btn">恢复默认差分</button>
             </div>
           </div>
 
@@ -1118,6 +1238,99 @@
             <div class="row-control">
               <input id="captionBgOpacity" type="range" min="0" max="1" step="0.02" style="width:140px;accent-color:var(--accent)" />
               <span id="captionOpacityText" style="width:36px;text-align:right;font-size:12px;color:var(--muted)">76%</span>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">播放歌曲时显示悬浮歌词</div>
+              <div class="row-desc">听歌时在桌宠上方显示实时同步悬浮歌词（与「音乐」页开关同步，自动穿透鼠标）</div>
+            </div>
+            <div class="row-control">
+              <label class="switch"><input id="desktopLyricsAppearance" type="checkbox" /><span class="track"></span></label>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">按时段自动换装</div>
+              <div class="row-desc">08:00–20:00 穿千玉学园校服，20:00–08:00 穿休闲私服（仍可在右键菜单手动切换）</div>
+            </div>
+            <div class="row-control">
+              <label class="switch"><input id="outfitSchedule" type="checkbox" /><span class="track"></span></label>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">工作台主题背景（DSH / Antigravity）</div>
+              <div class="row-desc">支持内置 <code>bg-*.png</code> 与自定义导入图片，按「全部随机 / 子集随机 / 固定背景」放送</div>
+            </div>
+            <div class="row-control">
+              <button id="nextBgTop" type="button" class="btn">换一张背景</button>
+              <label class="switch"><input id="bgEnabled" type="checkbox" /><span class="track"></span></label>
+            </div>
+          </div>
+
+          <div id="bgBlock" class="sub-group">
+            <div class="sub-row">
+              <span class="sub-label">同步嵌入 Antigravity 工作窗口（透明点击穿透，不遮挡操作）</span>
+              <label class="switch"><input id="agyBgOverlay" type="checkbox" /><span class="track"></span></label>
+            </div>
+            <div class="sub-row">
+              <span class="sub-label">背景放送模式</span>
+              <select id="bgMode" class="w-md">
+                <option value="all">全部随机</option>
+                <option value="subset">子集随机</option>
+                <option value="fixed">固定背景</option>
+              </select>
+            </div>
+            <div class="sub-row">
+              <span class="sub-label">自动轮播间隔</span>
+              <select id="bgIntervalSecs" class="w-md">
+                <option value="0">仅启动或手动切换</option>
+                <option value="60">每 1 分钟</option>
+                <option value="180">每 3 分钟</option>
+                <option value="300">每 5 分钟</option>
+                <option value="900">每 15 分钟</option>
+              </select>
+            </div>
+            <div class="sub-row">
+              <span class="sub-label">背景清晰浓度</span>
+              <input id="bgOpacity" type="range" min="0.08" max="0.72" step="0.02" style="flex:1;accent-color:var(--accent)" />
+              <span id="bgOpacityText" style="width:42px;text-align:right;font-size:12px;color:var(--muted)">36%</span>
+            </div>
+            <div class="sub-row">
+              <span class="sub-label">背景柔焦模糊</span>
+              <input id="bgBlur" type="range" min="0" max="10" step="0.5" style="flex:1;accent-color:var(--accent)" />
+              <span id="bgBlurText" style="width:42px;text-align:right;font-size:12px;color:var(--muted)">1.5px</span>
+            </div>
+            <div class="bodies-grid" id="bgCards"></div>
+            <div class="btn-row">
+              <button id="nextBgBtn" type="button" class="btn btn-accent">换一张背景</button>
+              <button id="importBgBtn" type="button" class="btn">导入背景图片…</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">桌宠缩放比例</div>
+              <div class="row-desc">按比例调整桌宠窗口与立绘尺寸（65% – 135%）</div>
+            </div>
+            <div class="row-control">
+              <input id="petScale" type="range" min="0.65" max="1.35" step="0.05" style="width:140px;accent-color:var(--accent)" />
+              <span id="petScaleText" style="width:42px;text-align:right;font-size:12px;color:var(--muted)">100%</span>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">桌宠整体不透明度</div>
+              <div class="row-desc">调低可在高密度编码时更柔和地融入背景（15% – 100%）</div>
+            </div>
+            <div class="row-control">
+              <input id="petOpacity" type="range" min="0.15" max="1" step="0.05" style="width:140px;accent-color:var(--accent)" />
+              <span id="petOpacityText" style="width:42px;text-align:right;font-size:12px;color:var(--muted)">100%</span>
             </div>
           </div>
 
@@ -1199,6 +1412,56 @@
             </div>
             <div class="row-control">
               <label class="switch"><input id="noMove" type="checkbox" /><span class="track"></span></label>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">Shift + 左键拖动</div>
+              <div class="row-desc">开启后普通左键仅触发轻触互动，按住 Shift 才可拖动桌宠</div>
+            </div>
+            <div class="row-control">
+              <label class="switch"><input id="shiftDrag" type="checkbox" /><span class="track"></span></label>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">免打扰静音模式</div>
+              <div class="row-desc">静音所有语音播报与主动久坐提醒（字幕不受影响）</div>
+            </div>
+            <div class="row-control">
+              <label class="switch"><input id="quietMode" type="checkbox" /><span class="track"></span></label>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">全屏应用自动免打扰</div>
+              <div class="row-desc">检测到前台全屏视频或全屏应用时自动静音，退出全屏后恢复</div>
+            </div>
+            <div class="row-control">
+              <label class="switch"><input id="autoQuietFullscreen" type="checkbox" /><span class="track"></span></label>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">DSH / DSHU 富事件状态联动</div>
+              <div class="row-desc">感知思考中、工具调用、审批等待、提问与任务完成，同步切表情与轻声提醒</div>
+            </div>
+            <div class="row-control">
+              <label class="switch"><input id="agentLinkEnabled" type="checkbox" /><span class="track"></span></label>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">拖拽文件即刻唤起快捷对话</div>
+              <div class="row-desc">把图片、文档或代码拖给あすみ时直接拉起小窗解读（同时保留收件箱记录）</div>
+            </div>
+            <div class="row-control">
+              <label class="switch"><input id="dropToChat" type="checkbox" /><span class="track"></span></label>
             </div>
           </div>
 
@@ -1302,6 +1565,26 @@
 
         <!-- 5. 音乐 -->
         <section class="tab-panel" data-panel="music">
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">听歌自动佩戴猫耳耳机</div>
+              <div class="row-desc">检测到 Apple Music / Spotify / 本地音频播放时自动换上猫耳耳机差分</div>
+            </div>
+            <div class="row-control">
+              <label class="switch"><input id="musicHeadphones" type="checkbox" /><span class="track"></span></label>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">播放歌曲时显示悬浮歌词</div>
+              <div class="row-desc">播放歌曲时在桌宠上方显示实时同步悬浮歌词（支持读取灵动歌词偏好与偏移，鼠标自动穿透）</div>
+            </div>
+            <div class="row-control">
+              <label class="switch"><input id="desktopLyrics" type="checkbox" /><span class="track"></span></label>
+            </div>
+          </div>
+
           <div class="setting-row">
             <div class="row-info">
               <div class="row-title">Gemini 多模态听歌分析</div>
@@ -1464,7 +1747,14 @@
         const clothMap = {
           cloth1: '千玉学园校服',
           cloth2: '私服 · 连帽开衫',
-          cloth3: '私服 · 猫耳兜帽'
+          cloth3: '私服 · 猫耳兜帽',
+          cloth4: '校服 · 猫耳耳机'
+        }
+        const outfitMap = {
+          uniform: '千玉学园校服',
+          casual: '私服 · 连帽开衫',
+          hoodie: '私服 · 猫耳兜帽',
+          headphone: '校服 · 猫耳耳机'
         }
         const poseMap = {
           'a__action1': '自然微侧',
@@ -1472,7 +1762,8 @@
           'b__action1': '双手轻捏发梢',
           'b__action2': '乖巧正立'
         }
-        const m = /^([a-z])__(action\d+)__(cloth\d+)$/i.exec(String(id || ''))
+        const raw = String(id || '')
+        const m = /^([a-z])__(action\d+)__(cloth\d+)$/i.exec(raw)
         if (m) {
           const group = m[1].toLowerCase()
           const action = m[2].toLowerCase()
@@ -1481,7 +1772,18 @@
           const pose = poseMap[`${group}__${action}`] || `姿态 ${group.toUpperCase()}-${action.replace('action', '')}`
           return { title: outfit, sub: pose }
         }
-        return { title: String(id || ''), sub: '立绘差分' }
+        const orig = /^asu_(?:no|z1|z2)([ab])(02|03|05|06)(00|10)$/i.exec(raw)
+        if (orig) {
+          const group = orig[1].toLowerCase()
+          const code = orig[2]
+          const action = orig[3] === '10' ? 'action2' : 'action1'
+          const outfitKey = code === '02' ? 'uniform' : code === '03' ? 'headphone' : code === '05' ? 'casual' : 'hoodie'
+          return {
+            title: outfitMap[outfitKey] || raw,
+            sub: poseMap[`${group}__${action}`] || `姿态 ${group.toUpperCase()}`
+          }
+        }
+        return { title: raw, sub: '立绘差分' }
       }
 
       function hexToRgb(hex) {
@@ -1557,6 +1859,16 @@
         document.getElementById('companionReminders').checked = state.companionReminders !== false
         document.getElementById('inboxAutoCopy').checked = state.inboxAutoCopy !== false
 
+        // Chat & Hotkeys
+        document.getElementById('hotkeyQuickChat').value = state.hotkeyQuickChat || ''
+        document.getElementById('hotkeyLookScreen').value = state.hotkeyLookScreen || ''
+        document.getElementById('quickChatLayout').value = state.quickChatLayout || 'beside-pet'
+        document.getElementById('quickChatVoice').checked = state.quickChatVoice !== false
+        document.getElementById('chatProvider').value = state.chatProvider || 'auto'
+        document.getElementById('chatApiBase').value = state.chatApiBase || ''
+        document.getElementById('chatModel').value = state.chatModel || ''
+        document.getElementById('chatApiKey').value = state.chatApiKey || ''
+
         // Appearance
         document.getElementById('petForm').value = state.petForm || 'sd'
         const isTachie = state.petForm === 'tachie'
@@ -1565,11 +1877,32 @@
         document.getElementById('spriteRoot').value = state.spriteRoot || ''
         document.getElementById('spritePack').value = state.spritePack || 'z1'
         document.getElementById('spriteMode').value = state.spriteMode || 'all'
+        document.getElementById('outfitSchedule').checked = state.outfitSchedule !== false
+        const bgOn = state.bgEnabled !== false
+        document.getElementById('bgEnabled').checked = bgOn
+        document.getElementById('agyBgOverlay').checked = state.agyBgOverlay !== false
+        document.getElementById('bgBlock').classList.toggle('hidden', !bgOn)
+        document.getElementById('nextBgTop').classList.toggle('hidden', !bgOn)
+        document.getElementById('bgMode').value = state.bgMode || 'all'
+        document.getElementById('bgIntervalSecs').value = String(state.bgIntervalSecs ?? 300)
+        const bgOpacity = state.bgOpacity ?? 0.36
+        const bgBlur = state.bgBlur ?? 1.5
+        document.getElementById('bgOpacity').value = bgOpacity
+        document.getElementById('bgOpacityText').textContent = `${Math.round(bgOpacity * 100)}%`
+        document.getElementById('bgBlur').value = bgBlur
+        document.getElementById('bgBlurText').textContent = `${bgBlur}px`
+        const petScale = state.petScale ?? 1.0
+        const petOpacity = state.petOpacity ?? 1.0
+        document.getElementById('petScale').value = petScale
+        document.getElementById('petScaleText').textContent = `${Math.round(petScale * 100)}%`
+        document.getElementById('petOpacity').value = petOpacity
+        document.getElementById('petOpacityText').textContent = `${Math.round(petOpacity * 100)}%`
         const capHex = state.captionBgColor || '#180c2e'
         const capOpacity = state.captionBgOpacity ?? 0.76
         document.getElementById('captionBgColor').value = capHex
         document.getElementById('captionBgOpacity').value = capOpacity
         updateCaptionPreview(capHex, capOpacity)
+        document.getElementById('desktopLyricsAppearance').checked = state.desktopLyrics !== false
 
         // Companion
         document.getElementById('presence').value = state.presence || 'always'
@@ -1578,6 +1911,11 @@
         document.getElementById('allSpaces').checked = !!state.allSpaces
         document.getElementById('clickThrough').checked = !!state.clickThrough
         document.getElementById('noMove').checked = !!state.noMove
+        document.getElementById('shiftDrag').checked = !!state.shiftDrag
+        document.getElementById('quietMode').checked = !!state.quietMode
+        document.getElementById('autoQuietFullscreen').checked = state.autoQuietFullscreen !== false
+        document.getElementById('agentLinkEnabled').checked = state.agentLinkEnabled !== false
+        document.getElementById('dropToChat').checked = state.dropToChat !== false
 
         // Voice
         document.getElementById('voiceBackend').value = state.voiceBackend || 'asumi'
@@ -1596,6 +1934,8 @@
         populateVoices(document.getElementById('voiceEn'), state.voiceEn, options.voices)
 
         // Music
+        document.getElementById('musicHeadphones').checked = state.musicHeadphones !== false
+        document.getElementById('desktopLyrics').checked = state.desktopLyrics !== false
         document.getElementById('geminiEnableAudio').checked = state.geminiEnableAudio !== false
         document.getElementById('geminiAudioGroup').classList.toggle('hidden', state.geminiEnableAudio === false)
         document.getElementById('geminiApiKey').value = state.geminiApiKey || ''
@@ -1604,6 +1944,7 @@
         document.getElementById('audioVolume').value = state.audioVolume ?? 0.8
 
         renderBodies()
+        renderBackgrounds()
         renderScripts()
         renderFeeds()
       }
@@ -1649,7 +1990,10 @@
         if (thumbPending.has(cacheKey)) return thumbPending.get(cacheKey)
 
         const task = (async () => {
-          const body = pack.bodies.find((b) => b.id === bodyId)
+          const normalizedId = String(bodyId || '').replace(/^asu_(?:z1|z2)/i, 'asu_no')
+          const body =
+            pack.bodies.find((b) => b.id === bodyId) ||
+            pack.bodies.find((b) => b.id === normalizedId)
           if (!body) return null
           const face =
             pack.faces.find((f) => f.id === body.group + '0004') ||
@@ -1687,6 +2031,138 @@
 
         thumbPending.set(cacheKey, task)
         return task
+      }
+
+      let bgSnapshot = null
+      const bgThumbCache = new Map()
+
+      function refreshBackgrounds() {
+        invoke('theme_backgrounds')
+          .then((snap) => {
+            bgSnapshot = snap
+            renderBackgrounds()
+          })
+          .catch(() => {})
+      }
+
+      function renderBackgrounds() {
+        const container = document.getElementById('bgCards')
+        if (!container || !state) return
+        const items = (bgSnapshot && bgSnapshot.items) || []
+        const activeId = (bgSnapshot && bgSnapshot.activeId) || ''
+        container.replaceChildren()
+        if (items.length === 0) {
+          const p = document.createElement('p')
+          p.className = 'empty'
+          p.style.gridColumn = '1 / -1'
+          p.textContent = '暂未找到背景图：请将 bg-*.png 放入 assets/ 或点击下方「导入背景图片…」。'
+          container.append(p)
+          return
+        }
+        const effectiveFixed = state.bgFixed || (items[0] && items[0].id) || ''
+        const subsetList = Array.isArray(state.bgSubset) ? state.bgSubset : []
+
+        for (const item of items) {
+          const card = document.createElement('label')
+          card.className = 'body-card'
+          card.title = item.fileName || item.id
+
+          let isSelected = false
+          let controlEl = null
+          if (state.bgMode === 'fixed') {
+            isSelected = effectiveFixed === item.id
+            const input = document.createElement('input')
+            input.type = 'radio'
+            input.name = 'bgFixed'
+            input.checked = isSelected
+            input.addEventListener('change', () => {
+              if (input.checked) update({ bgFixed: item.id })
+            })
+            controlEl = input
+          } else if (state.bgMode === 'subset') {
+            isSelected = subsetList.length === 0 ? true : subsetList.includes(item.id)
+            const input = document.createElement('input')
+            input.type = 'checkbox'
+            input.checked = isSelected
+            input.addEventListener('change', () => {
+              const base = subsetList.length === 0 ? items.map((x) => x.id) : subsetList
+              const set = new Set(base)
+              if (input.checked) set.add(item.id)
+              else set.delete(item.id)
+              update({ bgSubset: Array.from(set) })
+            })
+            controlEl = input
+          } else {
+            isSelected = true
+            const input = document.createElement('input')
+            input.type = 'checkbox'
+            input.checked = true
+            input.disabled = true
+            controlEl = input
+          }
+
+          if (isSelected) card.classList.add('is-selected')
+
+          const thumbBox = document.createElement('div')
+          thumbBox.className = 'bg-thumb-box'
+          const img = document.createElement('img')
+          img.className = 'bg-thumb'
+          img.alt = item.title
+          thumbBox.append(img)
+
+          const cached = bgThumbCache.get(item.id)
+          if (cached) {
+            img.src = cached
+          } else {
+            invoke('theme_background_thumb', { id: item.id })
+              .then((url) => {
+                if (url) {
+                  bgThumbCache.set(item.id, url)
+                  img.src = url
+                }
+              })
+              .catch(() => {})
+          }
+
+          const meta = document.createElement('div')
+          meta.className = 'body-meta'
+          const title = document.createElement('div')
+          title.className = 'body-title'
+          title.textContent = item.title || item.id
+          const sub = document.createElement('div')
+          sub.className = 'body-sub'
+          sub.textContent =
+            item.id === activeId
+              ? '当前展示中 · ' + (item.source === 'custom' ? '自定义导入' : '内置 CG')
+              : item.source === 'custom'
+                ? '自定义导入'
+                : '内置 CG'
+          meta.append(title, sub)
+
+          card.append(controlEl, thumbBox, meta)
+          if (item.source === 'custom') {
+            const del = document.createElement('button')
+            del.type = 'button'
+            del.className = 'bg-del-btn'
+            del.title = '删除此自定义背景'
+            del.textContent = '×'
+            del.addEventListener('click', (ev) => {
+              ev.preventDefault()
+              ev.stopPropagation()
+              invoke('remove_theme_background', { id: item.id })
+                .then((res) => {
+                  if (res && res.settings) state = res.settings
+                  if (res && res.backgrounds) bgSnapshot = res.backgrounds
+                  bgThumbCache.delete(item.id)
+                  render()
+                  showToast('已删除自定义背景')
+                })
+                .catch(() => {})
+            })
+            card.append(del)
+          }
+          container.append(card)
+        }
       }
 
       function renderBodies() {
@@ -1999,11 +2475,22 @@
         'forceSpeak',
         'companionReminders',
         'inboxAutoCopy',
+        'quickChatVoice',
+        'outfitSchedule',
+        'bgEnabled',
+        'agyBgOverlay',
         'onTop',
         'allSpaces',
         'clickThrough',
         'noMove',
+        'shiftDrag',
+        'quietMode',
+        'autoQuietFullscreen',
+        'agentLinkEnabled',
+        'dropToChat',
         'ttsLazyStart',
+        'musicHeadphones',
+        'desktopLyrics',
         'geminiEnableAudio'
       ]) {
         document.getElementById(id).addEventListener('change', (e) => {
@@ -2011,12 +2498,19 @@
         })
       }
 
+      document.getElementById('desktopLyricsAppearance').addEventListener('change', (e) => {
+        update({ desktopLyrics: e.target.checked })
+      })
+
       // Selects
       for (const id of [
         'dshApp',
+        'quickChatLayout',
+        'chatProvider',
         'petForm',
         'spritePack',
         'spriteMode',
+        'bgMode',
         'presence',
         'appearance',
         'voiceBackend',
@@ -2033,6 +2527,11 @@
       // Text inputs
       for (const id of [
         'agyProxyPort',
+        'hotkeyQuickChat',
+        'hotkeyLookScreen',
+        'chatApiBase',
+        'chatModel',
+        'chatApiKey',
         'spriteRoot',
         'ttsRepo',
         'ttsUrl',
@@ -2045,6 +2544,72 @@
           update({ [id]: e.target.value.trim() })
         })
       }
+
+      document.getElementById('bgIntervalSecs').addEventListener('change', (e) => {
+        const v = Number.parseInt(e.target.value, 10)
+        if (Number.isFinite(v) && v >= 0) update({ bgIntervalSecs: v })
+      })
+      document.getElementById('bgOpacity').addEventListener('input', (e) => {
+        const v = Number.parseFloat(e.target.value)
+        if (Number.isFinite(v)) {
+          document.getElementById('bgOpacityText').textContent = `${Math.round(v * 100)}%`
+        }
+      })
+      document.getElementById('bgOpacity').addEventListener('change', (e) => {
+        const v = Number.parseFloat(e.target.value)
+        if (Number.isFinite(v)) update({ bgOpacity: v })
+      })
+      document.getElementById('bgBlur').addEventListener('input', (e) => {
+        const v = Number.parseFloat(e.target.value)
+        if (Number.isFinite(v)) {
+          document.getElementById('bgBlurText').textContent = `${v}px`
+        }
+      })
+      document.getElementById('bgBlur').addEventListener('change', (e) => {
+        const v = Number.parseFloat(e.target.value)
+        if (Number.isFinite(v)) update({ bgBlur: v })
+      })
+      const doNextBg = () =>
+        invoke('next_theme_background').then((snap) => {
+          bgSnapshot = snap
+          renderBackgrounds()
+          showToast(snap && snap.activeTitle ? `已切换背景：${snap.activeTitle}` : '已切换背景')
+        })
+      document.getElementById('nextBgBtn').addEventListener('click', doNextBg)
+      document.getElementById('nextBgTop').addEventListener('click', doNextBg)
+      document.getElementById('importBgBtn').addEventListener('click', () => {
+        invoke('import_theme_backgrounds')
+          .then((res) => {
+            if (res && res.settings) state = res.settings
+            if (res && res.backgrounds) bgSnapshot = res.backgrounds
+            render()
+            const count = (res && res.imported && res.imported.length) || 0
+            if (count > 0) showToast(`已导入 ${count} 张背景图`)
+          })
+          .catch((err) => showToast(String(err || '导入失败')))
+      })
+
+      // Scale & Opacity sliders
+      document.getElementById('petScale').addEventListener('input', (e) => {
+        const v = Number.parseFloat(e.target.value)
+        if (Number.isFinite(v)) {
+          document.getElementById('petScaleText').textContent = `${Math.round(v * 100)}%`
+        }
+      })
+      document.getElementById('petScale').addEventListener('change', (e) => {
+        const v = Number.parseFloat(e.target.value)
+        if (Number.isFinite(v)) update({ petScale: v })
+      })
+      document.getElementById('petOpacity').addEventListener('input', (e) => {
+        const v = Number.parseFloat(e.target.value)
+        if (Number.isFinite(v)) {
+          document.getElementById('petOpacityText').textContent = `${Math.round(v * 100)}%`
+        }
+      })
+      document.getElementById('petOpacity').addEventListener('change', (e) => {
+        const v = Number.parseFloat(e.target.value)
+        if (Number.isFinite(v)) update({ petOpacity: v })
+      })
 
       // Color & numeric controls
       document.getElementById('captionBgColor').addEventListener('input', (e) => {
@@ -2093,6 +2658,14 @@
       const doRefreshSprite = () => invoke('refresh_pet_sprite').then(() => showToast('已刷新立绘'))
       document.getElementById('refreshSprite').addEventListener('click', doRefreshSprite)
       document.getElementById('refreshSpriteTop').addEventListener('click', doRefreshSprite)
+      document.getElementById('resetDifferentials').addEventListener('click', () =>
+        invoke('reset_pet_differentials').then(() => showToast('已恢复默认差分与自动规则'))
+      )
+      window.__asumiSyncSettings = (next) => {
+        if (!next) return
+        state = next
+        render()
+      }
       document.getElementById('setDefaultPos').addEventListener('click', () =>
         invoke('set_default_pet_position').then(() => showToast('已记住默认位置'))
       )
@@ -2141,6 +2714,7 @@
         document.getElementById('mcpUrl').value = res.mcpUrl || 'http://127.0.0.1:3099/mcp'
         render()
         refreshCatalog()
+        refreshBackgrounds()
         refreshShortcuts()
         refreshAudio()
         refreshSkills()
