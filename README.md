@@ -9,109 +9,84 @@
 
 <p align="center">English | <a href="./README.zh_CN.md">中文</a> | <a href="./README.ja_JP.md">日本語</a></p>
 
-![Status](https://img.shields.io/badge/status-active-brightgreen) ![Stage](https://img.shields.io/badge/stage-pre--alpha-red) ![Build Status](https://github.com/huoshen80/ReinaManager/actions/workflows/build.yml/badge.svg)
+[![Status](https://img.shields.io/badge/status-active-brightgreen)](https://github.com/jayi0908/Asumi-Agent)
+[![Platform](https://img.shields.io/badge/platform-macOS%20(Apple%20Silicon%20%7C%20Intel)-lightgrey)](https://github.com/jayi0908/Asumi-Agent/releases)
+[![License](https://img.shields.io/badge/license-AGPL--3.0-blue)](./LICENSE)
+[![Build Status](https://github.com/jayi0908/Asumi-Agent/actions/workflows/build.yml/badge.svg)](https://github.com/jayi0908/Asumi-Agent/actions/workflows/build.yml)
 
 </div>
 
 > 男性は少し苦手です。先輩からは、いやらしさを感じなかったので……。
 
-A desktop AI Agent tool inspired by the character [錦 あすみ (Asumi Nishiki)](https://madosoft.net/hamidashi/character#asumi) from Madosoft's *Hamidashi Creative*, designed to assist and accompany users in their daily workflow.
+A lightweight macOS desktop AI companion inspired by [錦 あすみ (Asumi Nishiki)](https://madosoft.net/hamidashi/character#asumi) from Madosoft's *Hamidashi Creative*. Built with **Tauri 2 (Rust)** and decoupled via a standard **Streamable HTTP MCP server** (`http://127.0.0.1:3099/mcp`) and declarative **Skills** (`SKILL.md`), Asumi works seamlessly alongside **DeepSeek Harness**, **Google Antigravity**, and a built-in **`⌘E` Quick Chat** window.
 
 ## Features
 
-The project is in early development, starting from macOS, with the following planned features:
+- [x] **Multi-Workbench MCP Integration**: Exposes **18 standard Streamable HTTP MCP tools** (`127.0.0.1:3099/mcp`) plus declarative `SKILL.md` bundles (`asumi`, `asumi-secretary`, `asumi-digest`, `asumi-memory`), with one-command setup (`pnpm setup:all`) for **DeepSeek Harness** and **Google Antigravity**.
+- [x] **Layered Sprite Differentials & Orthogonal Outfits**: Pixel-accurate layered CG sprite composition (`assets/z1/`, `z2/`, `no/`, `fa/`) and SD sticker mode, **20 expressions × blush layers**, automatic day/night outfits (Chitama school uniform / casual wear / cat-ear hoodie), automatic cat-ear headphones while music is playing, and menu bar checkmarks for manual override & one-click reset.
+- [x] **`⌘E` Quick Chat & `⌘⇧E` Screen Understanding**: Global hotkeys summon a monochrome linear quick-chat card (`beside-pet` or centered `spotlight`) with region/fullscreen capture (`⌘⇧E`), clipboard image paste (`⌘V`), streaming Markdown, synchronized voice/emotion reactions, and one-click **`↗` Handoff** to DeepSeek Harness or Antigravity with full context.
+- [x] **Character Voice Pipeline**: Sentence-level Japanese TTS via **Style-Bert-VITS2** (with automatic macOS system TTS fallback) paired with synchronized bilingual subtitles.
+- [x] **Dynamic Lyrics & Multimodal Music Companion**: Real-time macOS Now Playing detection and **Dynamic Lyrics (`.lrcx`)** sync (`[offset]` calibration & hot-reload) rendered in a floating lyric pill above Asumi, plus `ffmpeg` audio-clip extraction + local MIR (BPM / key / energy) + **Gemini** multimodal music appreciation (`asumi_music_analyze`).
+- [x] **Workbench Theme & Click-Through Backdrop**: Built-in 6 CG wallpapers (`assets/bg-1.png`–`bg-6.png`) and custom wallpaper import with all-random / subset-random / fixed rotation and 60fps winter snow; includes a native theme plugin for DeepSeek Harness (`integrations/dsh-asumi-theme/`) and a CoreGraphics click-through working-window backdrop for Google Antigravity (auto-occluded behind front windows and auto-destroyed when idle for near-zero memory overhead).
+- [x] **Transparent Presence & Menu Bar**: Always-on, ghost (fade-in on speech), and hidden modes with corner-peek / fade transitions, plus full macOS menu bar tray controls.
+- [x] **Secretary Inbox, Digest, Shortcuts & Memory**: Drag-and-drop files onto Asumi (`asumi-secretary`), RSS/web feed digests (`asumi-digest`), Pomodoro focus timer (`asumi_focus`), whitelisted macOS Shortcuts/scripts (`asumi_commands` / `asumi_run`), ambient audio playback, cross-session companion memory (`asumi-memory`), and automatic third-party Skill discovery (`~/.dsh/skills/`, `~/.agents/skills/`).
 
-- [x] **Menu Bar**: Display an Asumi-themed icon in the menu bar with contextual actions.
-- [x] **Multi-Model Support**: Connect to various LLM providers (cloud API / local models) for flexible conversation and interactions.
-- [x] **Desktop Pet**: Show Asumi's character on the desktop with text-based interaction.
-- [x] **Voice Output**: TTS-powered voice synthesis in Asumi's character voice for immersive interaction.
-- [x] **Transparent Companion**: Two modes — persistent (always on screen) and transparent (appears only under certain conditions).
-- [x] **Screen Understanding**: Periodically capture screen content, analyze it via multimodal LLM, and let Asumi react to what you're doing.
-- [ ] **Quick Command Execution**: Define shortcuts or scripts for Asumi to execute, providing practical utility.
-- [ ] **Audio Playback**: Built-in audio clips related to Asumi for atmosphere.
-- [x] **Quick Launch**: Summon a mini chat window via global hotkey for rapid interaction.
-- [ ] **Information Retrieval**: Let Asumi periodically fetch and summarize information from specified sources (websites/social media) to keep you updated.
-- [ ] **File Processing**: Drag-and-drop files for Asumi to process — write scripts or skills for automated file organization.
-- [x] **Asumi Skill**: Allow users to specify Asumi's tone and style for output formatting.
-- [ ] **Third Party Skill**: Allow users to integrate third-party skills to extend Asumi's capabilities.
+## Architecture
 
-## Tech Stack
+- **Asumi Desktop (`src-tauri/`)**: Standalone lightweight Tauri 2 (Rust) macOS host — layered sprite compositor, `⌘E` Quick Chat, Style-Bert-VITS2 voice pipeline, Now Playing + `.lrcx` lyric sync, CoreGraphics click-through backdrop, drag-and-drop file inbox, settings UI, and the `http://127.0.0.1:3099/mcp` Streamable HTTP server (18 tools).
+- **Agent Workbenches (`integrations/` & `scripts/`)**: Decoupled integration with [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) and Google Antigravity (`agy`) through standard MCP, filesystem `SKILL.md` bundles, and theme plugins — keeping Asumi independent of upstream engine updates.
 
-- **Desktop host**: Tauri 2 (Rust) — windows, menu bar, pet, tray, desktop bridge
-- **Agent engine**: [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) — runs the
-  conversation, every tool call, and every model request, and serves the UI as a web client
-- **Capabilities**: DSH bundles under [`asumi-plugins/`](./asumi-plugins) (persona, desktop bridge, tools)
+See [docs/architecture.md](./docs/architecture.md) for architecture background.
 
-The shell contains no agent logic: it points a webview at the engine and does the
-system integration a plugin cannot.
+## Quick Start & Build from Source
 
-> The Cherry Studio (Electron → Tauri) port this project grew out of is kept on the
-> `migration-plan` branch for reference and migration only; it is not part of this app.
-
-## Build from Source Code
-
-### macOS
+### macOS (Apple Silicon & Intel)
 
 ```bash
-# Install Xcode CLI (if not installed)
+# 1. Install prerequisites
 xcode-select --install
-
-# Install Homebrew (if not installed)
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-
-# Install Rust
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh # Press Enter to select default options during installation, then restart terminal or run source $HOME/.cargo/env
-
-# Install node and pnpm
-# node can be installed by Homebrew or nvm
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 brew install node pnpm
 
-# Clone the repo
+# Optional: for multimodal music snippet analysis
+brew install ffmpeg python
+
+# 2. Clone the repository and install dependencies
 git clone https://github.com/jayi0908/Asumi-Agent.git
 cd Asumi-Agent
-
-# Install dependencies; the postinstall links the DSH host packages the
-# in-repo plugins import
 pnpm install
 
-# Create the engine profile (first run only)
-pnpm dsh --profile asumi --from-default-profile web
+# 3. Register MCP & Skills into DeepSeek Harness / Google Antigravity
+pnpm setup:all
+# Or target a single workbench:
+# pnpm setup:dsh      # DeepSeek Harness
+# pnpm setup:agy      # Google Antigravity
 
-# Add the Asumi bundles to that profile. Without this the app runs as plain
-# DSH: the persona, the desktop bridge, and the regenerate action are all
-# plugins, and a fresh profile has none of them.
-pnpm dsh plugin --profile asumi add ./asumi-plugins/asumi-persona ./asumi-plugins/asumi-desktop ./asumi-plugins/asumi-fallback ./asumi-plugins/asumi-regenerate
-
-# Run in dev mode — the shell starts the engine itself
+# 4. Run Asumi Desktop in development mode
 pnpm dev
 
-# Build a self-contained .app (bundles the engine and a Node runtime)
+# 5. Build a standalone macOS .app & .dmg
 pnpm build
 ```
 
-The engine keeps its state under `$DSH_HOME`
-(`~/Library/Application Support/AsumiAgent` by default). To use the model provider
-you already configured in Cherry Studio, see
-[`scripts/configure-asumi-model.mjs`](./scripts/configure-asumi-model.mjs).
+> Configure your Quick Chat API provider (OpenAI-compatible or official Gemini) and optional Style-Bert-VITS2 TTS endpoint directly inside Asumi Desktop's Settings window.
 
-### Installing a released build
+### Installing a Released Build
 
-Release builds are ad-hoc signed but **not notarized**: notarization requires the
-paid Apple Developer Program, so macOS quarantines the download. Clear the flag
-once and it opens normally:
+Prebuilt `.dmg` and `.app` packages for Apple Silicon (`aarch64-apple-darwin`) and Intel (`x86_64-apple-darwin`) are built automatically via GitHub Actions. Release builds are ad-hoc signed and **not notarized**; clear the macOS quarantine attribute once before first launch:
 
 ```bash
 xattr -dr com.apple.quarantine "/Applications/Asumi Agent.app"
 ```
 
-Screen capture also needs permission (System Settings → Privacy & Security →
-Screen Recording → enable Asumi Agent).
+Screen capture requires macOS permission (**System Settings → Privacy & Security → Screen Recording → enable Asumi Agent**).
 
 ## Acknowledgements
 
 - [ハミダシクリエイティブ (Hamidashi Creative)](https://madosoft.net/hamidashi) — Inspiration for Asumi's character design and personality.
-- [Cherry Studio](https://github.com/CherryHQ/cherry-studio) — Design inspiration for overlapping features.
+- [Cherry Studio](https://github.com/CherryHQ/cherry-studio) — Design inspiration for overlapping desktop features.
+- [Style-Bert-VITS2](https://github.com/litagin02/Style-Bert-VITS2) — Expressive Japanese neural TTS engine.
 
 ## License
 
-This project is open source under the [GPL-2.0](./LICENSE) License.
+This project is open source under the [AGPL-3.0](./LICENSE) License.
