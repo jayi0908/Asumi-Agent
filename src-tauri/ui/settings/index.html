@@ -1243,6 +1243,12 @@
           </svg>
           通知爬取
         </button>
+        <button class="nav-item" data-tab="backup">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" />
+          </svg>
+          备份与同步
+        </button>
         <button class="nav-item" data-tab="extensions">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
             <rect x="3" y="3" width="7" height="7" rx="1.5" />
@@ -1383,16 +1389,21 @@
 
           <div class="setting-row">
             <div class="row-info">
-              <div class="row-title">快捷对话模型来源</div>
-              <div class="row-desc">默认自动复用本机 DSH / DSHU 的 DeepSeek 或 Gemini 凭据，无需重复登录</div>
+              <div class="row-title">快捷对话自动生成标题</div>
+              <div class="row-desc">首轮回复完成后在后台自动总结简短会话标题，不阻塞对话</div>
             </div>
             <div class="row-control">
-              <select id="chatProvider" class="w-md">
-                <option value="auto">自动探测（优先本机凭据）</option>
-                <option value="deepseek">DeepSeek</option>
-                <option value="gemini">Google Gemini</option>
-                <option value="openai">自定义 OpenAI 兼容</option>
-              </select>
+              <label class="switch"><input id="chatAutoTitle" type="checkbox" /><span class="track"></span></label>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">快捷对话模型来源</div>
+              <div class="row-desc" id="chatProviderHint">默认自动复用本机 DSH / DSHU 的凭据，也可一键切换主流服务商预设或本地模型</div>
+            </div>
+            <div class="row-control">
+              <select id="chatProvider" class="w-md"></select>
             </div>
           </div>
 
@@ -1403,11 +1414,15 @@
             </div>
             <div class="sub-row">
               <span class="sub-label">模型名称</span>
-              <input id="chatModel" type="text" class="w-full" placeholder="留空默认（DeepSeek: deepseek-chat / Gemini: gemini-2.5-flash）" />
+              <input id="chatModel" type="text" class="w-full" placeholder="留空按服务商默认模型" />
+            </div>
+            <div class="sub-row hidden" id="chatModelSuggestRow">
+              <span class="sub-label">常用模型</span>
+              <div id="chatModelSuggestions" style="display:flex;flex-wrap:wrap;gap:6px;flex:1;"></div>
             </div>
             <div class="sub-row">
               <span class="sub-label">API Key</span>
-              <input id="chatApiKey" type="password" class="w-full" placeholder="留空自动读取环境变量或 DSH .credentials.yaml" />
+              <input id="chatApiKey" type="password" class="w-full" placeholder="留空自动读取环境变量或工作台凭据" />
             </div>
           </div>
         </section>
@@ -1696,7 +1711,7 @@
           <div class="setting-row">
             <div class="row-info">
               <div class="row-title">点击穿透</div>
-              <div class="row-desc">透明区域穿透点击，仅角色身上响应右键与拖拽</div>
+              <div class="row-desc">开启后整个桌宠（含立绘区域）完全穿透点击；点击立绘区域会自动渐变透明以查看下方内容，点击其他位置后恢复</div>
             </div>
             <div class="row-control">
               <label class="switch"><input id="clickThrough" type="checkbox" /><span class="track"></span></label>
@@ -2248,6 +2263,87 @@
             <div class="list" id="crawlerComponentsList"></div>
           </div>
         </section>
+
+        <!-- 8. 备份与同步 -->
+        <section class="tab-panel" data-panel="backup">
+          <div class="setting-row block">
+            <div class="row-info">
+              <div class="row-title">本地备份与恢复</div>
+              <div class="row-desc">将系统设置、快速对话历史、跨会话记忆（asumi-memory.md）、听歌笔记与通知爬取配置打包为单个 .tar.gz 压缩包</div>
+            </div>
+            <div class="setting-row" style="border-bottom:none;padding:6px 0 10px 0;">
+              <div class="row-info">
+                <div class="row-title" style="font-size:13px;">同时备份已导入的自定义主题壁纸</div>
+                <div class="row-desc">默认关闭以保持云端备份体积轻巧（通常 &lt; 1 MB）</div>
+              </div>
+              <div class="row-control">
+                <label class="switch"><input id="backupIncludeWallpapers" type="checkbox" /><span class="track"></span></label>
+              </div>
+            </div>
+            <div class="btn-row">
+              <button id="exportLocalBackupBtn" type="button" class="btn btn-accent">导出本地备份包</button>
+              <button id="importLocalBackupBtn" type="button" class="btn">从本地备份恢复</button>
+            </div>
+          </div>
+
+          <div class="setting-row block">
+            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;">
+              <div class="row-info">
+                <div class="row-title">WebDAV / 坚果云同步</div>
+                <div class="row-desc">支持坚果云、Nextcloud、Alist 等标准 WebDAV 服务；应用密码加密保存于 macOS 钥匙串，不写入明文配置文件</div>
+              </div>
+              <button id="webdavNutstorePresetBtn" type="button" class="btn">填入坚果云预设</button>
+            </div>
+
+            <div class="sub-group" style="margin-top:12px;">
+              <div class="sub-row">
+                <span class="sub-label">服务器地址</span>
+                <input id="webdavUrl" type="text" class="w-full" placeholder="如 https://dav.jianguoyun.com/dav/" />
+              </div>
+              <div class="sub-row">
+                <span class="sub-label">账号 / 邮箱</span>
+                <input id="webdavUser" type="text" class="w-full" placeholder="坚果云登录邮箱或 WebDAV 用户名" />
+              </div>
+              <div class="sub-row">
+                <span class="sub-label">应用密码</span>
+                <div style="display:flex;gap:8px;flex:1;align-items:center;">
+                  <input id="webdavPassword" type="password" class="w-full" placeholder="坚果云请使用「第三方应用密码」" />
+                  <button id="webdavPasswordSaveBtn" type="button" class="btn">存入钥匙串</button>
+                  <button id="webdavPasswordClearBtn" type="button" class="btn btn-danger hidden">清除</button>
+                </div>
+              </div>
+              <div class="sub-row">
+                <span class="sub-label">远端目录</span>
+                <input id="webdavPath" type="text" class="w-full" placeholder="/Asumi-Agent" />
+              </div>
+              <div class="sub-row">
+                <span class="sub-label">保留备份数</span>
+                <div style="display:flex;gap:12px;align-items:center;flex:1;">
+                  <input id="webdavMaxBackups" type="number" class="w-sm" min="0" max="100" step="1" />
+                  <span style="font-size:12px;color:var(--muted);">超出自动清理最早备份（0 = 不限）</span>
+                </div>
+              </div>
+              <div class="sub-row">
+                <span class="sub-label">自动备份</span>
+                <select id="webdavAutoIntervalMins" class="w-md">
+                  <option value="0">仅手动备份</option>
+                  <option value="60">每 1 小时</option>
+                  <option value="360">每 6 小时</option>
+                  <option value="720">每 12 小时</option>
+                  <option value="1440">每 24 小时（每日）</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="btn-row" style="margin-top:12px;">
+              <button id="webdavTestBtn" type="button" class="btn">测试连接</button>
+              <button id="webdavBackupNowBtn" type="button" class="btn btn-accent">立即备份到云端</button>
+              <button id="webdavRefreshBtn" type="button" class="btn">刷新云端列表</button>
+            </div>
+            <div id="webdavStatusText" style="margin-top:8px;font-size:12px;color:var(--muted);"></div>
+            <div class="list" id="webdavBackupList" style="margin-top:10px;"></div>
+          </div>
+        </section>
       </main>
     </div>
 
@@ -2417,10 +2513,31 @@
         document.getElementById('hotkeyLookScreen').value = state.hotkeyLookScreen || ''
         document.getElementById('quickChatLayout').value = state.quickChatLayout || 'beside-pet'
         document.getElementById('quickChatVoice').checked = state.quickChatVoice !== false
-        document.getElementById('chatProvider').value = state.chatProvider || 'auto'
+        document.getElementById('chatAutoTitle').checked = state.chatAutoTitle !== false
+        const provSelect = document.getElementById('chatProvider')
+        const presets = (options && options.providerPresets) || []
+        if (presets.length > 0 && provSelect.options.length !== presets.length) {
+          provSelect.replaceChildren()
+          for (const p of presets) {
+            const opt = document.createElement('option')
+            opt.value = p.id
+            opt.textContent = p.name
+            provSelect.append(opt)
+          }
+        }
+        provSelect.value = state.chatProvider || 'auto'
         document.getElementById('chatApiBase').value = state.chatApiBase || ''
         document.getElementById('chatModel').value = state.chatModel || ''
         document.getElementById('chatApiKey').value = state.chatApiKey || ''
+        syncProviderPresetUi()
+
+        // Backup & WebDAV
+        document.getElementById('backupIncludeWallpapers').checked = !!state.backupIncludeWallpapers
+        document.getElementById('webdavUrl').value = state.webdavUrl || ''
+        document.getElementById('webdavUser').value = state.webdavUser || ''
+        document.getElementById('webdavPath').value = state.webdavPath || '/Asumi-Agent'
+        document.getElementById('webdavMaxBackups').value = String(state.webdavMaxBackups ?? 10)
+        document.getElementById('webdavAutoIntervalMins').value = String(state.webdavAutoIntervalMins ?? 0)
 
         // Appearance
         document.getElementById('petForm').value = state.petForm || 'sd'
@@ -3873,7 +3990,9 @@
         'ttsLazyStart',
         'musicHeadphones',
         'desktopLyrics',
-        'geminiEnableAudio'
+        'geminiEnableAudio',
+        'chatAutoTitle',
+        'backupIncludeWallpapers'
       ]) {
         document.getElementById(id).addEventListener('change', (e) => {
           update({ [id]: e.target.checked })
@@ -3920,7 +4039,10 @@
         'ttsPython',
         'audioDir',
         'geminiApiKey',
-        'geminiAudioModel'
+        'geminiAudioModel',
+        'webdavUrl',
+        'webdavUser',
+        'webdavPath'
       ]) {
         document.getElementById(id).addEventListener('change', (e) => {
           update({ [id]: e.target.value.trim() })
@@ -4264,6 +4386,271 @@
       document.getElementById('openComponentsDirBtn').addEventListener('click', () => invoke('crawler_open_components_dir'))
       document.getElementById('refreshComponentsBtn').addEventListener('click', refreshCrawler)
 
+      function syncProviderPresetUi() {
+        const presets = (options && options.providerPresets) || []
+        const activeId = document.getElementById('chatProvider').value || 'auto'
+        const preset = presets.find((p) => p.id === activeId)
+        const hintEl = document.getElementById('chatProviderHint')
+        const baseInput = document.getElementById('chatApiBase')
+        const modelInput = document.getElementById('chatModel')
+        const keyInput = document.getElementById('chatApiKey')
+        const suggestRow = document.getElementById('chatModelSuggestRow')
+        const suggestBox = document.getElementById('chatModelSuggestions')
+        if (!preset) return
+        if (hintEl && preset.hint) hintEl.textContent = preset.hint
+        baseInput.placeholder = preset.defaultBaseUrl
+          ? `留空使用默认：${preset.defaultBaseUrl}`
+          : '请输入兼容 OpenAI 的接口地址（末尾加 # 可原样请求）'
+        modelInput.placeholder = preset.defaultModel
+          ? `留空使用默认：${preset.defaultModel}`
+          : '请输入模型名称'
+        keyInput.placeholder = preset.allowEmptyKey
+          ? '本地模型无需填写 API Key（可留空）'
+          : '留空自动读取环境变量或工作台凭据'
+        const models = preset.models || []
+        suggestRow.classList.toggle('hidden', models.length === 0)
+        suggestBox.replaceChildren()
+        for (const m of models) {
+          const chip = document.createElement('button')
+          chip.type = 'button'
+          chip.className = 'btn'
+          chip.style.padding = '3px 9px'
+          chip.style.fontSize = '11.5px'
+          chip.textContent = m
+          chip.addEventListener('click', () => {
+            modelInput.value = m
+            update({ chatModel: m })
+          })
+          suggestBox.append(chip)
+        }
+      }
+
+      function formatBytes(n) {
+        const num = Number(n || 0)
+        if (num < 1024) return `${num} B`
+        if (num < 1024 * 1024) return `${(num / 1024).toFixed(1)} KB`
+        return `${(num / (1024 * 1024)).toFixed(2)} MB`
+      }
+
+      function refreshBackupStatus() {
+        invoke('backup_status').then((res) => {
+          const hasPass = !!(res && res.hasPassword)
+          const passInput = document.getElementById('webdavPassword')
+          const clearBtn = document.getElementById('webdavPasswordClearBtn')
+          passInput.placeholder = hasPass
+            ? '已保存在 macOS 钥匙串（留空保持不变，输入新密码可更新）'
+            : '坚果云请使用「第三方应用密码」'
+          clearBtn.classList.toggle('hidden', !hasPass)
+        }).catch(() => {})
+      }
+
+      function renderRemoteBackups(backups) {
+        const list = document.getElementById('webdavBackupList')
+        list.replaceChildren()
+        if (!backups || backups.length === 0) {
+          const empty = document.createElement('div')
+          empty.style.fontSize = '12px'
+          empty.style.color = 'var(--muted)'
+          empty.style.padding = '6px 2px'
+          empty.textContent = '云端暂无备份文件（点击「立即备份到云端」可上传首份备份）'
+          list.append(empty)
+          return
+        }
+        for (const item of backups) {
+          const row = document.createElement('div')
+          row.className = 'list-item'
+          row.style.display = 'flex'
+          row.style.alignItems = 'center'
+          row.style.justifyContent = 'space-between'
+          row.style.gap = '10px'
+          const info = document.createElement('div')
+          const nameEl = document.createElement('div')
+          nameEl.style.fontSize = '12.5px'
+          nameEl.style.fontWeight = '500'
+          nameEl.textContent = item.fileName
+          const metaEl = document.createElement('div')
+          metaEl.style.fontSize = '11.5px'
+          metaEl.style.color = 'var(--muted)'
+          metaEl.textContent = [formatBytes(item.sizeBytes), item.lastModified].filter(Boolean).join(' · ')
+          info.append(nameEl, metaEl)
+
+          const actions = document.createElement('div')
+          actions.style.display = 'flex'
+          actions.style.gap = '6px'
+          const restoreBtn = document.createElement('button')
+          restoreBtn.type = 'button'
+          restoreBtn.className = 'btn'
+          restoreBtn.textContent = '恢复'
+          restoreBtn.addEventListener('click', () => {
+            if (!window.confirm(`确定要从云端备份 ${item.fileName} 恢复吗？当前设置、对话记录与记忆将被覆盖并立即生效。`)) return
+            restoreBtn.disabled = true
+            restoreBtn.textContent = '恢复中…'
+            invoke('backup_webdav_restore', { fileName: item.fileName })
+              .then((res) => {
+                if (res && res.settings) {
+                  state = res.settings
+                  render()
+                }
+                refreshCrawler()
+                refreshBackgrounds()
+                showToast('已从云端恢复备份')
+                document.getElementById('webdavStatusText').textContent = `已恢复：${item.fileName}`
+              })
+              .catch((err) => {
+                showToast(`恢复失败：${err}`)
+                document.getElementById('webdavStatusText').textContent = `恢复失败：${err}`
+              })
+              .finally(() => {
+                restoreBtn.disabled = false
+                restoreBtn.textContent = '恢复'
+              })
+          })
+          const delBtn = document.createElement('button')
+          delBtn.type = 'button'
+          delBtn.className = 'btn btn-danger'
+          delBtn.textContent = '删除'
+          delBtn.addEventListener('click', () => {
+            if (!window.confirm(`确定删除云端备份 ${item.fileName} 吗？`)) return
+            invoke('backup_webdav_delete', { fileName: item.fileName })
+              .then((res) => {
+                renderRemoteBackups((res && res.backups) || [])
+                showToast('已删除云端备份')
+              })
+              .catch((err) => showToast(`删除失败：${err}`))
+          })
+          actions.append(restoreBtn, delBtn)
+          row.append(info, actions)
+          list.append(row)
+        }
+      }
+
+      document.getElementById('chatProvider').addEventListener('change', () => {
+        syncProviderPresetUi()
+      })
+      document.getElementById('webdavMaxBackups').addEventListener('change', (e) => {
+        const v = Number.parseInt(e.target.value, 10)
+        if (Number.isFinite(v) && v >= 0) update({ webdavMaxBackups: v })
+      })
+      document.getElementById('webdavAutoIntervalMins').addEventListener('change', (e) => {
+        const v = Number.parseInt(e.target.value, 10)
+        if (Number.isFinite(v) && v >= 0) update({ webdavAutoIntervalMins: v })
+      })
+      document.getElementById('webdavNutstorePresetBtn').addEventListener('click', () => {
+        document.getElementById('webdavUrl').value = 'https://dav.jianguoyun.com/dav/'
+        if (!document.getElementById('webdavPath').value.trim()) {
+          document.getElementById('webdavPath').value = '/Asumi-Agent'
+        }
+        update({
+          webdavUrl: 'https://dav.jianguoyun.com/dav/',
+          webdavPath: document.getElementById('webdavPath').value.trim() || '/Asumi-Agent'
+        })
+        showToast('已填入坚果云 WebDAV 地址，请填写账号与应用密码')
+      })
+      document.getElementById('webdavPasswordSaveBtn').addEventListener('click', () => {
+        const pwd = document.getElementById('webdavPassword').value
+        if (!pwd) {
+          showToast('请先输入应用密码')
+          return
+        }
+        invoke('backup_set_password', { password: pwd, clear: false })
+          .then(() => {
+            document.getElementById('webdavPassword').value = ''
+            refreshBackupStatus()
+            showToast('密码已安全存入 macOS 钥匙串')
+          })
+          .catch((err) => showToast(`保存密码失败：${err}`))
+      })
+      document.getElementById('webdavPasswordClearBtn').addEventListener('click', () => {
+        invoke('backup_set_password', { password: '', clear: true })
+          .then(() => {
+            refreshBackupStatus()
+            showToast('已从钥匙串清除密码')
+          })
+          .catch((err) => showToast(`清除失败：${err}`))
+      })
+      document.getElementById('webdavTestBtn').addEventListener('click', (e) => {
+        const btn = e.currentTarget
+        const statusEl = document.getElementById('webdavStatusText')
+        btn.disabled = true
+        statusEl.textContent = '正在测试 WebDAV 连接…'
+        invoke('backup_webdav_test', {
+          url: document.getElementById('webdavUrl').value.trim() || null,
+          user: document.getElementById('webdavUser').value.trim() || null,
+          password: document.getElementById('webdavPassword').value || null,
+          remotePath: document.getElementById('webdavPath').value.trim() || null
+        })
+          .then((res) => {
+            statusEl.textContent = `连接成功，远端目录现有 ${(res && res.count) || 0} 份备份。`
+            renderRemoteBackups((res && res.backups) || [])
+            showToast('WebDAV 连接成功')
+          })
+          .catch((err) => {
+            statusEl.textContent = `连接失败：${err}`
+            showToast(`连接失败：${err}`)
+          })
+          .finally(() => { btn.disabled = false })
+      })
+      document.getElementById('webdavRefreshBtn').addEventListener('click', (e) => {
+        const btn = e.currentTarget
+        const statusEl = document.getElementById('webdavStatusText')
+        btn.disabled = true
+        statusEl.textContent = '正在刷新云端备份列表…'
+        invoke('backup_webdav_list')
+          .then((res) => {
+            const list = (res && res.backups) || []
+            statusEl.textContent = `已获取 ${list.length} 份云端备份。`
+            renderRemoteBackups(list)
+          })
+          .catch((err) => {
+            statusEl.textContent = `获取失败：${err}`
+            showToast(`获取失败：${err}`)
+          })
+          .finally(() => { btn.disabled = false })
+      })
+      document.getElementById('webdavBackupNowBtn').addEventListener('click', (e) => {
+        const btn = e.currentTarget
+        const statusEl = document.getElementById('webdavStatusText')
+        btn.disabled = true
+        btn.textContent = '上传备份中…'
+        statusEl.textContent = '正在打包并上传至 WebDAV…'
+        invoke('backup_webdav_now')
+          .then((res) => {
+            statusEl.textContent = `备份完成：${res.fileName}（${formatBytes(res.sizeBytes)}）`
+            renderRemoteBackups((res && res.backups) || [])
+            showToast('云端备份成功')
+          })
+          .catch((err) => {
+            statusEl.textContent = `备份失败：${err}`
+            showToast(`备份失败：${err}`)
+          })
+          .finally(() => {
+            btn.disabled = false
+            btn.textContent = '立即备份到云端'
+          })
+      })
+      document.getElementById('exportLocalBackupBtn').addEventListener('click', () => {
+        invoke('backup_export_local')
+          .then((res) => {
+            if (res && res.ok) showToast(`已导出本地备份（${formatBytes(res.sizeBytes)}）`)
+          })
+          .catch((err) => showToast(`导出失败：${err}`))
+      })
+      document.getElementById('importLocalBackupBtn').addEventListener('click', () => {
+        invoke('backup_import_local')
+          .then((res) => {
+            if (res && res.ok) {
+              if (res.settings) {
+                state = res.settings
+                render()
+              }
+              refreshCrawler()
+              refreshBackgrounds()
+              showToast('已从本地备份恢复')
+            }
+          })
+          .catch((err) => showToast(`恢复失败：${err}`))
+      })
+
       invoke('shell_settings').then((res) => {
         state = res.settings
         options = res.options
@@ -4276,6 +4663,7 @@
         refreshSkills()
         refreshFocus()
         refreshCrawler()
+        refreshBackupStatus()
       })
     </script>
   </body>

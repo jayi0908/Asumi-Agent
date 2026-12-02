@@ -11,14 +11,17 @@
 pub mod agy_backdrop;
 pub mod audio;
 pub mod backgrounds;
+pub mod backup;
 pub mod browser_recorder;
 pub mod chat;
 pub mod commands;
 pub mod companion;
 pub mod crawler;
 pub mod feeds_win;
+pub mod file_inspect;
 pub mod hotkeys;
 pub mod inbox;
+pub mod keychain;
 pub mod mcp;
 pub mod menu;
 pub mod music;
@@ -26,6 +29,7 @@ pub mod notify;
 pub mod paths;
 pub mod pet;
 pub mod prefs;
+pub mod providers;
 pub mod settings;
 pub mod skills;
 pub mod sprite;
@@ -79,6 +83,8 @@ pub fn run() {
             chat::chat_switch_session,
             chat::chat_clear_session,
             chat::chat_capture_screen,
+            chat::chat_pick_files,
+            chat::chat_extract_local_only,
             chat::chat_stop,
             chat::chat_handoff_to_harness,
             chat::chat_send,
@@ -112,7 +118,16 @@ pub fn run() {
             browser_recorder::recorder_status,
             browser_recorder::recorder_close_browser,
             browser_recorder::recorder_synthesize,
-            browser_recorder::recorder_apply_and_save
+            browser_recorder::recorder_apply_and_save,
+            backup::backup_status,
+            backup::backup_set_password,
+            backup::backup_webdav_test,
+            backup::backup_webdav_list,
+            backup::backup_webdav_now,
+            backup::backup_webdav_restore,
+            backup::backup_webdav_delete,
+            backup::backup_export_local,
+            backup::backup_import_local
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -173,6 +188,9 @@ pub fn run() {
 
             // Start the modular notification crawler scheduler.
             crawler::spawn_scheduler(handle.clone());
+
+            // Start the optional scheduled WebDAV auto-backup loop.
+            backup::spawn_auto_backup(handle.clone());
 
             // Start the Antigravity working-window backdrop tracker.
             agy_backdrop::spawn(handle);

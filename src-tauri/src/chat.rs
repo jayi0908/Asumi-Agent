@@ -21,9 +21,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, DragDropEvent, LogicalSize, Manager, PhysicalPosition, WebviewUrl,
+    WebviewWindowBuilder, WindowEvent,
+};
 
-use crate::{audio, companion, inbox, menu, pet, settings, tts};
+use crate::{audio, companion, file_inspect, inbox, menu, pet, settings, tts};
 
 /// Window label of the Quick Chat popup.
 pub const LABEL: &str = "quick-chat";
@@ -37,13 +40,13 @@ const GAP: f64 = 6.0;
 const SESSIONS_FILE: &str = "quick-chat-sessions.json";
 const MAX_SESSIONS: usize = 30;
 const MAX_MESSAGES_PER_SESSION: usize = 60;
-const MAX_FILE_SNIPPET_BYTES: usize = 12 * 1024;
 
 static STREAM_GEN: AtomicU64 = AtomicU64::new(0);
 static SHOT_SEQ: AtomicU64 = AtomicU64::new(0);
 static SESSION_SEQ: AtomicU64 = AtomicU64::new(0);
 static ACTIVE_CURL: Mutex<Option<Child>> = Mutex::new(None);
 static STORE_LOCK: Mutex<()> = Mutex::new(());
+static NAMING_IN_FLIGHT: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -62,6 +65,10 @@ pub struct ChatAttachment {
     pub ocr_text: String,
     #[serde(default)]
     pub frontmost_app: String,
+    #[serde(default)]
+    pub kind_label: String,
+    #[serde(default)]
+    pub key_facts: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -85,6 +92,8 @@ pub struct ChatMessage {
 pub struct ChatSession {
     pub id: String,
     pub title: String,
+    #[serde(default)]
+    pub auto_titled: bool,
     pub updated_at: u64,
     pub messages: Vec<ChatMessage>,
 }
@@ -122,18 +131,11 @@ fn next_session_id() -> String {
     format!("chat-{ms}-{seq}")
 }
 
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
-}
-
 fn sessions_path(app: &AppHandle) -> PathBuf {
     let dir = app
         .path()
         .app_config_dir()
-        .unwrap_or_else(|_| repo_root().join(".asumi-cache"));
+        .unwrap_or_else(|_| crate::paths::dev_repo_root().join(".asumi-cache"));
     let _ = std::fs::create_dir_all(&dir);
     dir.join(SESSIONS_FILE)
 }
@@ -149,6 +151,7 @@ fn load_store(app: &AppHandle) -> SessionStore {
         store.sessions.push(ChatSession {
             id: id.clone(),
             title: "新对话".to_string(),
+            auto_titled: false,
             updated_at: now_unix(),
             messages: Vec::new(),
         });
@@ -218,7 +221,15 @@ pub fn ensure_window(app: &AppHandle) {
         .initialization_script(init)
         .build()
     {
-        Ok(_) => eprintln!("[asumi] quick-chat window ready"),
+        Ok(win) => {
+            let event_handle = app.clone();
+            win.on_window_event(move |event| {
+                if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
+                    inbox::handle_drop(&event_handle, paths.clone());
+                }
+            });
+            eprintln!("[asumi] quick-chat window ready");
+        }
         Err(err) => eprintln!("[asumi] quick-chat window failed: {err}"),
     }
 }
@@ -394,7 +405,7 @@ pub fn capture_and_open(app: &AppHandle, interactive: bool) {
     });
 }
 
-/// Open Quick Chat pre-loaded with files dragged onto the pet window.
+/// Open Quick Chat pre-loaded with files dragged onto the pet or chat window.
 pub fn open_with_files(app: &AppHandle, files: Vec<inbox::DroppedFile>) {
     let handle = app.clone();
     std::thread::spawn(move || {
@@ -404,6 +415,26 @@ pub fn open_with_files(app: &AppHandle, files: Vec<inbox::DroppedFile>) {
                 attachments.push(att);
             }
         }
+        if attachments.is_empty() {
+            return;
+        }
+        open_window(&handle);
+        std::thread::sleep(Duration::from_millis(140));
+        for att in attachments {
+            emit_chat_event(&handle, &json!({ "type": "attachment", "attachment": att }));
+        }
+    });
+}
+
+/// Open Quick Chat pre-loaded with already-inspected files (avoids re-running OCR/PDF extraction).
+pub fn open_with_inspections(app: &AppHandle, items: Vec<file_inspect::FileInspection>) {
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let attachments: Vec<ChatAttachment> = items
+            .into_iter()
+            .take(6)
+            .map(attachment_from_inspection)
+            .collect();
         if attachments.is_empty() {
             return;
         }
@@ -483,9 +514,9 @@ fn capture_screen_attachment(interactive: bool) -> Result<ChatAttachment, String
         (b, "image/png")
     };
 
-    // Fast best-effort local macOS Vision OCR so text-only models (e.g. DeepSeek) can also read the screenshot.
+    // Fast best-effort native macOS Vision OCR so text-only models (e.g. DeepSeek) can also read the screenshot.
     let ocr_target = if jpg_path.is_file() { &jpg_path } else { &raw_path };
-    let ocr_text = run_local_ocr(ocr_target).unwrap_or_default();
+    let ocr_text = file_inspect::vision_ocr_image(ocr_target).unwrap_or_default();
 
     let _ = std::fs::remove_file(&raw_path);
     let _ = std::fs::remove_file(&jpg_path);
@@ -503,6 +534,12 @@ fn capture_screen_attachment(interactive: bool) -> Result<ChatAttachment, String
         "当前屏幕截图".to_string()
     };
 
+    let kind_label = if ocr_text.trim().is_empty() {
+        "截图".to_string()
+    } else {
+        "截图 · OCR".to_string()
+    };
+
     Ok(ChatAttachment {
         kind: "image".to_string(),
         name: label,
@@ -512,6 +549,8 @@ fn capture_screen_attachment(interactive: bool) -> Result<ChatAttachment, String
         text_preview: String::new(),
         ocr_text,
         frontmost_app: frontmost,
+        kind_label,
+        key_facts: Vec::new(),
     })
 }
 
@@ -520,120 +559,38 @@ fn capture_screen_attachment(_interactive: bool) -> Result<ChatAttachment, Strin
     Err("屏幕截取目前仅支持 macOS".to_string())
 }
 
-#[cfg(target_os = "macos")]
-fn run_local_ocr(image_path: &Path) -> Option<String> {
-    // Uses macOS built-in Vision framework via python/pyobjc if present; strictly non-fatal & bounded.
-    let py_code = r#"
-import sys
-try:
-    import Vision, Quartz
-    from Foundation import NSURL
-    url = NSURL.fileURLWithPath_(sys.argv[1])
-    src = Quartz.CGImageSourceCreateWithURL(url, None)
-    img = Quartz.CGImageSourceCreateImageAtIndex(src, 0, None) if src else None
-    if not img:
-        sys.exit(0)
-    req = Vision.VNRecognizeTextRequest.alloc().init()
-    req.setRecognitionLanguages_(["zh-Hans", "ja-JP", "en-US"])
-    req.setRecognitionLevel_(Vision.VNRequestTextRecognitionLevelFast)
-    handler = Vision.VNImageRequestHandler.alloc().initWithCGImage_options_(img, None)
-    ok, _ = handler.performRequests_error_([req], None)
-    if ok:
-        lines = []
-        for obs in req.results() or []:
-            cands = obs.topCandidates_(1)
-            if cands:
-                lines.append(str(cands[0].string()))
-        print("\n".join(lines)[:4000])
-except Exception:
-    pass
-"#;
-    let out = Command::new("python3")
-        .arg("-c")
-        .arg(py_code)
-        .arg(image_path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if text.is_empty() {
-        None
+fn attachment_from_inspection(info: file_inspect::FileInspection) -> ChatAttachment {
+    if info.is_image {
+        ChatAttachment {
+            kind: "image".to_string(),
+            name: info.name,
+            path: info.path,
+            mime: info.image_mime,
+            data_url: info.image_data_url,
+            text_preview: String::new(),
+            ocr_text: info.extracted_text,
+            frontmost_app: String::new(),
+            kind_label: info.kind_label,
+            key_facts: info.key_facts,
+        }
     } else {
-        Some(text)
+        ChatAttachment {
+            kind: "file".to_string(),
+            name: info.name,
+            path: info.path,
+            mime: String::new(),
+            data_url: String::new(),
+            text_preview: info.extracted_text,
+            ocr_text: String::new(),
+            frontmost_app: String::new(),
+            kind_label: info.kind_label,
+            key_facts: info.key_facts,
+        }
     }
 }
 
 fn build_file_attachment(path: &Path) -> Option<ChatAttachment> {
-    let name = path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("文件")
-        .to_string();
-    let ext = path
-        .extension()
-        .and_then(|s| s.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-
-    if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif") {
-        let bytes = std::fs::read(path).ok()?;
-        if bytes.len() <= 4 * 1024 * 1024 {
-            let mime = match ext.as_str() {
-                "jpg" | "jpeg" => "image/jpeg",
-                "webp" => "image/webp",
-                "gif" => "image/gif",
-                _ => "image/png",
-            };
-            #[cfg(target_os = "macos")]
-            let ocr_text = run_local_ocr(path).unwrap_or_default();
-            #[cfg(not(target_os = "macos"))]
-            let ocr_text = String::new();
-            return Some(ChatAttachment {
-                kind: "image".to_string(),
-                name,
-                path: path.to_string_lossy().to_string(),
-                mime: mime.to_string(),
-                data_url: format!("data:{mime};base64,{}", encode_base64(&bytes)),
-                text_preview: String::new(),
-                ocr_text,
-                frontmost_app: String::new(),
-            });
-        }
-    }
-
-    let is_dir = path.is_dir();
-    let preview = if is_dir {
-        let entries: Vec<String> = std::fs::read_dir(path)
-            .ok()
-            .into_iter()
-            .flatten()
-            .flatten()
-            .take(40)
-            .filter_map(|e| e.file_name().into_string().ok())
-            .collect();
-        format!("目录内容（前 {} 项）：\n{}", entries.len(), entries.join("\n"))
-    } else if let Ok(bytes) = std::fs::read(path) {
-        let slice = &bytes[..bytes.len().min(MAX_FILE_SNIPPET_BYTES)];
-        match std::str::from_utf8(slice) {
-            Ok(txt) => txt.to_string(),
-            Err(_) => format!("二进制文件（{} 字节）", bytes.len()),
-        }
-    } else {
-        String::new()
-    };
-
-    Some(ChatAttachment {
-        kind: "file".to_string(),
-        name,
-        path: path.to_string_lossy().to_string(),
-        mime: String::new(),
-        data_url: String::new(),
-        text_preview: preview,
-        ocr_text: String::new(),
-        frontmost_app: String::new(),
-    })
+    file_inspect::inspect_path(path).map(attachment_from_inspection)
 }
 
 fn parse_yaml_ref(content: &str, key_names: &[&str]) -> Option<String> {
@@ -701,8 +658,7 @@ fn discover_key(key_names: &[&str]) -> Option<String> {
             }
         }
     }
-    if let Ok(home) = std::env::var("HOME") {
-        let h = PathBuf::from(home);
+    if let Some(h) = crate::paths::home_dir() {
         for rel in [".dsh-uncensored/.credentials.yaml", ".dsh/.credentials.yaml"] {
             if let Ok(text) = std::fs::read_to_string(h.join(rel)) {
                 if let Some(found) = parse_yaml_ref(&text, key_names) {
@@ -725,7 +681,7 @@ fn resolve_llm_config(has_images: bool) -> Result<ResolvedLlm, String> {
     let s = settings::get();
     let provider = s.chat_provider.as_str();
     let explicit_key = s.chat_api_key.trim().to_string();
-    let explicit_base = s.chat_api_base.trim().trim_end_matches('/').to_string();
+    let explicit_base = s.chat_api_base.trim().to_string();
     let explicit_model = s.chat_model.trim().to_string();
 
     let gemini_key = if !s.gemini_api_key.trim().is_empty() {
@@ -733,16 +689,84 @@ fn resolve_llm_config(has_images: bool) -> Result<ResolvedLlm, String> {
     } else {
         discover_key(&["GEMINI_API_KEY", "GOOGLE_API_KEY"])
     };
-    let deepseek_key = discover_key(&["DEEPSEEK_API_KEY"]);
-    let openai_key = discover_key(&["OPENAI_API_KEY"]);
 
-    match provider {
-        "gemini" => {
+    if provider != "auto" {
+        if let Some(preset) = crate::providers::find(provider) {
+            if preset.protocol == "gemini" {
+                let key = if !explicit_key.is_empty() {
+                    explicit_key
+                } else {
+                    gemini_key.ok_or_else(|| {
+                        "未找到 Gemini API Key，请在「设置 → 对话与热键」或「音乐」中填写。"
+                            .to_string()
+                    })?
+                };
+                let model = if !explicit_model.is_empty() {
+                    explicit_model
+                } else if !s.gemini_audio_model.trim().is_empty() {
+                    s.gemini_audio_model.clone()
+                } else {
+                    preset.default_model.to_string()
+                };
+                let base_url = if !explicit_base.is_empty() {
+                    explicit_base.trim_end_matches('/').to_string()
+                } else {
+                    preset.default_base_url.to_string()
+                };
+                return Ok(ResolvedLlm {
+                    kind: "gemini",
+                    provider_label: format!("Gemini · {model}"),
+                    base_url,
+                    api_key: key,
+                    model,
+                    supports_vision: true,
+                });
+            }
+
             let key = if !explicit_key.is_empty() {
                 explicit_key
+            } else if let Some(discovered) = discover_key(preset.env_keys) {
+                discovered
+            } else if preset.allow_empty_key {
+                "local".to_string()
             } else {
-                gemini_key.ok_or_else(|| "未找到 Gemini API Key，请在「设置 → 对话与热键」或「音乐」中填写。".to_string())?
+                return Err(format!(
+                    "未找到 {} 的 API Key，请在「设置 → 对话与热键」中填写。",
+                    preset.name
+                ));
             };
+            let base_url = if !explicit_base.is_empty() {
+                explicit_base
+            } else if !preset.default_base_url.is_empty() {
+                preset.default_base_url.to_string()
+            } else {
+                return Err(format!(
+                    "请为 {} 填写兼容 OpenAI 的 API 地址。",
+                    preset.name
+                ));
+            };
+            let model = if !explicit_model.is_empty() {
+                explicit_model
+            } else if !preset.default_model.is_empty() {
+                preset.default_model.to_string()
+            } else {
+                return Err(format!("请为 {} 填写模型名称。", preset.name));
+            };
+            return Ok(ResolvedLlm {
+                kind: "openai",
+                provider_label: format!("{} · {model}", preset.name),
+                base_url,
+                api_key: key,
+                model,
+                supports_vision: preset.supports_vision,
+            });
+        }
+    }
+
+    // `auto`: if user has an image & Gemini key is present, prefer Gemini for native vision;
+    // otherwise prefer explicit key -> Gemini key -> discovered provider env keys.
+    if has_images {
+        if let Some(key) = gemini_key.clone() {
             let model = if !explicit_model.is_empty() {
                 explicit_model
             } else if !s.gemini_audio_model.trim().is_empty() {
@@ -750,179 +774,102 @@ fn resolve_llm_config(has_images: bool) -> Result<ResolvedLlm, String> {
             } else {
                 "gemini-2.5-flash".to_string()
             };
-            Ok(ResolvedLlm {
+            return Ok(ResolvedLlm {
                 kind: "gemini",
                 provider_label: format!("Gemini · {model}"),
                 base_url: "https://generativelanguage.googleapis.com".to_string(),
                 api_key: key,
                 model,
                 supports_vision: true,
-            })
+            });
         }
-        "deepseek" => {
-            let key = if !explicit_key.is_empty() {
-                explicit_key
-            } else {
-                deepseek_key.ok_or_else(|| "未找到 DeepSeek API Key，请在「设置 → 对话与热键」中填写。".to_string())?
-            };
-            let base = if !explicit_base.is_empty() {
-                explicit_base
-            } else {
-                "https://api.deepseek.com".to_string()
-            };
+    }
+    if !explicit_key.is_empty() {
+        let base = if !explicit_base.is_empty() {
+            explicit_base
+        } else {
+            "https://api.deepseek.com".to_string()
+        };
+        let model = if !explicit_model.is_empty() {
+            explicit_model
+        } else {
+            "deepseek-chat".to_string()
+        };
+        let supports_vision = !base.contains("deepseek.com");
+        return Ok(ResolvedLlm {
+            kind: "openai",
+            provider_label: format!("自定义 · {model}"),
+            base_url: base,
+            api_key: explicit_key,
+            model,
+            supports_vision,
+        });
+    }
+    if !s.gemini_api_key.trim().is_empty() {
+        if let Some(key) = gemini_key.clone() {
             let model = if !explicit_model.is_empty() {
                 explicit_model
+            } else if !s.gemini_audio_model.trim().is_empty() {
+                s.gemini_audio_model.clone()
             } else {
-                "deepseek-chat".to_string()
+                "gemini-2.5-flash".to_string()
             };
-            Ok(ResolvedLlm {
-                kind: "openai",
-                provider_label: format!("DeepSeek · {model}"),
-                base_url: base,
-                api_key: key,
-                model,
-                supports_vision: false,
-            })
-        }
-        "openai" => {
-            let key = if !explicit_key.is_empty() {
-                explicit_key
-            } else {
-                openai_key.ok_or_else(|| "未找到自定义 OpenAI 兼容接口的 API Key。".to_string())?
-            };
-            let base = if !explicit_base.is_empty() {
-                explicit_base
-            } else {
-                "https://api.openai.com/v1".to_string()
-            };
-            let model = if !explicit_model.is_empty() {
-                explicit_model
-            } else {
-                "gpt-4o-mini".to_string()
-            };
-            Ok(ResolvedLlm {
-                kind: "openai",
-                provider_label: format!("OpenAI · {model}"),
-                base_url: base,
+            return Ok(ResolvedLlm {
+                kind: "gemini",
+                provider_label: format!("Gemini · {model}"),
+                base_url: "https://generativelanguage.googleapis.com".to_string(),
                 api_key: key,
                 model,
                 supports_vision: true,
-            })
-        }
-        _ => {
-            // `auto`: if user has an image & Gemini key is present, prefer Gemini for native vision;
-            // otherwise prefer explicit key -> DeepSeek -> Gemini -> OpenAI.
-            if has_images {
-                if let Some(key) = gemini_key.clone() {
-                    let model = if !s.gemini_audio_model.trim().is_empty() {
-                        s.gemini_audio_model.clone()
-                    } else {
-                        "gemini-2.5-flash".to_string()
-                    };
-                    return Ok(ResolvedLlm {
-                        kind: "gemini",
-                        provider_label: format!("Gemini · {model}"),
-                        base_url: "https://generativelanguage.googleapis.com".to_string(),
-                        api_key: key,
-                        model,
-                        supports_vision: true,
-                    });
-                }
-            }
-            if !explicit_key.is_empty() {
-                let base = if !explicit_base.is_empty() {
-                    explicit_base
-                } else {
-                    "https://api.deepseek.com".to_string()
-                };
-                let model = if !explicit_model.is_empty() {
-                    explicit_model
-                } else {
-                    "deepseek-chat".to_string()
-                };
-                let supports_vision = !base.contains("deepseek.com");
-                return Ok(ResolvedLlm {
-                    kind: "openai",
-                    provider_label: format!("自定义 · {model}"),
-                    base_url: base,
-                    api_key: explicit_key,
-                    model,
-                    supports_vision,
-                });
-            }
-            if !s.gemini_api_key.trim().is_empty() {
-                if let Some(key) = gemini_key.clone() {
-                    let model = if !explicit_model.is_empty() {
-                        explicit_model
-                    } else if !s.gemini_audio_model.trim().is_empty() {
-                        s.gemini_audio_model.clone()
-                    } else {
-                        "gemini-2.5-flash".to_string()
-                    };
-                    return Ok(ResolvedLlm {
-                        kind: "gemini",
-                        provider_label: format!("Gemini · {model}"),
-                        base_url: "https://generativelanguage.googleapis.com".to_string(),
-                        api_key: key,
-                        model,
-                        supports_vision: true,
-                    });
-                }
-            }
-            if let Some(key) = deepseek_key {
-                let model = if !explicit_model.is_empty() {
-                    explicit_model
-                } else {
-                    "deepseek-chat".to_string()
-                };
-                return Ok(ResolvedLlm {
-                    kind: "openai",
-                    provider_label: format!("DeepSeek · {model}"),
-                    base_url: "https://api.deepseek.com".to_string(),
-                    api_key: key,
-                    model,
-                    supports_vision: false,
-                });
-            }
-            if let Some(key) = gemini_key {
-                let model = if !explicit_model.is_empty() {
-                    explicit_model
-                } else if !s.gemini_audio_model.trim().is_empty() {
-                    s.gemini_audio_model.clone()
-                } else {
-                    "gemini-2.5-flash".to_string()
-                };
-                return Ok(ResolvedLlm {
-                    kind: "gemini",
-                    provider_label: format!("Gemini · {model}"),
-                    base_url: "https://generativelanguage.googleapis.com".to_string(),
-                    api_key: key,
-                    model,
-                    supports_vision: true,
-                });
-            }
-            if let Some(key) = openai_key {
-                let model = if !explicit_model.is_empty() {
-                    explicit_model
-                } else {
-                    "gpt-4o-mini".to_string()
-                };
-                return Ok(ResolvedLlm {
-                    kind: "openai",
-                    provider_label: format!("OpenAI · {model}"),
-                    base_url: "https://api.openai.com/v1".to_string(),
-                    api_key: key,
-                    model,
-                    supports_vision: true,
-                });
-            }
-            Err("尚未检测到可用的模型 API Key。请在「设置 → 对话与热键」中填写 DeepSeek / Gemini / OpenAI 密钥，或先在 DSH/DSHU 中完成登录配置。".to_string())
+            });
         }
     }
+    for preset_id in [
+        "deepseek",
+        "gemini",
+        "openai",
+        "siliconflow",
+        "openrouter",
+        "dashscope",
+        "moonshot",
+        "zhipu",
+        "volcengine",
+        "groq",
+    ] {
+        if let Some(preset) = crate::providers::find(preset_id) {
+            let key_opt = if preset.protocol == "gemini" {
+                gemini_key.clone()
+            } else {
+                discover_key(preset.env_keys)
+            };
+            if let Some(key) = key_opt {
+                let model = if !explicit_model.is_empty() {
+                    explicit_model
+                } else if preset.protocol == "gemini" && !s.gemini_audio_model.trim().is_empty() {
+                    s.gemini_audio_model.clone()
+                } else {
+                    preset.default_model.to_string()
+                };
+                return Ok(ResolvedLlm {
+                    kind: if preset.protocol == "gemini" {
+                        "gemini"
+                    } else {
+                        "openai"
+                    },
+                    provider_label: format!("{} · {model}", preset.name),
+                    base_url: preset.default_base_url.to_string(),
+                    api_key: key,
+                    model,
+                    supports_vision: preset.supports_vision,
+                });
+            }
+        }
+    }
+    Err("尚未检测到可用的模型 API Key。请在「设置 → 对话与热键」中选择服务商并填写密钥，或先在工作台中完成登录配置。".to_string())
 }
 
 fn memory_file_path() -> Option<PathBuf> {
-    let home = PathBuf::from(std::env::var("HOME").ok()?);
+    let home = crate::paths::home_dir()?;
     let dshu = home.join(".dsh-uncensored").join("asumi-memory.md");
     if dshu.is_file() || home.join(".dsh-uncensored").is_dir() {
         return Some(dshu);
@@ -1268,18 +1215,39 @@ fn stream_llm(
     let mut composed_user = user_text.trim().to_string();
     for att in attachments {
         if att.kind == "file" {
+            let kind_meta = if att.kind_label.is_empty() {
+                String::new()
+            } else {
+                format!(" · {}", att.kind_label)
+            };
             composed_user.push_str(&format!(
-                "\n\n[附加文件：{}（{}）]\n{}",
-                att.name, att.path, att.text_preview
+                "\n\n[附加文件：{}{kind_meta}（{}）]",
+                att.name, att.path
             ));
+            if !att.key_facts.is_empty() {
+                composed_user.push_str(&format!("\n[本地提取的关键信息]\n- {}", att.key_facts.join("\n- ")));
+            }
+            if !att.text_preview.trim().is_empty() {
+                composed_user.push_str(&format!("\n[提取文本内容]\n{}", att.text_preview));
+            }
         } else if att.kind == "image" {
             if !att.frontmost_app.is_empty() {
                 composed_user.push_str(&format!("\n\n[截图前台窗口：{}]", att.frontmost_app));
+            } else if !att.name.is_empty() {
+                let kind_meta = if att.kind_label.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · {}", att.kind_label)
+                };
+                composed_user.push_str(&format!("\n\n[附加图片：{}{kind_meta}]", att.name));
+            }
+            if !att.key_facts.is_empty() {
+                composed_user.push_str(&format!("\n[本地提取的关键信息]\n- {}", att.key_facts.join("\n- ")));
             }
             if !att.ocr_text.is_empty() && !llm.supports_vision {
-                composed_user.push_str(&format!("\n[屏幕本地 OCR 识别文字]\n{}", att.ocr_text));
+                composed_user.push_str(&format!("\n[本地 Vision OCR 识别文字]\n{}", att.ocr_text));
             } else if !att.ocr_text.is_empty() {
-                composed_user.push_str(&format!("\n[辅助 OCR 文本]\n{}", att.ocr_text));
+                composed_user.push_str(&format!("\n[辅助 Vision OCR 文本]\n{}", att.ocr_text));
             }
         }
     }
@@ -1368,13 +1336,7 @@ fn stream_llm(
             messages.push(json!({ "role": "user", "content": composed_user }));
         }
 
-        let endpoint = if llm.base_url.ends_with("/chat/completions") {
-            llm.base_url.clone()
-        } else if llm.base_url.ends_with("/v1") {
-            format!("{}/chat/completions", llm.base_url)
-        } else {
-            format!("{}/v1/chat/completions", llm.base_url)
-        };
+        let endpoint = crate::providers::openai_chat_completions_endpoint(&llm.base_url);
         let body = json!({
             "model": llm.model,
             "messages": messages,
@@ -1650,6 +1612,7 @@ pub fn chat_new_session(app: AppHandle) -> Value {
         ChatSession {
             id: id.clone(),
             title: "新对话".to_string(),
+            auto_titled: false,
             updated_at: now_unix(),
             messages: Vec::new(),
         },
@@ -1678,6 +1641,7 @@ pub fn chat_clear_session(app: AppHandle) -> Value {
     if let Some(sess) = store.sessions.iter_mut().find(|s| s.id == store.active_id) {
         sess.messages.clear();
         sess.title = "新对话".to_string();
+        sess.auto_titled = false;
         sess.updated_at = now_unix();
     }
     save_store(&app, &store);
@@ -1687,6 +1651,141 @@ pub fn chat_clear_session(app: AppHandle) -> Value {
 #[tauri::command]
 pub fn chat_capture_screen(app: AppHandle, interactive: bool) {
     capture_and_open(&app, interactive);
+}
+
+/// Let the user pick one or more files via native macOS file picker, inspect them
+/// strictly read-only, and return them as Quick Chat attachments.
+#[tauri::command]
+pub async fn chat_pick_files(_app: AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        {
+            let script = r#"
+set chosen to choose file with prompt "选择要让 Asumi 读取的文件（只读，不会修改原文件）" with multiple selections allowed
+set out to ""
+repeat with f in chosen
+    set out to out & (POSIX path of f) & linefeed
+end repeat
+return out
+"#;
+            let output = Command::new("/usr/bin/osascript")
+                .arg("-e")
+                .arg(script)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .output()
+                .map_err(|e| format!("无法打开文件选择器：{e}"))?;
+            if !output.status.success() {
+                let err = String::from_utf8_lossy(&output.stderr);
+                if err.contains("-128") || err.to_ascii_lowercase().contains("cancel") {
+                    return Ok(json!({ "ok": true, "cancelled": true, "attachments": [] }));
+                }
+                return Err(format!("文件选择失败：{}", err.trim()));
+            }
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let mut attachments = Vec::new();
+            for line in stdout.lines().map(str::trim).filter(|l| !l.is_empty()).take(6) {
+                if let Some(info) = file_inspect::inspect_path(Path::new(line)) {
+                    attachments.push(attachment_from_inspection(info));
+                }
+            }
+            Ok(json!({ "ok": true, "cancelled": false, "attachments": attachments }))
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Err("文件选择目前仅支持 macOS".to_string())
+        }
+    })
+    .await
+    .map_err(|e| format!("任务执行失败：{e}"))?
+}
+
+/// Instant 0-LLM local text & key-signal extraction for pending Quick Chat attachments.
+/// Strictly read-only: formats already-extracted text and key facts directly into the conversation.
+#[tauri::command]
+pub fn chat_extract_local_only(app: AppHandle, attachments: Vec<ChatAttachment>) -> Value {
+    if attachments.is_empty() {
+        return json!({ "ok": false, "error": "没有待提取的附件" });
+    }
+    let att_names: Vec<String> = attachments.iter().map(|a| a.name.clone()).collect();
+    let mut sections = Vec::with_capacity(attachments.len());
+    for att in &attachments {
+        let body = if att.kind == "image" {
+            att.ocr_text.as_str()
+        } else {
+            att.text_preview.as_str()
+        };
+        sections.push(file_inspect::format_local_extract_markdown(
+            &att.name,
+            &att.kind_label,
+            &att.key_facts,
+            body,
+        ));
+    }
+    let report = sections.join("\n\n---\n\n");
+    let count = attachments.len();
+    let first_name = att_names.first().cloned().unwrap_or_default();
+    let spoken_zh = if count == 1 {
+        format!("「{first_name}」的本地文本和关键信息已经提取好啦！")
+    } else {
+        format!("这 {count} 个文件的本地文本和关键信息都提取好啦！")
+    };
+    let spoken_ja = if count == 1 {
+        format!("「{first_name}」のテキストと要点を抽出しましたよ、先輩！")
+    } else {
+        format!("{count}件のテキストと要点を抽出しましたよ、先輩！")
+    };
+
+    let store = {
+        let _g = STORE_LOCK.lock();
+        let mut store = load_store(&app);
+        let active_id = store.active_id.clone();
+        if let Some(sess) = store.sessions.iter_mut().find(|s| s.id == active_id) {
+            let user_display = format!("提取文本：{}", att_names.join("、"));
+            if sess.messages.is_empty() {
+                sess.title = user_display.chars().take(22).collect();
+            }
+            let now = now_unix();
+            sess.messages.push(ChatMessage {
+                role: "user".to_string(),
+                content: user_display,
+                emotion: String::new(),
+                spoken_zh: String::new(),
+                spoken_ja: String::new(),
+                attachments: att_names,
+                ts: now,
+            });
+            sess.messages.push(ChatMessage {
+                role: "assistant".to_string(),
+                content: report,
+                emotion: "glad".to_string(),
+                spoken_zh: spoken_zh.clone(),
+                spoken_ja: spoken_ja.clone(),
+                attachments: Vec::new(),
+                ts: now,
+            });
+            if sess.messages.len() > MAX_MESSAGES_PER_SESSION {
+                let overflow = sess.messages.len() - MAX_MESSAGES_PER_SESSION;
+                sess.messages.drain(0..overflow);
+            }
+            sess.updated_at = now;
+        }
+        save_store(&app, &store);
+        store
+    };
+
+    pet::set_emotion(&app, "glad");
+    let hold_ms = pet::speech_hold_ms(&spoken_zh, &spoken_ja);
+    pet::say_pair(&app, &spoken_zh, &spoken_ja);
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(hold_ms));
+        pet::speech_done(&handle);
+        pet::restore_emotion(&handle);
+    });
+
+    json!({ "ok": true, "store": store })
 }
 
 #[tauri::command]
@@ -1803,6 +1902,7 @@ pub fn chat_send(app: AppHandle, text: String, attachments: Vec<ChatAttachment>)
                 } else {
                     reply_text.trim().to_string()
                 };
+                let mut should_auto_title = false;
                 {
                     let _g = STORE_LOCK.lock();
                     let mut store = load_store(&handle);
@@ -1829,6 +1929,9 @@ pub fn chat_send(app: AppHandle, text: String, attachments: Vec<ChatAttachment>)
                             let drop_n = sess.messages.len() - MAX_MESSAGES_PER_SESSION;
                             sess.messages.drain(0..drop_n);
                         }
+                        if !sess.auto_titled && sess.messages.len() >= 2 {
+                            should_auto_title = true;
+                        }
                         sess.updated_at = now_unix();
                     }
                     save_store(&handle, &store);
@@ -1837,6 +1940,15 @@ pub fn chat_send(app: AppHandle, text: String, attachments: Vec<ChatAttachment>)
                     &handle,
                     &json!({ "type": "done", "content": final_text }),
                 );
+                if should_auto_title && settings::get().chat_auto_title {
+                    spawn_session_auto_title(
+                        handle.clone(),
+                        session_id.clone(),
+                        llm.clone(),
+                        trimmed.clone(),
+                        final_text.clone(),
+                    );
+                }
             }
             Err(err) => {
                 pet::set_emotion(&handle, "helpless");
@@ -1853,14 +1965,13 @@ pub fn chat_send(app: AppHandle, text: String, attachments: Vec<ChatAttachment>)
     json!({ "ok": true, "provider": provider_label })
 }
 
-/// Non-streaming one-shot LLM completion reusing Quick Chat's discovered provider
-/// (DeepSeek / Gemini / OpenAI). Used by the browser crawler synthesizer.
-pub fn complete_text_oneshot(
+fn complete_with_llm(
+    llm: &ResolvedLlm,
     system_prompt: &str,
     user_prompt: &str,
     max_tokens: u32,
-) -> Result<(String, String), String> {
-    let llm = resolve_llm_config(false)?;
+    timeout_secs: u64,
+) -> Result<String, String> {
     let seq = STREAM_GEN.fetch_add(1, Ordering::Relaxed);
     let req_path = std::env::temp_dir().join(format!(
         "asumi-oneshot-{}-{seq}.json",
@@ -1870,25 +1981,21 @@ pub fn complete_text_oneshot(
     let (url, auth_header, body_json) = if llm.kind == "gemini" {
         let url = format!(
             "{}/v1beta/models/{}:generateContent?key={}",
-            llm.base_url, llm.model, llm.api_key
+            llm.base_url.trim_end_matches('/'),
+            llm.model,
+            llm.api_key
         );
         let body = json!({
             "system_instruction": { "parts": [{ "text": system_prompt }] },
             "contents": [{ "role": "user", "parts": [{ "text": user_prompt }] }],
             "generationConfig": {
                 "temperature": 0.2,
-                "maxOutputTokens": max_tokens.clamp(256, 8192)
+                "maxOutputTokens": max_tokens.clamp(32, 8192)
             }
         });
         (url, None, body)
     } else {
-        let endpoint = if llm.base_url.ends_with("/chat/completions") {
-            llm.base_url.clone()
-        } else if llm.base_url.ends_with("/v1") {
-            format!("{}/chat/completions", llm.base_url)
-        } else {
-            format!("{}/v1/chat/completions", llm.base_url)
-        };
+        let endpoint = crate::providers::openai_chat_completions_endpoint(&llm.base_url);
         let body = json!({
             "model": llm.model,
             "messages": [
@@ -1897,7 +2004,7 @@ pub fn complete_text_oneshot(
             ],
             "stream": false,
             "temperature": 0.2,
-            "max_tokens": max_tokens.clamp(256, 8192)
+            "max_tokens": max_tokens.clamp(32, 8192)
         });
         (
             endpoint,
@@ -1914,11 +2021,12 @@ pub fn complete_text_oneshot(
         let _ = std::fs::set_permissions(&req_path, std::fs::Permissions::from_mode(0o600));
     }
 
+    let timeout_str = timeout_secs.clamp(5, 120).to_string();
     let mut cmd = Command::new("/usr/bin/curl");
     cmd.args([
         "-sS",
         "--max-time",
-        "90",
+        &timeout_str,
         "-X",
         "POST",
         "-H",
@@ -1984,7 +2092,136 @@ pub fn complete_text_oneshot(
     if text.trim().is_empty() {
         return Err("模型返回了空内容".to_string());
     }
+    Ok(text)
+}
+
+/// Non-streaming one-shot LLM completion reusing Quick Chat's discovered provider.
+/// Used by the browser crawler synthesizer.
+pub fn complete_text_oneshot(
+    system_prompt: &str,
+    user_prompt: &str,
+    max_tokens: u32,
+) -> Result<(String, String), String> {
+    let llm = resolve_llm_config(false)?;
+    let text = complete_with_llm(&llm, system_prompt, user_prompt, max_tokens.max(256), 90)?;
     Ok((text, llm.provider_label))
+}
+
+/// Sanitize an LLM-generated session title (strips `<think>` blocks, XML tags,
+/// markdown formatting, surrounding quotes/brackets, and trailing punctuation).
+fn clean_generated_session_title(raw: &str) -> Option<String> {
+    let mut s = raw.to_string();
+    loop {
+        let lower = s.to_ascii_lowercase();
+        let Some(start) = lower.find("<think>") else {
+            break;
+        };
+        if let Some(rel_end) = lower[start + 7..].find("</think>") {
+            let end = start + 7 + rel_end + 8;
+            s.replace_range(start..end, " ");
+        } else {
+            s.truncate(start);
+            break;
+        }
+    }
+    while let Some(start) = s.find("<asumi_") {
+        if let Some(rel_end) = s[start..].find('>') {
+            s.replace_range(start..start + rel_end + 1, " ");
+        } else {
+            s.truncate(start);
+            break;
+        }
+    }
+    let first_line = s
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with("```"))
+        .unwrap_or("")
+        .trim_start_matches(['#', '*', '-', ' ']);
+    let stripped = first_line
+        .strip_prefix("标题：")
+        .or_else(|| first_line.strip_prefix("标题:"))
+        .or_else(|| first_line.strip_prefix("Title:"))
+        .or_else(|| first_line.strip_prefix("title:"))
+        .unwrap_or(first_line)
+        .trim();
+    let trimmed = stripped
+        .trim_matches(|c: char| {
+            matches!(
+                c,
+                '"' | '\'' | '`' | '“' | '”' | '‘' | '’' | '《' | '》' | '「' | '」' | '【' | '】'
+            ) || c.is_whitespace()
+        })
+        .trim_end_matches(['.', '。', '!', '！', '?', '？', ':', '：', ';', '；'])
+        .trim();
+    let collapsed: String = trimmed.split_whitespace().collect::<Vec<_>>().join(" ");
+    let final_title: String = collapsed.chars().take(18).collect();
+    if final_title.chars().count() < 2 {
+        None
+    } else {
+        Some(final_title)
+    }
+}
+
+/// Non-blocking background session auto-naming (inspired by Cherry Studio's TopicNamingService).
+fn spawn_session_auto_title(
+    app: AppHandle,
+    session_id: String,
+    llm: ResolvedLlm,
+    user_msg: String,
+    assistant_msg: String,
+) {
+    {
+        let Ok(mut guard) = NAMING_IN_FLIGHT.lock() else {
+            return;
+        };
+        let set = guard.get_or_insert_with(std::collections::HashSet::new);
+        if !set.insert(session_id.clone()) {
+            return;
+        }
+    }
+    std::thread::spawn(move || {
+        let user_snippet: String = user_msg.chars().take(240).collect();
+        let reply_snippet: String = assistant_msg.chars().take(240).collect();
+        let system = "Summarize the following conversation into a concise session title in the same language as the user's message (Chinese/Japanese: <= 14 characters; English: <= 6 words). Output ONLY the plain title string without quotes, markdown, emojis, or trailing punctuation.";
+        let prompt = format!("User: {user_snippet}\nAssistant: {reply_snippet}");
+
+        if let Ok(raw) = complete_with_llm(&llm, system, &prompt, 80, 15) {
+            if let Some(new_title) = clean_generated_session_title(&raw) {
+                let mut updated = false;
+                {
+                    let _g = STORE_LOCK.lock();
+                    let mut store = load_store(&app);
+                    if let Some(sess) = store.sessions.iter_mut().find(|s| s.id == session_id) {
+                        if !sess.messages.is_empty() && !sess.auto_titled {
+                            sess.title = new_title.clone();
+                            sess.auto_titled = true;
+                            updated = true;
+                        }
+                    }
+                    if updated {
+                        save_store(&app, &store);
+                    }
+                }
+                if updated {
+                    emit_chat_event(
+                        &app,
+                        &json!({
+                            "type": "session-titled",
+                            "sessionId": session_id,
+                            "title": new_title,
+                        }),
+                    );
+                }
+            }
+        }
+
+        if let Ok(mut guard) = NAMING_IN_FLIGHT.lock() {
+            if let Some(set) = guard.as_mut() {
+                set.remove(&session_id);
+            }
+        }
+    });
 }
 
 #[cfg(test)]
@@ -2026,5 +2263,21 @@ mod tests {
             ts: 0,
         }];
         assert!(is_music_query("高潮部分好燃啊", &hist));
+    }
+
+    #[test]
+    fn cleans_generated_session_titles() {
+        assert_eq!(
+            clean_generated_session_title("<think>reasoning...</think>\n「Rust 异步架构讨论。」").as_deref(),
+            Some("Rust 异步架构讨论")
+        );
+        assert_eq!(
+            clean_generated_session_title("标题：《WebDAV 同步方案》").as_deref(),
+            Some("WebDAV 同步方案")
+        );
+        assert_eq!(
+            clean_generated_session_title("\"Mac Audio Sync\"").as_deref(),
+            Some("Mac Audio Sync")
+        );
     }
 }

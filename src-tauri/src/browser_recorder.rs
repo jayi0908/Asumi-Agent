@@ -1218,10 +1218,10 @@ fn build_synthesizer_system_prompt() -> &'static str {
 用户在内嵌浏览器中自然点击并到达了目标通知页面，你需要结合捕获的 XHR/Fetch 流量、导航跳转（是否经过 CAS 认证）、Cookie 会话存在性、页面真实渲染内容（`domSnapshot.candidateLists`）以及前端模板/国际化字典（`domSnapshot.frontendTemplateHints` / `i18nHints`），自主组装出最准确、最稳定且**对人类自然可读**的「爬取对象（CrawlerTarget）」配置。
 
 【核心原则：数据层 + 表现层双上下文对齐（适用于所有现代 SPA）】
-许多现代网站（课程平台、OA、GitLab、Discourse 等）的 XHR JSON 接口只返回结构化字段与机器枚举（例如 `type: "homework_expiring_today"` / `"homework_score_updated"` 与多态 `payload`），而把「转译为自然语言句子」的逻辑放在前端模板或渲染 DOM 中。
+许多现代网站（项目平台、OA、GitLab、Discourse、监控系统等）的 XHR JSON 接口只返回结构化字段与机器枚举（例如 `type: "task_due_soon"` / `"status_updated"` 与多态 `payload`），而把「转译为自然语言句子」的逻辑放在前端模板或渲染 DOM 中。
 当你选用 JSON 接口作为数据源时，**必须同时参考 `topCapturedApiCalls` 与 `domSnapshot.frontendTemplateHints` / `domSnapshot.candidateLists` / `i18nHints`**：
-- 严禁把原始 snake_case 枚举（如 `homework_expiring_today`、`activity_opened`）直接作为给用户看的标题或摘要！
-- 严禁把 JSON 内部路径（如 `{{payload.course_name}}`）放进 `builtin:template_formatter` 而不在 `builtin:json_extract` 中处理！
+- 严禁把原始 snake_case 枚举（如 `task_due_soon`、`status_updated`）直接作为给用户看的标题或摘要！
+- 严禁把 JSON 内部路径（如 `{{payload.project}}`）放进 `builtin:template_formatter` 而不在 `builtin:json_extract` 中处理！
 - 优先在 `builtin:json_extract` 中使用 `typeField` + `typeTemplates` + `enumMap` + `|` 多字段回退 + `| datetime` 时间本地化，把每一种通知 `type` 和多态 `payload` 直接渲染成流畅的自然语言中文句子！
 
 【可用内置抓取组件（Fetcher）】
@@ -1239,19 +1239,19 @@ fn build_synthesizer_system_prompt() -> &'static str {
      itemsPath: "notifications",
      typeField: "type",
      typeTemplates: {
-       "homework_expiring_today": "课程《{{payload.course_name}}》的作业「{{payload.homework_title}}」即将于 {{payload.end_time | datetime}} 截止",
-       "homework_score_updated": "课程《{{payload.course_name}}》的作业「{{payload.homework_title}}」成绩已更新",
-       "*": "【{{payload.course_name | category}}】{{payload.homework_title | payload.activity_title | payload.bulletin_title | payload.title | type | map}}"
+       "task_due_soon": "【{{payload.project}}】「{{payload.title}}」将于 {{payload.due_at | datetime}} 截止",
+       "status_updated": "【{{payload.project}}】「{{payload.title}}」状态已更新",
+       "*": "【{{payload.project | category}}】{{payload.title | payload.subject | payload.name | type | map}}"
      },
      titleTemplate: "",
-     titleField: "payload.homework_title | payload.activity_title | payload.bulletin_title | title",
-     summaryTemplate: "{{type | map}} · {{payload.course_name}} · {{payload.end_time | timestamp | datetime}}",
+     titleField: "payload.title | payload.subject | title",
+     summaryTemplate: "{{type | map}} · {{payload.project}} · {{payload.due_at | timestamp | datetime}}",
      summaryField: "",
      enumMap: {
-       "homework_expiring_today": "作业今日截止",
-       "homework_score_updated": "作业成绩已更新"
+       "task_due_soon": "即将截止",
+       "status_updated": "状态已更新"
      },
-     urlTemplate: "https://host/course/{{payload.course_id}}/content",
+     urlTemplate: "https://example.com/projects/{{payload.project_id}}/items",
      urlField: "url",
      idField: "id",
      dateField: "timestamp | created_at",

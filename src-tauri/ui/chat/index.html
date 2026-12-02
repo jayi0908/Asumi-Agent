@@ -637,6 +637,16 @@
         white-space: nowrap;
       }
 
+      .att-meta {
+        font-size: 10px;
+        color: var(--muted);
+        padding: 1px 5px;
+        border-radius: 5px;
+        background: var(--hover);
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
       .att-rm {
         display: inline-flex;
         align-items: center;
@@ -654,6 +664,48 @@
       .att-rm:hover {
         background: var(--hover);
         color: var(--text);
+      }
+
+      .att-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+        padding-bottom: 4px;
+      }
+
+      .att-actions.empty {
+        display: none;
+      }
+
+      .att-action-pill {
+        display: inline-flex;
+        align-items: center;
+        height: 23px;
+        padding: 0 9px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--text-dim);
+        font: inherit;
+        font-size: 11px;
+        cursor: pointer;
+        transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+      }
+
+      .att-action-pill:hover {
+        background: var(--hover);
+        border-color: var(--border-strong);
+        color: var(--text);
+      }
+
+      .att-action-pill.primary {
+        border-color: var(--accent-soft);
+        background: var(--accent-soft);
+        color: var(--accent);
+      }
+
+      .att-action-pill.primary:hover {
+        filter: brightness(1.08);
       }
 
       textarea {
@@ -841,9 +893,16 @@
       <div class="composer-wrap">
         <div class="composer-card">
           <div class="attachments empty" id="attachments"></div>
+          <div class="att-actions empty" id="attachmentActions"></div>
           <textarea id="chatInput" rows="1" placeholder="问问あすみ，或聊聊手头的事…"></textarea>
           <div class="composer-bar">
             <div class="composer-tools">
+              <button type="button" class="tool-btn" id="pickFilesBtn" title="选择文件（只读解析，不修改原文件）">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+                </svg>
+                <span>文件</span>
+              </button>
               <button type="button" class="tool-btn" id="shotRegionBtn" title="框选屏幕区域提问">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M6 2v14a2 2 0 0 0 2 2h14" />
@@ -1195,10 +1254,55 @@
         box.scrollTop = box.scrollHeight
       }
 
+      const ATTACHMENT_QUICK_ACTIONS = [
+        {
+          label: '提取文本',
+          primary: true,
+          title: '本地直接输出已提取的纯文本与关键信号（无需调用模型，不修改原文件）',
+          localOnly: true
+        },
+        {
+          label: '提取关键信息',
+          title: '提炼主题、关键日期、金额/数字、待办事项与核心结论',
+          prompt:
+            '请基于附件内容提取关键信息（包括：核心主题、关键时间/截止日期、金额或重要数据、涉及人物/机构、待办事项与核心结论），用清晰的 Markdown 列表呈现。仅作只读分析，不要修改任何原文件。'
+        },
+        {
+          label: '内容摘要',
+          title: '用简洁要点总结附件内容',
+          prompt: '请用简洁清晰的要点为我总结附件的核心内容。仅作只读分析，不要修改任何原文件。'
+        },
+        {
+          label: '翻译为中文',
+          title: '将附件中的外文内容流畅翻译为中文',
+          prompt: '请将附件中的主要内容准确流畅地翻译为简体中文，保留原有结构与专有名词。'
+        }
+      ]
+
+      async function runLocalExtract() {
+        if (streaming || pendingAttachments.length === 0) return
+        setNotice('')
+        const atts = pendingAttachments.slice()
+        pendingAttachments = []
+        renderAttachments()
+        const res = await invoke('chat_extract_local_only', { attachments: atts })
+        if (res && res.ok && res.store) {
+          store = res.store
+          renderSessions()
+          renderMessages()
+        } else {
+          setNotice((res && res.error) || '本地提取失败', false)
+        }
+      }
+
       function renderAttachments() {
         const tray = $('attachments')
+        const actionBar = $('attachmentActions')
         tray.replaceChildren()
-        tray.classList.toggle('empty', pendingAttachments.length === 0)
+        actionBar.replaceChildren()
+        const isEmpty = pendingAttachments.length === 0
+        tray.classList.toggle('empty', isEmpty)
+        actionBar.classList.toggle('empty', isEmpty)
         pendingAttachments.forEach((att, idx) => {
           const chip = document.createElement('div')
           chip.className = 'att-chip'
@@ -1214,6 +1318,13 @@
           const name = document.createElement('span')
           name.className = 'att-name'
           name.textContent = att.name
+          chip.append(name)
+          if (att.kindLabel) {
+            const meta = document.createElement('span')
+            meta.className = 'att-meta'
+            meta.textContent = att.kindLabel
+            chip.append(meta)
+          }
           const rm = document.createElement('button')
           rm.type = 'button'
           rm.className = 'att-rm'
@@ -1222,9 +1333,28 @@
             pendingAttachments.splice(idx, 1)
             renderAttachments()
           })
-          chip.append(name, rm)
+          chip.append(rm)
           tray.append(chip)
         })
+        if (!isEmpty) {
+          for (const act of ATTACHMENT_QUICK_ACTIONS) {
+            const pill = document.createElement('button')
+            pill.type = 'button'
+            pill.className = 'att-action-pill' + (act.primary ? ' primary' : '')
+            pill.textContent = act.label
+            pill.title = act.title
+            pill.addEventListener('click', () => {
+              if (act.localOnly) {
+                runLocalExtract()
+              } else {
+                $('chatInput').value = act.prompt
+                updateSendButton()
+                sendCurrent()
+              }
+            })
+            actionBar.append(pill)
+          }
+        }
         updateSendButton()
       }
 
@@ -1336,6 +1466,15 @@
           $('messages').scrollTop = $('messages').scrollHeight
           return
         }
+        if (ev.type === 'session-titled' && ev.sessionId && ev.title) {
+          const target = (store.sessions || []).find((s) => s.id === ev.sessionId)
+          if (target) {
+            target.title = ev.title
+            renderSessions()
+            updateHeaderControls()
+          }
+          return
+        }
         if (ev.type === 'done') {
           streaming = false
           streamBubble = null
@@ -1443,6 +1582,20 @@
           store = res.store
           renderSessions()
           renderMessages()
+        }
+      })
+      $('pickFilesBtn').addEventListener('click', async () => {
+        try {
+          const res = await invoke('chat_pick_files')
+          if (res && Array.isArray(res.attachments) && res.attachments.length > 0) {
+            for (const att of res.attachments) {
+              pendingAttachments.push(att)
+            }
+            renderAttachments()
+            $('chatInput').focus()
+          }
+        } catch (err) {
+          setNotice(String(err || '选择文件失败'), false)
         }
       })
       $('shotFullBtn').addEventListener('click', () => invoke('chat_capture_screen', { interactive: false }))

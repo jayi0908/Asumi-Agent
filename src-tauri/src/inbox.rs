@@ -13,9 +13,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use tauri::AppHandle;
 
-use crate::{pet, settings};
+use crate::{file_inspect, pet, settings};
 
 const MAX_ITEMS: usize = 64;
+const MAX_INBOX_PREVIEW_CHARS: usize = 3_000;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,6 +27,9 @@ pub struct DroppedFile {
     pub is_dir: bool,
     pub size_bytes: u64,
     pub dropped_at: u64,
+    pub kind_label: String,
+    pub key_facts: Vec<String>,
+    pub extracted_preview: String,
 }
 
 static INBOX: Mutex<Vec<DroppedFile>> = Mutex::new(Vec::new());
@@ -37,103 +41,118 @@ fn now_unix() -> u64 {
         .unwrap_or(0)
 }
 
-/// Record dropped paths and give immediate desktop feedback through the pet.
+fn preview_snippet(text: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    for (idx, ch) in text.chars().enumerate() {
+        if idx >= max_chars {
+            out.push_str("…");
+            break;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Record dropped paths, run read-only text/key-info extraction in the background,
+/// and give immediate desktop feedback through the pet.
 pub fn handle_drop(app: &AppHandle, paths: Vec<PathBuf>) {
     if paths.is_empty() {
         return;
     }
-    let timestamp = now_unix();
-    let mut added = Vec::with_capacity(paths.len());
-
-    for path in paths {
-        let meta = std::fs::metadata(&path).ok();
-        let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
-        let size_bytes = if is_dir {
-            0
-        } else {
-            meta.as_ref().map(|m| m.len()).unwrap_or(0)
-        };
-        let name = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_string();
-        let extension = if is_dir {
-            String::new()
-        } else {
-            path.extension()
-                .and_then(|s| s.to_str())
-                .unwrap_or("")
-                .to_ascii_lowercase()
-        };
-        added.push(DroppedFile {
-            path: path.to_string_lossy().to_string(),
-            name,
-            extension,
-            is_dir,
-            size_bytes,
-            dropped_at: timestamp,
-        });
-    }
-
-    let count = added.len();
-    let first_name = added
-        .first()
-        .map(|f| f.name.clone())
-        .unwrap_or_default();
-
-    let added_for_chat = added.clone();
-
-    if let Ok(mut guard) = INBOX.lock() {
-        for item in added {
-            // Avoid duplicate entries for the same path; refresh timestamp instead.
-            guard.retain(|existing| existing.path != item.path);
-            guard.push(item);
-        }
-        if guard.len() > MAX_ITEMS {
-            let overflow = guard.len() - MAX_ITEMS;
-            guard.drain(0..overflow);
-        }
-    }
-
-    eprintln!("[asumi] inbox <- {count} dropped item(s)");
-
-    if settings::get().drop_to_chat {
-        crate::chat::open_with_files(app, added_for_chat);
-    }
-
-    // Optionally copy a ready-to-paste prompt to the macOS clipboard so the
-    // user can immediately ⌘V in DeepSeek Harness.
-    let copied = if settings::get().inbox_auto_copy {
-        copy_to_clipboard("请用 asumi_inbox 查看我刚拖给你的文件并帮我整理。")
-    } else {
-        false
-    };
-
-    // Give immediate visual feedback on the pet (bilingual zh + ja).
-    pet::set_emotion(app, "glad");
-    let (zh, ja) = if count == 1 && !first_name.is_empty() {
-        let zh = if copied {
-            format!("收到「{first_name}」啦！指令已复制，去工作台粘贴吧。")
-        } else {
-            format!("收到「{first_name}」啦！告诉我怎么处理吧。")
-        };
-        let ja = format!("「{first_name}」を受け取りました！　どう整理しましょうか、先輩？");
-        (zh, ja)
-    } else {
-        let zh = if copied {
-            format!("收到 {count} 个文件啦！指令已复制，去工作台粘贴吧。")
-        } else {
-            format!("收到 {count} 个文件啦！告诉我怎么整理吧。")
-        };
-        let ja = format!("{count}件のファイルを受け取りました！　整理はお任せくださいね、先輩。");
-        (zh, ja)
-    };
-    let hold_ms = pet::speech_hold_ms(&zh, &ja);
-    pet::say_pair(app, &zh, &ja);
-
     let handle = app.clone();
     std::thread::spawn(move || {
+        let timestamp = now_unix();
+        let mut inspections = Vec::with_capacity(paths.len());
+        let mut added = Vec::with_capacity(paths.len());
+
+        for path in paths.into_iter().take(12) {
+            if let Some(info) = file_inspect::inspect_path(&path) {
+                added.push(DroppedFile {
+                    path: info.path.clone(),
+                    name: info.name.clone(),
+                    extension: info.extension.clone(),
+                    is_dir: info.is_dir,
+                    size_bytes: info.size_bytes,
+                    dropped_at: timestamp,
+                    kind_label: info.kind_label.clone(),
+                    key_facts: info.key_facts.clone(),
+                    extracted_preview: preview_snippet(
+                        &info.extracted_text,
+                        MAX_INBOX_PREVIEW_CHARS,
+                    ),
+                });
+                inspections.push(info);
+            }
+        }
+
+        if added.is_empty() {
+            pet::restore_emotion(&handle);
+            return;
+        }
+
+        let count = added.len();
+        let first_name = added
+            .first()
+            .map(|f| f.name.clone())
+            .unwrap_or_default();
+        let first_kind = added
+            .first()
+            .map(|f| f.kind_label.clone())
+            .unwrap_or_default();
+
+        if let Ok(mut guard) = INBOX.lock() {
+            for item in added {
+                // Avoid duplicate entries for the same path; refresh timestamp instead.
+                guard.retain(|existing| existing.path != item.path);
+                guard.push(item);
+            }
+            if guard.len() > MAX_ITEMS {
+                let overflow = guard.len() - MAX_ITEMS;
+                guard.drain(0..overflow);
+            }
+        }
+
+        eprintln!("[asumi] inbox <- {count} dropped item(s) inspected (read-only)");
+
+        if settings::get().drop_to_chat {
+            crate::chat::open_with_inspections(&handle, inspections);
+        }
+
+        // Optionally copy a ready-to-paste prompt to the macOS clipboard so the
+        // user can immediately ⌘V in DeepSeek Harness.
+        let copied = if settings::get().inbox_auto_copy {
+            copy_to_clipboard("请用 asumi_inbox 查看我刚拖给你的文件并帮我提取文本与关键信息。")
+        } else {
+            false
+        };
+
+        // Give immediate visual feedback on the pet (bilingual zh + ja).
+        pet::set_emotion(&handle, "glad");
+        let (zh, ja) = if count == 1 && !first_name.is_empty() {
+            let kind_suffix = if first_kind.is_empty() {
+                String::new()
+            } else {
+                format!("（{first_kind}）")
+            };
+            let zh = if copied {
+                format!("已读取「{first_name}」{kind_suffix}！指令已复制，去工作台粘贴吧。")
+            } else {
+                format!("已读取「{first_name}」{kind_suffix}，可以提取文本或关键信息哦。")
+            };
+            let ja = format!("「{first_name}」を読み取りました！　テキストや要点をまとめましょうか、先輩？");
+            (zh, ja)
+        } else {
+            let zh = if copied {
+                format!("已读取 {count} 个文件！指令已复制，去工作台粘贴吧。")
+            } else {
+                format!("已读取 {count} 个文件，可以一起提取文本或关键信息哦。")
+            };
+            let ja = format!("{count}件のファイルを読み取りました！　要点をまとめましょうか、先輩？");
+            (zh, ja)
+        };
+        let hold_ms = pet::speech_hold_ms(&zh, &ja);
+        pet::say_pair(&handle, &zh, &ja);
+
         std::thread::sleep(std::time::Duration::from_millis(hold_ms));
         pet::speech_done(&handle);
         pet::restore_emotion(&handle);

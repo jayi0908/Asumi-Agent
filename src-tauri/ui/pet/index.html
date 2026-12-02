@@ -55,7 +55,7 @@
         opacity: 1;
         transform: none;
         transition:
-          opacity 0.42s ease,
+          opacity 0.32s cubic-bezier(0.22, 1, 0.36, 1),
           transform 0.44s cubic-bezier(0.22, 0.9, 0.3, 1.16);
         will-change: opacity, transform;
       }
@@ -91,6 +91,15 @@
 
       body[data-presence="hidden"] .stage {
         opacity: 0;
+      }
+
+      /* 点击穿透模式下点击立绘区域时渐变透明，点击其他位置恢复。 */
+      body[data-presence="always"].asumi-click-evade .stage,
+      body[data-presence="ghost"].asumi-active.asumi-click-evade .stage {
+        opacity: 0;
+        transition:
+          opacity 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+          transform 0.44s cubic-bezier(0.22, 0.9, 0.3, 1.16);
       }
 
       /* 顶部轻量状态胶囊（桌面同步歌词 & DSH/DSHU Agent 联动状态），完全穿透鼠标。 */
@@ -274,7 +283,7 @@
         transition: transform 0.25s ease;
       }
 
-      /* 等比缩放四角手柄：默认透明，悬停桌宠时轻柔浮现，锁定不移动时自动隐藏。 */
+      /* 等比缩放四角手柄：默认完全隐藏且不拦截鼠标，仅当光标位于桌宠窗口内时浮现。 */
       .resize-grip {
         position: absolute;
         width: 24px;
@@ -288,6 +297,7 @@
         background: rgba(15, 23, 42, 0.42);
         border: 1px solid rgba(148, 163, 184, 0.32);
         opacity: 0;
+        pointer-events: none;
         cursor: nwse-resize;
         transition: opacity 0.16s ease, background 0.14s ease, transform 0.14s ease;
       }
@@ -304,19 +314,23 @@
         bottom: 6px;
         right: 6px;
       }
-      .stage:hover .resize-grip,
+      body.asumi-hover .resize-grip,
       body.asumi-resizing .resize-grip {
         opacity: 0.58;
+        pointer-events: auto;
       }
-      .resize-grip:hover,
+      body.asumi-hover .resize-grip:hover,
       body.asumi-resizing .resize-grip.active {
         opacity: 1;
         background: rgba(30, 41, 59, 0.78);
         border-color: rgba(96, 165, 250, 0.65);
         transform: scale(1.06);
       }
-      body.no-move .resize-grip {
+      body.no-move .resize-grip,
+      body.asumi-click-evade .resize-grip {
         display: none;
+        opacity: 0;
+        pointer-events: none;
       }
 
       @keyframes float {
@@ -417,6 +431,7 @@
         if (typeof style.noMove === 'boolean') {
           noMove = style.noMove
           document.body.classList.toggle('no-move', noMove)
+          if (noMove) document.body.classList.remove('asumi-hover')
         }
         const scaleVal = Number(style.scale)
         if (Number.isFinite(scaleVal) && scaleVal >= 0.45 && scaleVal <= 2.0) {
@@ -601,6 +616,7 @@
         }
         stopStreams()
         document.body.classList.remove('asumi-active')
+        document.body.classList.remove('asumi-click-evade')
         caption.classList.remove('show')
         window.__asumiRestoreEmotion()
       }
@@ -1230,6 +1246,16 @@
           }
         })
       }
+
+      window.__asumiSetHover = (hovered) => {
+        document.body.classList.toggle('asumi-hover', Boolean(hovered) && !noMove)
+      }
+      window.__asumiSetClickEvade = (evade) => {
+        document.body.classList.toggle('asumi-click-evade', Boolean(evade))
+      }
+      document.addEventListener('mouseleave', () => {
+        if (!resizeState) document.body.classList.remove('asumi-hover')
+      })
 
       bindResizeGrip(document.getElementById('resizeGripTl'), 'bottom-right', -1)
       bindResizeGrip(document.getElementById('resizeGripBr'), 'top-left', 1)

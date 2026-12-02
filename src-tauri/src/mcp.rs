@@ -1201,12 +1201,26 @@ fn tool_inbox() -> Value {
     let lines: Vec<String> = items
         .iter()
         .map(|f| {
-            let kind = if f.is_dir { "文件夹" } else { "文件" };
-            format!("- [{kind}] {}（{} bytes）→ {}", f.name, f.size_bytes, f.path)
+            let kind = if !f.kind_label.is_empty() {
+                f.kind_label.as_str()
+            } else if f.is_dir {
+                "文件夹"
+            } else {
+                "文件"
+            };
+            let mut block = format!("- [{kind}] {}（{} bytes）→ {}", f.name, f.size_bytes, f.path);
+            if !f.key_facts.is_empty() {
+                block.push_str(&format!("\n  关键信息：{}", f.key_facts.join(" | ")));
+            }
+            if !f.extracted_preview.trim().is_empty() {
+                let preview: String = f.extracted_preview.chars().take(600).collect();
+                block.push_str(&format!("\n  文本预览：\n  {}", preview.replace('\n', "\n  ")));
+            }
+            block
         })
         .collect();
     text_result(
-        &format!("先輩拖给あすみ的待处理文件（共 {} 项）：\n{}", items.len(), lines.join("\n")),
+        &format!("先輩拖给あすみ的待处理文件（共 {} 项，只读解析）：\n{}", items.len(), lines.join("\n")),
         false,
     )
 }

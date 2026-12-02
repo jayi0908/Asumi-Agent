@@ -12,9 +12,10 @@
 //! animation, so a peek is a CSS transform rather than a window being moved
 //! frame by frame.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tauri::image::Image;
 use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
@@ -108,6 +109,33 @@ pub fn differential_state() -> DifferentialState {
 /// The click-through preference, cached for the hit-test loop.
 static CLICK_THROUGH: AtomicBool = AtomicBool::new(false);
 
+/// True while Asumi has smoothly faded transparent in click-through mode
+/// after the user clicked inside her sprite area (restores on click elsewhere).
+static CLICK_EVADE: AtomicBool = AtomicBool::new(false);
+
+/// Timestamp (unix ms) when click-through was last enabled, used to ignore the
+/// menu-selection click itself during a short grace window.
+static CLICK_THROUGH_ENABLED_AT_MS: AtomicU64 = AtomicU64::new(0);
+
+/// Approximate timestamp (unix ms) until which a `ghost`-mode reveal/utterance
+/// keeps Asumi visibly on screen.
+static GHOST_VISIBLE_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(target_os = "macos")]
+static MONITOR_INSTALLED: AtomicBool = AtomicBool::new(false);
+
+/// Last hover state pushed to the pet page (`body.asumi-hover`), used so the
+/// corner resize grips appear ONLY while the cursor is actually over the pet
+/// window (never getting stuck on WebKit `:hover` when `click_through` toggles).
+static LAST_HOVER: AtomicBool = AtomicBool::new(false);
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 /// Last applied `ignore_cursor_events` state; reset when preference toggles.
 static LAST_IGNORE: Mutex<Option<bool>> = Mutex::new(None);
 
@@ -188,11 +216,17 @@ pub fn ensure(app: &AppHandle) {
             apply_click_through(app, current.click_through);
             apply_position(app);
             apply_presence(app, &current.presence);
-            // One sampler lets the pointer through everywhere except the
-            // character while click-through is on, which is what keeps
-            // right-click and drag available in that mode.
+            // Sampler enforces pixel-accurate silhouette pass-through in normal
+            // mode, 100% full click-through (including sprite area) when
+            // click-through is enabled, and click-to-fade transparency on global
+            // mouse-down events.
+            let (click_tx, click_rx) = mpsc::sync_channel::<()>(16);
+            #[cfg(target_os = "macos")]
+            install_macos_mouse_monitors(app, click_tx);
+            #[cfg(not(target_os = "macos"))]
+            drop(click_tx);
             let sampling = app.clone();
-            std::thread::spawn(move || hit_test_loop(sampling));
+            std::thread::spawn(move || hit_test_loop(sampling, click_rx));
             eprintln!("[asumi] pet window created");
         }
         Err(error) => eprintln!("[asumi] pet window failed: {error}"),
@@ -282,6 +316,7 @@ pub fn apply_window_style(app: &AppHandle) {
             payload
         ),
     );
+    resync_click_through(app);
 }
 
 /// Proportionally resize the pet window (`360:420`) with configurable anchor
@@ -586,6 +621,13 @@ pub fn apply_presence(app: &AppHandle, mode: &str) {
         ),
     );
 
+    if matches!(mode, "hidden" | "ghost") {
+        LAST_HOVER.store(false, Ordering::SeqCst);
+        GHOST_VISIBLE_UNTIL_MS.store(0, Ordering::SeqCst);
+        set_click_evade(app, false);
+        eval(app, "window.__asumiSetHover && window.__asumiSetHover(false)");
+    }
+
     if let Some(pet) = app.get_webview_window(LABEL) {
         match mode {
             "hidden" => {
@@ -598,6 +640,7 @@ pub fn apply_presence(app: &AppHandle, mode: &str) {
             }
         }
     }
+    resync_click_through(app);
     eprintln!("[asumi] presence -> {mode}");
 }
 
@@ -633,34 +676,150 @@ pub fn set_appearance(app: &AppHandle, module: &str) {
     crate::tray::refresh(app);
 }
 
-/// Apply the click-through preference.
-///
-/// The cached flag is what the hit-test loop reads; when click-through is off
-/// the whole window is interactive, and when it is on the loop only makes
-/// opaque pixels of the character interactive while transparent areas pass
-/// every click straight through.
-pub fn apply_click_through(app: &AppHandle, enabled: bool) {
-    CLICK_THROUGH.store(enabled, Ordering::SeqCst);
-    if let Ok(mut guard) = LAST_IGNORE.lock() {
-        *guard = None;
+/// Update the click-to-fade transparency state (`body.asumi-click-evade`) on
+/// the pet webview when it changes.
+fn set_click_evade(app: &AppHandle, evade: bool) {
+    if CLICK_EVADE.swap(evade, Ordering::SeqCst) != evade {
+        let js = if evade {
+            "window.__asumiSetClickEvade && window.__asumiSetClickEvade(true)"
+        } else {
+            "window.__asumiSetClickEvade && window.__asumiSetClickEvade(false)"
+        };
+        eval(app, js);
     }
-    set_ignore_on_main(app, enabled);
 }
 
-/// Re-assert click-through state after macOS focus changes so AppKit never
-/// leaves the transparent pet window swallowing clicks.
-pub fn resync_click_through(app: &AppHandle) {
-    if !CLICK_THROUGH.load(Ordering::SeqCst) {
-        return;
-    }
+/// Apply the click-through preference.
+///
+/// * When `enabled` is `true` (**点击穿透模式**): 100% of the pet window
+///   (including the sprite area) passes every mouse event straight through to
+///   underlying windows. Clicking inside the sprite area smoothly fades Asumi
+///   transparent so the user can see and click behind her; clicking elsewhere
+///   restores her opacity.
+/// * When `enabled` is `false` (**普通交互模式**): transparent empty margins
+///   still pass clicks through, while Asumi's silhouette and corner resize
+///   grips remain interactive.
+pub fn apply_click_through(app: &AppHandle, enabled: bool) {
+    CLICK_THROUGH.store(enabled, Ordering::SeqCst);
+    POINTER_ENGAGED.store(false, Ordering::SeqCst);
+    set_click_evade(app, false);
     if let Ok(mut guard) = LAST_IGNORE.lock() {
         *guard = None;
     }
-    let ignore = app
-        .get_webview_window(LABEL)
-        .map(|w| !pointer_over_character(app, &w))
-        .unwrap_or(true);
+    if enabled {
+        CLICK_THROUGH_ENABLED_AT_MS.store(now_ms(), Ordering::SeqCst);
+        LAST_HOVER.store(false, Ordering::SeqCst);
+        eval(app, "window.__asumiSetHover && window.__asumiSetHover(false)");
+        set_ignore_on_main(app, true);
+    } else {
+        let ignore = app
+            .get_webview_window(LABEL)
+            .map(|w| !pointer_over_character(app, &w))
+            .unwrap_or(false);
+        set_ignore_on_main(app, ignore);
+    }
+}
+
+/// Re-assert click-through state after macOS focus or window-level changes so
+/// AppKit never leaves the transparent pet window swallowing clicks.
+pub fn resync_click_through(app: &AppHandle) {
+    if let Ok(mut guard) = LAST_IGNORE.lock() {
+        *guard = None;
+    }
+    let ignore = if CLICK_THROUGH.load(Ordering::SeqCst) {
+        true
+    } else {
+        app.get_webview_window(LABEL)
+            .map(|w| !pointer_over_character(app, &w))
+            .unwrap_or(false)
+    };
     set_ignore_on_main(app, ignore);
+}
+
+#[cfg(target_os = "macos")]
+fn macos_ns_window_ignores_mouse(window: &tauri::WebviewWindow) -> Option<bool> {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    use std::ffi::c_void;
+
+    let ptr = window.ns_window().ok()?;
+    let ns_win = ptr as *mut c_void as *mut AnyObject;
+    if ns_win.is_null() {
+        return None;
+    }
+    let actual: bool = unsafe { msg_send![ns_win, ignoresMouseEvents] };
+    Some(actual)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn macos_ns_window_ignores_mouse(_window: &tauri::WebviewWindow) -> Option<bool> {
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn macos_pressed_mouse_buttons() -> usize {
+    use objc2::msg_send;
+    use objc2::runtime::AnyClass;
+
+    let Some(cls) = AnyClass::get(c"NSEvent") else {
+        return 0;
+    };
+    unsafe { msg_send![cls, pressedMouseButtons] }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn macos_pressed_mouse_buttons() -> usize {
+    0
+}
+
+#[cfg(target_os = "macos")]
+fn install_macos_mouse_monitors(app: &AppHandle, tx: mpsc::SyncSender<()>) {
+    if MONITOR_INSTALLED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let _ = app.run_on_main_thread(move || {
+        use objc2::msg_send;
+        use objc2::runtime::{AnyClass, AnyObject};
+
+        let Some(ns_event_cls) = AnyClass::get(c"NSEvent") else {
+            return;
+        };
+        // NSEventMaskLeftMouseDown (1<<1) | RightMouseDown (1<<3) | OtherMouseDown (1<<25).
+        // Mouse monitors require zero Accessibility / Input Monitoring permissions on macOS.
+        let mask: u64 = (1u64 << 1) | (1u64 << 3) | (1u64 << 25);
+
+        let tx_global = tx.clone();
+        let global_block = block2::RcBlock::new(move |_ev: *mut AnyObject| {
+            let _ = tx_global.try_send(());
+        });
+        let tx_local = tx;
+        let local_block = block2::RcBlock::new(move |ev: *mut AnyObject| -> *mut AnyObject {
+            let _ = tx_local.try_send(());
+            ev
+        });
+
+        unsafe {
+            let global_token: *mut AnyObject = msg_send![
+                ns_event_cls,
+                addGlobalMonitorForEventsMatchingMask: mask,
+                handler: &*global_block
+            ];
+            if !global_token.is_null() {
+                let _: *mut AnyObject = msg_send![global_token, retain];
+            }
+            let local_token: *mut AnyObject = msg_send![
+                ns_event_cls,
+                addLocalMonitorForEventsMatchingMask: mask,
+                handler: &*local_block
+            ];
+            if !local_token.is_null() {
+                let _: *mut AnyObject = msg_send![local_token, retain];
+            }
+        }
+        // Keep blocks alive for the process lifetime.
+        std::mem::forget(global_block);
+        std::mem::forget(local_block);
+    });
 }
 
 fn set_ignore_on_main(app: &AppHandle, ignore: bool) {
@@ -668,42 +827,210 @@ fn set_ignore_on_main(app: &AppHandle, ignore: bool) {
     let _ = app.run_on_main_thread(move || {
         if let Some(window) = handle.get_webview_window(LABEL) {
             let _ = window.set_ignore_cursor_events(ignore);
+            #[cfg(target_os = "macos")]
+            {
+                use objc2::msg_send;
+                use objc2::runtime::AnyObject;
+                use std::ffi::c_void;
+
+                if let Ok(ptr) = window.ns_window() {
+                    let ns_win = ptr as *mut c_void as *mut AnyObject;
+                    if !ns_win.is_null() {
+                        unsafe {
+                            let _: () = msg_send![ns_win, setIgnoresMouseEvents: ignore];
+                            if ignore {
+                                let is_key: bool = msg_send![ns_win, isKeyWindow];
+                                if is_key {
+                                    let _: () = msg_send![ns_win, resignKeyWindow];
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     });
 }
 
-/// Sample the pointer and keep the window interactive only over Asumi's
-/// opaque pixels while click-through is on.
-fn hit_test_loop(app: AppHandle) {
+/// Sample the pointer and global clicks:
+/// * In normal mode (`click_through == false`), transparent margins pass
+///   clicks through while Asumi's silhouette + corner resize grips remain
+///   interactive.
+/// * In click-through mode (`click_through == true`), 100% of the window
+///   ignores cursor events (including the sprite area). Clicking inside the
+///   sprite area smoothly fades Asumi transparent; clicking elsewhere restores
+///   her opacity.
+fn hit_test_loop(app: AppHandle, click_rx: mpsc::Receiver<()>) {
+    let mut prev_buttons: usize = 0;
+    let mut last_click_ms: u64 = 0;
+
     loop {
-        std::thread::sleep(HIT_TEST_INTERVAL);
+        let monitor_clicked = click_rx.recv_timeout(HIT_TEST_INTERVAL).is_ok();
+        while click_rx.try_recv().is_ok() {}
+
+        let cur_buttons = macos_pressed_mouse_buttons();
+        let button_rising = prev_buttons == 0 && cur_buttons != 0;
+        prev_buttons = cur_buttons;
+
+        let now = now_ms();
+        let clicked_now = monitor_clicked
+            || (button_rising && now.saturating_sub(last_click_ms) > 35);
+        if clicked_now {
+            last_click_ms = now;
+        }
+
         let Some(window) = app.get_webview_window(LABEL) else {
             continue;
         };
-        let ignore = if CLICK_THROUGH.load(Ordering::SeqCst) {
-            !pointer_over_character(&app, &window)
+        let click_through = CLICK_THROUGH.load(Ordering::SeqCst);
+        let ignore = if click_through {
+            true
         } else {
-            false
+            !pointer_over_character(&app, &window)
         };
-        let changed = {
+        let needs_sync = {
             let Ok(mut guard) = LAST_IGNORE.lock() else {
                 continue;
             };
-            if *guard != Some(ignore) {
+            let actual_mismatch = macos_ns_window_ignores_mouse(&window)
+                .map(|actual| actual != ignore)
+                .unwrap_or(false);
+            if *guard != Some(ignore) || actual_mismatch {
                 *guard = Some(ignore);
                 true
             } else {
                 false
             }
         };
-        if changed {
+        if needs_sync {
             set_ignore_on_main(&app, ignore);
+        }
+
+        let hovered = if click_through {
+            false
+        } else {
+            !ignore
+        };
+        if LAST_HOVER.swap(hovered, Ordering::SeqCst) != hovered {
+            let js = if hovered {
+                "window.__asumiSetHover && window.__asumiSetHover(true)"
+            } else {
+                "window.__asumiSetHover && window.__asumiSetHover(false)"
+            };
+            eval(&app, js);
+        }
+
+        if click_through && clicked_now {
+            // Short grace period right after enabling click-through so clicking
+            // the menu item itself does not immediately fade Asumi.
+            if now.saturating_sub(CLICK_THROUGH_ENABLED_AT_MS.load(Ordering::SeqCst)) >= 180 {
+                let mode = presence();
+                let visually_shown = window.is_visible().unwrap_or(false)
+                    && (mode == "always"
+                        || (mode == "ghost"
+                            && now < GHOST_VISIBLE_UNTIL_MS.load(Ordering::SeqCst)));
+                if !visually_shown {
+                    set_click_evade(&app, false);
+                } else if cursor_hits_sprite(&app, &window) {
+                    set_click_evade(&app, true);
+                } else {
+                    set_click_evade(&app, false);
+                }
+            }
         }
     }
 }
 
+/// Fill interior horizontal gaps `[first_opaque..=last_opaque]` on each scanline
+/// of a silhouette hit-mask so narrow transparent gaps between hair strands and
+/// collar still register as inside the sprite area (`立绘区域`), while exterior
+/// transparent margins remain `false`.
+fn fill_mask_interior_spans(mask: &mut [bool], w: usize, h: usize) {
+    if mask.len() < w * h {
+        return;
+    }
+    for y in 0..h {
+        let row = y * w;
+        let mut first = None;
+        let mut last = None;
+        for x in 0..w {
+            if mask[row + x] {
+                if first.is_none() {
+                    first = Some(x);
+                }
+                last = Some(x);
+            }
+        }
+        if let (Some(l), Some(r)) = (first, last) {
+            for x in l..=r {
+                mask[row + x] = true;
+            }
+        }
+    }
+}
+
+/// Pure hit-test: returns `true` iff logical window point `(x, y)` lands inside
+/// the character's sprite silhouette mask (or fallback `rect`).
+fn point_hits_mask_or_rect(
+    x: f64,
+    y: f64,
+    win_w: f64,
+    win_h: f64,
+    mask: Option<&[bool]>,
+    rect: Option<(f64, f64, f64, f64)>,
+) -> bool {
+    if win_w <= 0.0 || win_h <= 0.0 || x < 0.0 || y < 0.0 || x >= win_w || y >= win_h {
+        return false;
+    }
+    if let Some(mask) = mask {
+        if mask.len() == MASK_W * MASK_H {
+            let cx = ((x / win_w) * MASK_W as f64).floor() as isize;
+            let cy = ((y / win_h) * MASK_H as f64).floor() as isize;
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let nx = cx + dx;
+                    let ny = cy + dy;
+                    if nx >= 0
+                        && ny >= 0
+                        && (nx as usize) < MASK_W
+                        && (ny as usize) < MASK_H
+                        && mask[(ny as usize) * MASK_W + (nx as usize)]
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+    }
+    let (rx, ry, rw, rh) = rect.unwrap_or((0.0, 0.0, win_w, win_h));
+    x >= rx - HIT_TEST_MARGIN
+        && y >= ry - HIT_TEST_MARGIN
+        && x < rx + rw + HIT_TEST_MARGIN
+        && y < ry + rh + HIT_TEST_MARGIN
+}
+
+/// Strict silhouette check (never expanded by `POINTER_ENGAGED`), used in
+/// click-through mode to decide whether a global click landed on the sprite
+/// area (`立绘区域`) or outside it.
+fn cursor_hits_sprite(app: &AppHandle, window: &tauri::WebviewWindow) -> bool {
+    let (Ok(cursor), Ok(origin), Ok(scale)) =
+        (app.cursor_position(), window.outer_position(), window.scale_factor())
+    else {
+        return false;
+    };
+    let x = (cursor.x - origin.x as f64) / scale;
+    let y = (cursor.y - origin.y as f64) / scale;
+    let (win_w, win_h) = effective_size();
+    let mask_guard = HIT_MASK.lock().ok();
+    let mask = mask_guard.as_deref().and_then(|o| o.as_deref());
+    let rect = HIT_RECT.lock().ok().and_then(|g| *g);
+    point_hits_mask_or_rect(x, y, win_w, win_h, mask, rect)
+}
+
 /// Whether the pointer is over an opaque pixel of the character (or actively
 /// resizing / traveling to a corner resize grip after engaging the character).
+/// Used only in normal interactive mode (`click_through == false`).
 fn pointer_over_character(app: &AppHandle, window: &tauri::WebviewWindow) -> bool {
     if RESIZING.load(Ordering::SeqCst) {
         return true;
@@ -723,40 +1050,10 @@ fn pointer_over_character(app: &AppHandle, window: &tauri::WebviewWindow) -> boo
         return false;
     }
 
-    let mut hit = false;
-    // Prefer pixel-accurate alpha mask when available (covers both SD & tachie).
-    if let Ok(guard) = HIT_MASK.lock() {
-        if let Some(mask) = guard.as_ref() {
-            let cx = ((x / win_w) * MASK_W as f64).floor() as isize;
-            let cy = ((y / win_h) * MASK_H as f64).floor() as isize;
-            // Small 1-cell neighborhood smooths thin hair edges without leaking
-            // into the transparent margins.
-            'mask_loop: for dy in -1..=1 {
-                for dx in -1..=1 {
-                    let nx = cx + dx;
-                    let ny = cy + dy;
-                    if nx >= 0 && ny >= 0 && (nx as usize) < MASK_W && (ny as usize) < MASK_H {
-                        if mask[(ny as usize) * MASK_W + (nx as usize)] {
-                            hit = true;
-                            break 'mask_loop;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if !hit && HIT_MASK.lock().ok().and_then(|g| g.as_ref().map(|_| ())).is_none() {
-        let reported = HIT_RECT.lock().ok().and_then(|guard| *guard);
-        let (rx, ry, rw, rh) = match reported {
-            Some(rect) => rect,
-            None => (0.0, 0.0, win_w, win_h),
-        };
-        hit = x >= rx - HIT_TEST_MARGIN
-            && y >= ry - HIT_TEST_MARGIN
-            && x < rx + rw + HIT_TEST_MARGIN
-            && y < ry + rh + HIT_TEST_MARGIN;
-    }
+    let mask_guard = HIT_MASK.lock().ok();
+    let mask = mask_guard.as_deref().and_then(|o| o.as_deref());
+    let rect = HIT_RECT.lock().ok().and_then(|g| *g);
+    let hit = point_hits_mask_or_rect(x, y, win_w, win_h, mask, rect);
 
     if hit {
         POINTER_ENGAGED.store(true, Ordering::SeqCst);
@@ -811,6 +1108,7 @@ fn build_sd_mask() -> Option<Vec<bool>> {
             }
         }
     }
+    fill_mask_interior_spans(&mut mask, MASK_W, MASK_H);
     Some(mask)
 }
 
@@ -859,6 +1157,7 @@ fn build_sprite_mask(pack: &str, body_id: &str) -> Option<Vec<bool>> {
             }
         }
     }
+    fill_mask_interior_spans(&mut mask, MASK_W, MASK_H);
     Some(mask)
 }
 
@@ -908,6 +1207,7 @@ pub fn apply_on_top(app: &AppHandle, enabled: bool) {
     if let Some(pet) = app.get_webview_window(LABEL) {
         let _ = pet.set_always_on_top(enabled);
     }
+    resync_click_through(app);
 }
 
 /// Toggle always-on-top and remember it.
@@ -924,6 +1224,7 @@ pub fn apply_all_spaces(app: &AppHandle, enabled: bool) {
     if let Some(pet) = app.get_webview_window(LABEL) {
         let _ = pet.set_visible_on_all_workspaces(enabled);
     }
+    resync_click_through(app);
 }
 
 /// Toggle follow-across-desktops and remember it.
@@ -1064,6 +1365,7 @@ pub fn say_pair(app: &AppHandle, zh: &str, ja: &str) {
 
 /// Show a caption, revealing the pet when she is in ghost mode.
 pub fn say(app: &AppHandle, text: &str) {
+    GHOST_VISIBLE_UNTIL_MS.store(now_ms().saturating_add(15_000), Ordering::SeqCst);
     reveal(app);
     eval(
         app,
@@ -1077,6 +1379,7 @@ pub fn say(app: &AppHandle, text: &str) {
 /// agent hands the spoken half to the voice service, and synthesis can take
 /// seconds, so "she said it" is only true once the player has stopped.
 pub fn speech_done(app: &AppHandle) {
+    GHOST_VISIBLE_UNTIL_MS.store(now_ms().saturating_add(4_200), Ordering::SeqCst);
     eval(app, "window.__asumiSpeechDone && window.__asumiSpeechDone()");
 }
 
@@ -1085,9 +1388,11 @@ pub fn reveal(app: &AppHandle) {
     if presence() != "ghost" {
         return;
     }
+    GHOST_VISIBLE_UNTIL_MS.store(now_ms().saturating_add(10_000), Ordering::SeqCst);
     if let Some(pet) = app.get_webview_window(LABEL) {
         let _ = pet.show();
     }
+    resync_click_through(app);
     eval(app, "window.__asumiReveal && window.__asumiReveal()");
 }
 
@@ -1118,5 +1423,40 @@ mod tests {
             let h = (HEIGHT * s).round();
             assert!((w / h - (6.0 / 7.0)).abs() < 0.01);
         }
+    }
+
+    #[test]
+    fn fills_interior_horizontal_spans_without_bleeding_outside() {
+        let mut mask = vec![false; 10 * 3];
+        // Row 1: opaque hair at x=2 and x=7 with interior gap at x=3..=6
+        mask[10 + 2] = true;
+        mask[10 + 7] = true;
+        fill_mask_interior_spans(&mut mask, 10, 3);
+        // Row 0 & Row 2 stay empty
+        assert!(mask[0..10].iter().all(|&v| !v));
+        assert!(mask[20..30].iter().all(|&v| !v));
+        // Row 1: exterior x=0,1,8,9 remain false; interior x=2..=7 become true
+        assert!(!mask[10 + 0] && !mask[10 + 1] && !mask[10 + 8] && !mask[10 + 9]);
+        for x in 2..=7 {
+            assert!(mask[10 + x], "expected x={x} to be filled");
+        }
+    }
+
+    #[test]
+    fn point_hits_mask_or_rect_distinguishes_sprite_from_outside() {
+        let mut mask = vec![false; MASK_W * MASK_H];
+        // Put an opaque torso block in the center-bottom of the mask.
+        for y in 40..MASK_H {
+            for x in 30..60 {
+                mask[y * MASK_W + x] = true;
+            }
+        }
+        // Inside sprite torso
+        assert!(point_hits_mask_or_rect(180.0, 300.0, 360.0, 420.0, Some(&mask), None));
+        // Transparent top-left corner inside window
+        assert!(!point_hits_mask_or_rect(10.0, 10.0, 360.0, 420.0, Some(&mask), None));
+        // Completely outside window
+        assert!(!point_hits_mask_or_rect(-5.0, 200.0, 360.0, 420.0, Some(&mask), None));
+        assert!(!point_hits_mask_or_rect(400.0, 200.0, 360.0, 420.0, Some(&mask), None));
     }
 }

@@ -89,7 +89,6 @@ xattr -dr com.apple.quarantine "/Applications/Asumi Agent.app"
 ## 謝辞
 
 - [ハミダシクリエイティブ](https://madosoft.net/hamidashi) — あすみのキャラクターデザインと性格のインスピレーション。
-- [Cherry Studio](https://github.com/CherryHQ/cherry-studio) — 共通するデスクトップ機能のデザイン参考。
 - [Style-Bert-VITS2](https://github.com/litagin02/Style-Bert-VITS2) — 日本語ニューラル音声合成エンジン。
 
 ## ライセンス

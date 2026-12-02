@@ -4,15 +4,14 @@
 > 分支：`feat/dsh-engine`
 > 目的：验证 `@deepseek-ai/dsh`（Cordis + Harness）能否作为 Asumi Agent 的插件化引擎，运行在 Tauri 桌面壳之下。
 >
-> **历史文档**：结论仍然有效，但 §④ 与各表格里提到的 "Cherry Node 后端 / 渲染层" 资产
-> 已从本分支移除（保留在 `migration-plan` 分支）。当前架构见
-> [`dsh-engine.md`](./dsh-engine.md)。
+> **历史文档**：记录早期探索 DSH 插件机制的验证结论；当前独立宿主 + MCP 解耦架构详见
+> [`architecture.md`](./architecture.md)。
 
 ---
 
 ## 验证结论（一句话）
 
-**DSH 可以作为 Asumi Agent 的引擎** —— Cordis 插件框架、bundle/profile 组合机制、web client 均可正常工作；Tauri 壳只需改为 spawn DSH 子进程即可替代当前的 Cherry Node 后端。
+**DSH 可以作为 Asumi Agent 的引擎** —— Cordis 插件框架、bundle/profile 组合机制、web client 均可正常工作；Tauri 壳只需 spawn DSH 子进程即可承载 web client。
 
 ---
 
@@ -119,14 +118,6 @@ pnpm dsh --profile asumi --no-open
 ---
 
 ## ④ Tauri 承载可行性
-
-### 当前架构（Cherry 模式）
-
-```
-Tauri (Rust)
-  └─ spawn_backend_loop → pnpm exec tsx src/backend/index.ts  (Cherry Node 后端)
-      └─ devUrl → http://127.0.0.1:1420/windows/main/index.html  (Vite + Cherry 渲染)
-```
 
 ### 目标架构（DSH 模式）
 

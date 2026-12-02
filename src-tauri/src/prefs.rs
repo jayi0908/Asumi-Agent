@@ -93,6 +93,7 @@ pub fn shell_settings() -> Value {
             "settingsThemes": SETTINGS_THEMES,
             "quickChatLayouts": QUICK_CHAT_LAYOUTS,
             "chatProviders": CHAT_PROVIDERS,
+            "providerPresets": crate::providers::catalog_json(),
             "harnesses": settings::detected_harnesses(),
             "voices": voice::selectable(),
         },
@@ -235,6 +236,27 @@ pub fn audio_stop() {
     audio::stop();
 }
 
+/// Apply a freshly saved or restored `ShellSettings` across all runtime subsystems.
+pub fn apply_runtime_settings(app: &AppHandle, saved: &ShellSettings) {
+    pet::apply_presence(app, &saved.presence);
+    pet::apply_appearance(app, &saved.appearance);
+    pet::apply_click_through(app, saved.click_through);
+    pet::apply_on_top(app, saved.on_top);
+    pet::apply_all_spaces(app, saved.all_spaces);
+    // The sprite root may have moved, so re-allow it before the page reloads a
+    // layer, then hand over the new form and catalog.
+    sprite::allow(app);
+    pet::apply_form(app, &saved.pet_form);
+    pet::apply_sprite(app);
+    pet::apply_caption_style(app);
+    pet::apply_window_style(app);
+    backgrounds::on_settings_changed(app);
+    hotkeys::reload(app);
+    chat::apply_settings(app);
+    // Voice settings are read at each utterance, so nothing to apply here.
+    tray::refresh(app);
+}
+
 /// Persist a settings change and apply it everywhere it matters.
 #[tauri::command]
 pub fn save_shell_settings(app: AppHandle, mut settings: ShellSettings) -> Value {
@@ -247,24 +269,7 @@ pub fn save_shell_settings(app: AppHandle, mut settings: ShellSettings) -> Value
     settings.pet_y = live.pet_y;
 
     let saved = settings::put(&app, settings);
-
-    pet::apply_presence(&app, &saved.presence);
-    pet::apply_appearance(&app, &saved.appearance);
-    pet::apply_click_through(&app, saved.click_through);
-    pet::apply_on_top(&app, saved.on_top);
-    pet::apply_all_spaces(&app, saved.all_spaces);
-    // The sprite root may have moved, so re-allow it before the page reloads a
-    // layer, then hand over the new form and catalog.
-    sprite::allow(&app);
-    pet::apply_form(&app, &saved.pet_form);
-    pet::apply_sprite(&app);
-    pet::apply_caption_style(&app);
-    pet::apply_window_style(&app);
-    backgrounds::on_settings_changed(&app);
-    hotkeys::reload(&app);
-    chat::apply_settings(&app);
-    // Voice settings are read at each utterance, so nothing to apply here.
-    tray::refresh(&app);
+    apply_runtime_settings(&app, &saved);
 
     json!({ "settings": saved })
 }

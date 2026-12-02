@@ -13,8 +13,6 @@ Asumi Agent 由三块组成，互不越界：
 | 能力 | `asumi-plugins/*`（DSH bundle） | 人设、桌面能力、工具 |
 | 宿主 | `src-tauri/`（Rust） | 启动引擎、窗口、桌宠、桌面桥、系统集成 |
 
-**Cherry Studio 的代码不在本分支**，只保留在 `migration-plan` 分支上供参考与迁移。
-
 ## 运行链路
 
 ```
@@ -64,7 +62,6 @@ scripts/
   build-engine.mjs       组装打包用的引擎树（src-tauri/engine）
   fetch-node.mjs         取 Node 运行时当 sidecar（src-tauri/binaries）
   link-dsh-packages.mjs  把宿主 DSH 包软链进 asumi-plugins/node_modules（postinstall）
-  configure-asumi-model.mjs  把 Cherry 的服务商/模型迁进 DSH 用户设置
 src-tauri/
   src/lib.rs             模块装配 + run()
   src/engine.rs          启动 / 预置 profile / 关停引擎
@@ -82,7 +79,6 @@ src-tauri/
   ui/pet/index.html      桌宠页面（+ asumi.png）
   ui/settings/index.html 设置页面
   tauri.bundle.conf.json 打包用配置叠加层（见下）
-docs/reference/          Cherry Studio 移植资料（代码不在本分支）
 ```
 
 ## 首次准备
@@ -100,27 +96,13 @@ profile 目录在 `$DSH_HOME/profiles/asumi`，其 `package.json` 以 `link:` �
 ## 模型接入
 
 **应用不认识任何具体供应商。** 有哪些 route、用哪个当默认，全在引擎的用户设置文档里，
-由用户自己加 —— DSH 自带的 Models 页可以直接写 `$DSH_HOME/settings.yaml`，本仓库也提供
-一个从 Cherry 迁移的脚本：
-
-```bash
-# 迁移 route + 凭据（不动默认模型）
-node scripts/configure-asumi-model.mjs --modalities text,image
-
-# 想顺带把它设为默认，显式加 --set-default
-node scripts/configure-asumi-model.mjs --set-default
-```
+由用户自己通过 DSH 自带的 Models 页直接写入 `$DSH_HOME/settings.yaml` 与 `$DSH_HOME/.credentials.yaml`：
 
 | 写入位置 | 内容 |
 |---|---|
-| `$DSH_HOME/settings.yaml` | `llm-pi-ai.providers.<route>`（`api`/`baseURL`/`models`）；仅在 `--set-default` 时写 `agent-default-model` |
-| `$DSH_HOME/.credentials.yaml` | 该 route 的 key，以及默认模型所用供应商的 key（权限 600） |
+| `$DSH_HOME/settings.yaml` | `llm-pi-ai.providers.<route>`（`api`/`baseURL`/`models`）与可选 `agent-default-model` |
+| `$DSH_HOME/.credentials.yaml` | 各 route 的 API key（权限 600） |
 
-- 路由名默认由服务商名派生（小写连字符），可用 `--route` 覆盖。
-- 默认挑选「用户自建服务商」下的启用模型（`preset_provider_id IS NULL`），可用
-  `--provider` / `--model` 指定。
-- 端点类型 → pi-ai 协议：`openai-chat-completions` → `openai-completions`，
-  另有 `openai-responses` / `anthropic-messages`。
 - 密钥不写进仓库：设置文档只放 `apiKeyEnv` 引用，值走凭据文件（或 `$DSH_HOME/.env`）。
 - 设置文档热重载，改完下一轮请求就生效；`--dump-config` 只打印组合树，
   **不含**用户设置层，验证要走一次真实请求。

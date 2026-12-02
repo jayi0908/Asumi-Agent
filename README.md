@@ -89,7 +89,6 @@ Screen capture requires macOS permission (**System Settings → Privacy & Securi
 ## Acknowledgements
 
 - [ハミダシクリエイティブ (Hamidashi Creative)](https://madosoft.net/hamidashi) — Inspiration for Asumi's character design and personality.
-- [Cherry Studio](https://github.com/CherryHQ/cherry-studio) — Design inspiration for overlapping desktop features.
 - [Style-Bert-VITS2](https://github.com/litagin02/Style-Bert-VITS2) — Expressive Japanese neural TTS engine.
 
 ## License

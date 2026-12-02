@@ -210,7 +210,7 @@ pub struct ShellSettings {
     pub quick_chat_layout: String,
     /// Speak Quick Chat replies aloud via Asumi-TTS when not in quiet mode.
     pub quick_chat_voice: bool,
-    /// Quick Chat LLM provider: `auto` | `deepseek` | `gemini` | `openai`.
+    /// Quick Chat LLM provider preset id (see `crate::providers::PRESETS`).
     pub chat_provider: String,
     /// Optional custom OpenAI-compatible API base URL for Quick Chat.
     pub chat_api_base: String,
@@ -218,6 +218,20 @@ pub struct ShellSettings {
     pub chat_api_key: String,
     /// Optional explicit model name for Quick Chat.
     pub chat_model: String,
+    /// Automatically generate a concise session title after the first Quick Chat reply.
+    pub chat_auto_title: bool,
+    /// WebDAV server base URL (e.g. `https://dav.jianguoyun.com/dav/`).
+    pub webdav_url: String,
+    /// WebDAV login username / email.
+    pub webdav_user: String,
+    /// Remote directory path on WebDAV (default `/Asumi-Agent`).
+    pub webdav_path: String,
+    /// Maximum number of cloud backup archives to keep (`0` = unlimited).
+    pub webdav_max_backups: u32,
+    /// Automatic WebDAV backup interval in minutes (`0` = manual only).
+    pub webdav_auto_interval_mins: u64,
+    /// Include user-imported custom wallpapers in backup archives.
+    pub backup_include_wallpapers: bool,
     /// Enable full-bleed Asumi theme wallpapers in DSH/DSHU and Antigravity.
     pub bg_enabled: bool,
     /// Enable click-through hardware backdrop overlay tracking Antigravity's working window.
@@ -304,6 +318,13 @@ impl Default for ShellSettings {
             chat_api_base: String::new(),
             chat_api_key: String::new(),
             chat_model: String::new(),
+            chat_auto_title: true,
+            webdav_url: String::new(),
+            webdav_user: String::new(),
+            webdav_path: "/Asumi-Agent".to_string(),
+            webdav_max_backups: 10,
+            webdav_auto_interval_mins: 0,
+            backup_include_wallpapers: false,
             bg_enabled: true,
             agy_bg_overlay: true,
             bg_mode: "all".to_string(),
@@ -379,9 +400,21 @@ impl ShellSettings {
         if !QUICK_CHAT_LAYOUTS.contains(&self.quick_chat_layout.as_str()) {
             self.quick_chat_layout = "beside-pet".to_string();
         }
-        if !CHAT_PROVIDERS.contains(&self.chat_provider.as_str()) {
+        if !crate::providers::is_valid_id(&self.chat_provider) {
             self.chat_provider = "auto".to_string();
         }
+        self.webdav_url = self.webdav_url.trim().to_string();
+        self.webdav_user = self.webdav_user.trim().to_string();
+        let clean_dav_path = self.webdav_path.trim().to_string();
+        self.webdav_path = if clean_dav_path.is_empty() {
+            "/Asumi-Agent".to_string()
+        } else if clean_dav_path.starts_with('/') {
+            clean_dav_path
+        } else {
+            format!("/{clean_dav_path}")
+        };
+        self.webdav_max_backups = self.webdav_max_backups.min(100);
+        self.webdav_auto_interval_mins = self.webdav_auto_interval_mins.min(10080);
         if !matches!(self.bg_mode.as_str(), "all" | "subset" | "fixed") {
             self.bg_mode = "all".to_string();
         }
