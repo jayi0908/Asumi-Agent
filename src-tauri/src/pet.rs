@@ -29,11 +29,45 @@ pub const LABEL: &str = "pet";
 const WIDTH: f64 = 360.0;
 const HEIGHT: f64 = 420.0;
 const MARGIN: f64 = 18.0;
+const MIN_SCALE: f64 = 0.45;
+const MAX_SCALE: f64 = 2.0;
 
-/// Effective logical window dimensions after applying `pet_scale`.
+/// Live in-memory scale during interactive drag/pinch resizing (avoids disk
+/// write thrashing while dragging; cleared/synced on persist).
+static LIVE_SCALE: Mutex<Option<f64>> = Mutex::new(None);
+/// True while the user is actively dragging a corner resize grip.
+static RESIZING: AtomicBool = AtomicBool::new(false);
+/// True while the pointer has engaged Asumi's silhouette and remains inside
+/// the pet window, allowing smooth travel to the corner resize grips even when
+/// `click_through` is enabled.
+static POINTER_ENGAGED: AtomicBool = AtomicBool::new(false);
+
+/// Current active scale factor (`0.45..=2.0`).
+pub fn active_scale() -> f64 {
+    let raw = LIVE_SCALE
+        .lock()
+        .ok()
+        .and_then(|g| *g)
+        .unwrap_or_else(|| settings::get().pet_scale);
+    if raw.is_finite() {
+        raw.clamp(MIN_SCALE, MAX_SCALE)
+    } else {
+        1.0
+    }
+}
+
+/// Effective logical window dimensions after applying `pet_scale` strictly at
+/// the `360:420` (`6:7`) aspect ratio.
 pub fn effective_size() -> (f64, f64) {
-    let scale = settings::get().pet_scale.clamp(0.65, 1.35);
+    let scale = active_scale();
     ((WIDTH * scale).round(), (HEIGHT * scale).round())
+}
+
+/// Compute how long to hold a caption-only utterance before `speech_done` +
+/// `restore_emotion`, matching the JS typewriter speed (`80 ms/char`).
+pub fn speech_hold_ms(zh: &str, ja: &str) -> u64 {
+    let max_chars = zh.chars().count().max(ja.chars().count()) as u64;
+    (max_chars.saturating_mul(80) + 700).clamp(2400, 6500)
 }
 
 /// Downsampled alpha hit-mask resolution (1 cell = 4×4 logical pixels).
@@ -128,6 +162,8 @@ pub fn ensure(app: &AppHandle) {
             "windowStyle": {
                 "opacity": current.pet_opacity,
                 "shiftDrag": current.shift_drag,
+                "noMove": current.no_move,
+                "scale": active_scale(),
                 "desktopLyrics": current.desktop_lyrics,
             },
         })
@@ -218,9 +254,12 @@ fn sprite_config() -> serde_json::Value {
     })
 }
 
-/// Apply window opacity, scale, shift-drag, and desktop lyrics settings.
+/// Apply window opacity, scale, shift-drag, no-move, and desktop lyrics settings.
 pub fn apply_window_style(app: &AppHandle) {
     let current = settings::get();
+    if let Ok(mut g) = LIVE_SCALE.lock() {
+        *g = Some(current.pet_scale.clamp(MIN_SCALE, MAX_SCALE));
+    }
     let (win_w, win_h) = effective_size();
     if let Some(window) = app.get_webview_window(LABEL) {
         let _ = window.set_size(LogicalSize::new(win_w, win_h));
@@ -228,9 +267,12 @@ pub fn apply_window_style(app: &AppHandle) {
             park(app);
         }
     }
+    crate::chat::sync_beside_pet(app);
     let payload = serde_json::json!({
         "opacity": current.pet_opacity,
         "shiftDrag": current.shift_drag,
+        "noMove": current.no_move,
+        "scale": active_scale(),
         "desktopLyrics": current.desktop_lyrics,
     });
     eval(
@@ -240,6 +282,89 @@ pub fn apply_window_style(app: &AppHandle) {
             payload
         ),
     );
+}
+
+/// Proportionally resize the pet window (`360:420`) with configurable anchor
+/// (`"top-left"`, `"bottom-right"`, or `"bottom-center"`).
+pub fn set_scale(app: &AppHandle, scale: f64, anchor: &str, persist: bool) -> f64 {
+    let next_scale = if scale.is_finite() {
+        (scale.clamp(MIN_SCALE, MAX_SCALE) * 100.0).round() / 100.0
+    } else {
+        1.0
+    };
+    let (old_w, old_h) = effective_size();
+    if let Ok(mut g) = LIVE_SCALE.lock() {
+        *g = Some(next_scale);
+    }
+    let (new_w, new_h) = effective_size();
+    let current = settings::get();
+
+    let mut updated_pos: Option<(i32, i32)> = None;
+    if let Some(window) = app.get_webview_window(LABEL) {
+        let sf = window.scale_factor().unwrap_or(1.0);
+        if anchor == "bottom-center" && (current.pet_x.is_none() || current.pet_y.is_none()) {
+            let _ = window.set_size(LogicalSize::new(new_w, new_h));
+            park(app);
+        } else if let Ok(pos) = window.outer_position() {
+            let dx = match anchor {
+                "top-left" => 0.0,
+                "bottom-right" => (old_w - new_w) * sf,
+                _ => (old_w - new_w) * 0.5 * sf,
+            };
+            let dy = match anchor {
+                "top-left" => 0.0,
+                _ => (old_h - new_h) * sf,
+            };
+            let nx = (pos.x as f64 + dx).round() as i32;
+            let ny = (pos.y as f64 + dy).round() as i32;
+            let _ = window.set_size(LogicalSize::new(new_w, new_h));
+            if dx.abs() >= 0.5 || dy.abs() >= 0.5 {
+                let _ = window.set_position(PhysicalPosition::new(nx, ny));
+            }
+            updated_pos = Some((nx, ny));
+        } else {
+            let _ = window.set_size(LogicalSize::new(new_w, new_h));
+        }
+    }
+    crate::chat::sync_beside_pet(app);
+
+    if persist {
+        let mut next = settings::get();
+        next.pet_scale = next_scale;
+        if let Some((nx, ny)) = updated_pos {
+            if next.pet_x.is_some() && next.pet_y.is_some() {
+                next.pet_x = Some(nx);
+                next.pet_y = Some(ny);
+            }
+        }
+        settings::put(app, next);
+        crate::prefs::sync(app);
+        crate::tray::refresh(app);
+    }
+    next_scale
+}
+
+#[tauri::command]
+pub fn pet_set_scale(
+    app: AppHandle,
+    scale: f64,
+    anchor: Option<String>,
+    persist: Option<bool>,
+) -> f64 {
+    set_scale(
+        &app,
+        scale,
+        anchor.as_deref().unwrap_or("bottom-center"),
+        persist.unwrap_or(true),
+    )
+}
+
+#[tauri::command]
+pub fn pet_set_resizing(active: bool) {
+    RESIZING.store(active, Ordering::SeqCst);
+    if active {
+        POINTER_ENGAGED.store(true, Ordering::SeqCst);
+    }
 }
 
 /// Manually control outfit, pose group, emotion, and blush differentials.
@@ -577,11 +702,16 @@ fn hit_test_loop(app: AppHandle) {
     }
 }
 
-/// Whether the pointer is over an opaque pixel of the character.
+/// Whether the pointer is over an opaque pixel of the character (or actively
+/// resizing / traveling to a corner resize grip after engaging the character).
 fn pointer_over_character(app: &AppHandle, window: &tauri::WebviewWindow) -> bool {
+    if RESIZING.load(Ordering::SeqCst) {
+        return true;
+    }
     let (Ok(cursor), Ok(origin), Ok(scale)) =
         (app.cursor_position(), window.outer_position(), window.scale_factor())
     else {
+        POINTER_ENGAGED.store(false, Ordering::SeqCst);
         return false;
     };
     let x = (cursor.x - origin.x as f64) / scale;
@@ -589,9 +719,11 @@ fn pointer_over_character(app: &AppHandle, window: &tauri::WebviewWindow) -> boo
 
     let (win_w, win_h) = effective_size();
     if x < 0.0 || y < 0.0 || x >= win_w || y >= win_h {
+        POINTER_ENGAGED.store(false, Ordering::SeqCst);
         return false;
     }
 
+    let mut hit = false;
     // Prefer pixel-accurate alpha mask when available (covers both SD & tachie).
     if let Ok(guard) = HIT_MASK.lock() {
         if let Some(mask) = guard.as_ref() {
@@ -599,30 +731,43 @@ fn pointer_over_character(app: &AppHandle, window: &tauri::WebviewWindow) -> boo
             let cy = ((y / win_h) * MASK_H as f64).floor() as isize;
             // Small 1-cell neighborhood smooths thin hair edges without leaking
             // into the transparent margins.
-            for dy in -1..=1 {
+            'mask_loop: for dy in -1..=1 {
                 for dx in -1..=1 {
                     let nx = cx + dx;
                     let ny = cy + dy;
                     if nx >= 0 && ny >= 0 && (nx as usize) < MASK_W && (ny as usize) < MASK_H {
                         if mask[(ny as usize) * MASK_W + (nx as usize)] {
-                            return true;
+                            hit = true;
+                            break 'mask_loop;
                         }
                     }
                 }
             }
-            return false;
         }
     }
 
-    let reported = HIT_RECT.lock().ok().and_then(|guard| *guard);
-    let (rx, ry, rw, rh) = match reported {
-        Some(rect) => rect,
-        None => (0.0, 0.0, WIDTH, HEIGHT),
-    };
-    x >= rx - HIT_TEST_MARGIN
-        && y >= ry - HIT_TEST_MARGIN
-        && x < rx + rw + HIT_TEST_MARGIN
-        && y < ry + rh + HIT_TEST_MARGIN
+    if !hit && HIT_MASK.lock().ok().and_then(|g| g.as_ref().map(|_| ())).is_none() {
+        let reported = HIT_RECT.lock().ok().and_then(|guard| *guard);
+        let (rx, ry, rw, rh) = match reported {
+            Some(rect) => rect,
+            None => (0.0, 0.0, win_w, win_h),
+        };
+        hit = x >= rx - HIT_TEST_MARGIN
+            && y >= ry - HIT_TEST_MARGIN
+            && x < rx + rw + HIT_TEST_MARGIN
+            && y < ry + rh + HIT_TEST_MARGIN;
+    }
+
+    if hit {
+        POINTER_ENGAGED.store(true, Ordering::SeqCst);
+        return true;
+    }
+    // Once engaged on Asumi, allow moving to the subtle corner resize grips
+    // inside the window without losing hover (unless movement is locked).
+    if POINTER_ENGAGED.load(Ordering::SeqCst) && !settings::get().no_move {
+        return true;
+    }
+    false
 }
 
 /// Build an alpha mask for the bundled SD chibi sticker (matching CSS `.asumi`).
@@ -791,13 +936,11 @@ pub fn set_all_spaces(app: &AppHandle, enabled: bool) {
 }
 
 /// Toggle the movement lock and remember it.
-///
-/// Nothing has to be applied: the pet page asks before starting a drag, so the
-/// lock is read at the moment of the gesture.
 pub fn set_no_move(app: &AppHandle, enabled: bool) {
     let mut next = settings::get();
     next.no_move = enabled;
     settings::put(app, next);
+    apply_window_style(app);
     crate::tray::refresh(app);
 }
 
@@ -859,18 +1002,44 @@ pub fn set_state(app: &AppHandle, state: &str) {
     );
 }
 
-/// Set the pet's mood without revealing her.
+/// Set a transient mood for an utterance or notification without revealing her.
 ///
-/// A spoken reply carries its emotion on the same frame as its lines, and the
-/// pet should already wear it when the first line brings her on screen — the
-/// mood itself must not be what reveals her.
+/// Automatically snapshots the pre-notification expression on the pet page so
+/// [`restore_emotion`] (or caption withdrawal) restores it once she finishes
+/// speaking all lines.
 pub fn set_emotion(app: &AppHandle, state: &str) {
     eval(
         app,
         &format!(
-            "window.__asumiSetState && window.__asumiSetState({})",
+            "window.__asumiSetTransientEmotion && window.__asumiSetTransientEmotion({})",
             literal(state)
         ),
+    );
+}
+
+/// Apply an optional persistent outfit alongside a transient speech emotion &
+/// blush (used by Quick Chat `<asumi_voice>` headers so her expression still
+/// returns to its pre-utterance state once she finishes speaking).
+pub fn set_speech_differential(app: &AppHandle, outfit: Option<&str>, emotion: &str, blush: bool) {
+    if let Some(o) = outfit {
+        set_differential_ex(app, Some(o), None, None, None, None, true);
+    }
+    eval(
+        app,
+        &format!(
+            "window.__asumiSetTransientEmotion && window.__asumiSetTransientEmotion({}, {})",
+            literal(emotion),
+            blush
+        ),
+    );
+}
+
+/// Restore the expression and blush Asumi wore before the current notification
+/// or speech session started.
+pub fn restore_emotion(app: &AppHandle) {
+    eval(
+        app,
+        "window.__asumiRestoreEmotion && window.__asumiRestoreEmotion()",
     );
 }
 
@@ -927,4 +1096,27 @@ pub fn visible(app: &AppHandle) -> bool {
     app.get_webview_window(LABEL)
         .and_then(|pet| pet.is_visible().ok())
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn speech_hold_ms_scales_with_text_and_clamps() {
+        assert_eq!(speech_hold_ms("好", "はい"), 2400);
+        let medium = speech_hold_ms("先輩，「学在浙大通知动态」有 3 条新通知哦，可在通知动态里查看！", "");
+        assert!(medium >= 2600 && medium <= 6500);
+        let very_long = "あ".repeat(200);
+        assert_eq!(speech_hold_ms(&very_long, ""), 6500);
+    }
+
+    #[test]
+    fn effective_size_preserves_6_to_7_aspect_ratio() {
+        for s in [0.45, 0.75, 1.0, 1.5, 2.0] {
+            let w = (WIDTH * s).round();
+            let h = (HEIGHT * s).round();
+            assert!((w / h - (6.0 / 7.0)).abs() < 0.01);
+        }
+    }
 }

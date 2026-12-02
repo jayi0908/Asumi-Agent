@@ -1,0 +1,24 @@
+{
+  "id": "markdown-digest-card",
+  "name": "信息摘要卡片格式化器",
+  "kind": "processor",
+  "stageHint": "transform",
+  "description": "示例自定义格式化组件：为每条通知补充来源域名标签、字数统计与结构化阅读头部，方便在程序内快速浏览。",
+  "entry": "run.py",
+  "timeoutSecs": 20,
+  "params": [
+    {
+      "key": "badge",
+      "label": "自定义角标前缀（可选）",
+      "kind": "text",
+      "defaultValue": "",
+      "placeholder": "如 [重要]"
+    },
+    {
+      "key": "appendSourceDomain",
+      "label": "在正文中附加来源域名与字数统计",
+      "kind": "boolean",
+      "defaultValue": true
+    }
+  ]
+}

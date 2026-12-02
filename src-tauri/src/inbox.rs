@@ -129,12 +129,14 @@ pub fn handle_drop(app: &AppHandle, paths: Vec<PathBuf>) {
         let ja = format!("{count}件のファイルを受け取りました！　整理はお任せくださいね、先輩。");
         (zh, ja)
     };
+    let hold_ms = pet::speech_hold_ms(&zh, &ja);
     pet::say_pair(app, &zh, &ja);
 
     let handle = app.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(2400));
+        std::thread::sleep(std::time::Duration::from_millis(hold_ms));
         pet::speech_done(&handle);
+        pet::restore_emotion(&handle);
     });
 }
 

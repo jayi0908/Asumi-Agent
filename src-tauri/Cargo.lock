@@ -51,15 +51,27 @@ checksum = "7f202df86484c868dbad7eaa557ef785d5c66295e41b460ef922eca0723b842c"
 name = "asumi-agent"
 version = "0.1.0"
 dependencies = [
+ "block2",
+ "chrono",
  "core-foundation",
  "core-graphics",
+ "dom_query",
+ "form_urlencoded",
+ "hex",
+ "mac-notification-sys",
  "objc2",
+ "objc2-foundation",
+ "objc2-web-kit",
+ "quick-xml",
+ "regex",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-global-shortcut",
  "tauri-plugin-notification",
+ "url",
 ]
 
 [[package]]
@@ -481,8 +493,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
 dependencies = [
  "iana-time-zone",
+ "js-sys",
  "num-traits",
  "serde",
+ "wasm-bindgen",
  "windows-link 0.2.1",
 ]
 

@@ -14,7 +14,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::AppHandle;
-use tauri_plugin_notification::NotificationExt;
 
 use crate::{audio, pet, settings, tray};
 
@@ -142,16 +141,16 @@ pub fn start_focus(
         *guard = Some(session);
     }
 
+    let zh = format!("好的，{label}开始！接下来的 {mins} 分钟，我会安静陪先輩一起专注的。");
+    let ja = format!("はい、{label}ですね。これからの{mins}分間、静かに先輩のそばで見守っていますね。");
+    let hold_ms = pet::speech_hold_ms(&zh, &ja);
     pet::set_emotion(app, "serious");
-    pet::say_pair(
-        app,
-        &format!("好的，{label}开始！接下来的 {mins} 分钟，我会安静陪先輩一起专注的。"),
-        &format!("はい、{label}ですね。これからの{mins}分間、静かに先輩のそばで見守っていますね。"),
-    );
+    pet::say_pair(app, &zh, &ja);
     let done_handle = app.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(2400));
+        std::thread::sleep(Duration::from_millis(hold_ms));
         pet::speech_done(&done_handle);
+        pet::restore_emotion(&done_handle);
     });
 
     tray::refresh(app);
@@ -188,22 +187,21 @@ pub fn start_focus(
             audio::stop();
         }
 
+        let zh = format!("先輩辛苦啦！{mins} 分钟的{label}完成了，起来活动一下肩膀休息会吧。");
+        let ja = format!("先輩、お疲れ様でした！　{mins}分間の{label}が終わりましたね、少し休憩しましょう。");
+        let hold_ms = pet::speech_hold_ms(&zh, &ja);
         pet::set_emotion(&handle, "glad");
-        pet::say_pair(
+        pet::say_pair(&handle, &zh, &ja);
+        let _ = crate::notify::send(
             &handle,
-            &format!("先輩辛苦啦！{mins} 分钟的{label}完成了，起来活动一下肩膀休息会吧。"),
-            &format!("先輩、お疲れ様でした！　{mins}分間の{label}が終わりましたね、少し休憩しましょう。"),
+            "专注完成",
+            &format!("先輩辛苦啦！{mins} 分钟的「{label}」已经结束，喝口水活动一下肩膀吧。"),
         );
-        let _ = handle
-            .notification()
-            .builder()
-            .title("錦 あすみ · 专注完成")
-            .body(format!("先輩辛苦啦！{mins} 分钟的「{label}」已经结束，喝口水活动一下肩膀吧。"))
-            .show();
         tray::refresh(&handle);
 
-        std::thread::sleep(Duration::from_millis(3200));
+        std::thread::sleep(Duration::from_millis(hold_ms));
         pet::speech_done(&handle);
+        pet::restore_emotion(&handle);
     });
 
     focus_status()
@@ -222,16 +220,16 @@ pub fn stop_focus(app: &AppHandle) -> bool {
         if session.audio_started {
             audio::stop();
         }
+        let zh = "好～先休息一下吧，先輩。";
+        let ja = "はい、少し休憩しましょうね、先輩。";
+        let hold_ms = pet::speech_hold_ms(zh, ja);
         pet::set_emotion(app, "relieved");
-        pet::say_pair(
-            app,
-            "好～先休息一下吧，先輩。",
-            "はい、少し休憩しましょうね、先輩。",
-        );
+        pet::say_pair(app, zh, ja);
         let handle = app.clone();
         std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(2000));
+            std::thread::sleep(Duration::from_millis(hold_ms));
             pet::speech_done(&handle);
+            pet::restore_emotion(&handle);
         });
         tray::refresh(app);
         true
@@ -257,10 +255,12 @@ pub fn spawn_heartbeat(app: AppHandle) {
         std::thread::sleep(Duration::from_secs(4));
         if settings::get().companion_reminders {
             if let Some((emotion, zh, ja)) = startup_greeting() {
+                let hold_ms = pet::speech_hold_ms(zh, ja);
                 pet::set_emotion(&app, emotion);
                 pet::say_pair(&app, zh, ja);
-                std::thread::sleep(Duration::from_millis(2800));
+                std::thread::sleep(Duration::from_millis(hold_ms));
                 pet::speech_done(&app);
+                pet::restore_emotion(&app);
             }
         }
 
@@ -298,14 +298,14 @@ pub fn spawn_heartbeat(app: AppHandle) {
             // Gentle late-night reminder once per night between 00:00 and 03:59.
             if hour < 4 && last_late_night_day != day {
                 last_late_night_day = day;
+                let zh = "那个，先輩……已经很晚了，请不要硬撑，早点休息吧。晚安！";
+                let ja = "あの、先輩……もう遅いですよ。無理はしないで、早く休んでくださいね。おやすみなしゃい！";
+                let hold_ms = pet::speech_hold_ms(zh, ja);
                 pet::set_emotion(&app, "helpless");
-                pet::say_pair(
-                    &app,
-                    "那个，先輩……已经很晚了，请不要硬撑，早点休息吧。晚安！",
-                    "あの、先輩……もう遅いですよ。無理はしないで、早く休んでくださいね。おやすみなしゃい！",
-                );
-                std::thread::sleep(Duration::from_millis(3600));
+                pet::say_pair(&app, zh, ja);
+                std::thread::sleep(Duration::from_millis(hold_ms));
                 pet::speech_done(&app);
+                pet::restore_emotion(&app);
                 last_stretch = Instant::now();
                 continue;
             }
@@ -313,14 +313,14 @@ pub fn spawn_heartbeat(app: AppHandle) {
             // Hourly stretch / massage reminder.
             if last_stretch.elapsed() >= Duration::from_secs(60 * 60) {
                 last_stretch = Instant::now();
+                let zh = "先輩已经忙了一个小时呢……肩膀僵硬了吧？起来活动一下、喝口水吧。";
+                let ja = "先輩、もう一時間経ちましたよ……肩が凝っていませんか？　少し体を伸ばしてお水を飲んでくださいね。";
+                let hold_ms = pet::speech_hold_ms(zh, ja);
                 pet::set_emotion(&app, "relieved");
-                pet::say_pair(
-                    &app,
-                    "先輩已经忙了一个小时呢……肩膀僵硬了吧？起来活动一下、喝口水吧。",
-                    "先輩、もう一時間経ちましたよ……肩が凝っていませんか？　少し体を伸ばしてお水を飲んでくださいね。",
-                );
-                std::thread::sleep(Duration::from_millis(3400));
+                pet::say_pair(&app, zh, ja);
+                std::thread::sleep(Duration::from_millis(hold_ms));
                 pet::speech_done(&app);
+                pet::restore_emotion(&app);
             }
         }
     });

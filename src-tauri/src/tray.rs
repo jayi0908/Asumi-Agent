@@ -132,6 +132,8 @@ fn snowflake(color: u8) -> Image<'static> {
 fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let quick_chat = MenuItemBuilder::with_id(menu::ITEM_QUICK_CHAT, "快速对话 (⌘E)").build(app)?;
     let look_screen = MenuItemBuilder::with_id(menu::ITEM_LOOK_SCREEN, "让あすみ看看屏幕 (⌘⇧E)").build(app)?;
+    let open_feeds = menu::open_feeds_item(app)?;
+    let crawl_all = MenuItemBuilder::with_id(menu::ITEM_CRAWL_ALL, "立即检查新通知").build(app)?;
     let app_label = format!("打开 {}", crate::settings::get().dsh_app);
     let open_dsh = MenuItemBuilder::with_id(ITEM_OPEN_DSH, app_label).build(app)?;
     let force_speak = menu::force_speak_item(app)?;
@@ -151,6 +153,9 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     MenuBuilder::new(app)
         .item(&quick_chat)
         .item(&look_screen)
+        .item(&PredefinedMenuItem::separator(app)?)
+        .item(&open_feeds)
+        .item(&crawl_all)
         .item(&PredefinedMenuItem::separator(app)?)
         .item(&open_dsh)
         .item(&force_speak)

@@ -374,12 +374,11 @@ pub fn say(app: &AppHandle, lines: &[(String, String, String)]) {
         }
     }
 
-    // The face returns to neutral once the last line lands, so she does not
-    // freeze on the emotion of her closing sentence. The outfit is untouched:
-    // `set_emotion` swaps only the face diff, never the body. Skipped when a
-    // newer utterance already owns the face.
+    // Restore whatever expression/blush Asumi wore before this utterance started,
+    // so she never freezes on the emotion of her closing sentence. The outfit is
+    // untouched. Skipped when a newer utterance already owns the face.
     if is_current(generation) {
-        pet::set_emotion(app, "default");
+        pet::restore_emotion(app);
     }
 }
 

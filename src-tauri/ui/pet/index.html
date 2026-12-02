@@ -26,6 +26,7 @@
         --cap-b: 46;
         --cap-a: 0.76;
         --pet-opacity: 1;
+        --ui-scale: 1;
       }
 
       html,
@@ -265,12 +266,57 @@
 
       .asumi {
         width: 100%;
-        max-height: 340px;
+        max-height: 81%;
         object-fit: contain;
         object-position: bottom;
         animation: float 3.4s ease-in-out infinite;
         filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.28));
         transition: transform 0.25s ease;
+      }
+
+      /* 等比缩放四角手柄：默认透明，悬停桌宠时轻柔浮现，锁定不移动时自动隐藏。 */
+      .resize-grip {
+        position: absolute;
+        width: 24px;
+        height: 24px;
+        z-index: 6;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 6px;
+        color: rgba(241, 245, 249, 0.85);
+        background: rgba(15, 23, 42, 0.42);
+        border: 1px solid rgba(148, 163, 184, 0.32);
+        opacity: 0;
+        cursor: nwse-resize;
+        transition: opacity 0.16s ease, background 0.14s ease, transform 0.14s ease;
+      }
+      .resize-grip svg {
+        width: 12px;
+        height: 12px;
+        pointer-events: none;
+      }
+      .resize-grip.tl {
+        top: 6px;
+        left: 6px;
+      }
+      .resize-grip.br {
+        bottom: 6px;
+        right: 6px;
+      }
+      .stage:hover .resize-grip,
+      body.asumi-resizing .resize-grip {
+        opacity: 0.58;
+      }
+      .resize-grip:hover,
+      body.asumi-resizing .resize-grip.active {
+        opacity: 1;
+        background: rgba(30, 41, 59, 0.78);
+        border-color: rgba(96, 165, 250, 0.65);
+        transform: scale(1.06);
+      }
+      body.no-move .resize-grip {
+        display: none;
       }
 
       @keyframes float {
@@ -308,6 +354,18 @@
       <div class="caption" id="caption"><div class="lines" id="lines"></div></div>
       <canvas class="tachie" id="tachie"></canvas>
       <img class="asumi" id="asumi" src="./asumi.png" alt="Asumi" />
+      <div class="resize-grip tl" id="resizeGripTl" title="拖拽等比缩放桌宠">
+        <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+          <path d="M2 7V2h5" />
+          <path d="M2.5 2.5L9.5 9.5" />
+        </svg>
+      </div>
+      <div class="resize-grip br" id="resizeGripBr" title="拖拽等比缩放桌宠">
+        <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+          <path d="M10 5v5H5" />
+          <path d="M2.5 2.5L9.5 9.5" />
+        </svg>
+      </div>
     </div>
     <script>
       const caption = document.getElementById('caption')
@@ -331,12 +389,22 @@
       let hideTimer = null
       let streams = []
       let shiftDrag = false
+      let noMove = false
+      let currentScale = 1.0
       let desktopLyricsEnabled = true
       let musicPlaying = false
       let manualOutfit = null
       let manualGroup = null
       let manualAction = null
       let agentHideTimer = null
+
+      function syncUiScale() {
+        const s = Math.max(0.45, Math.min(2.0, (window.innerWidth || 360) / 360))
+        currentScale = s
+        document.documentElement.style.setProperty('--ui-scale', s.toFixed(3))
+        if (lyricPill) lyricPill.style.fontSize = Math.max(10, Math.min(16, Math.round(11.5 * Math.pow(s, 0.7) * 2) / 2)) + 'px'
+        if (agentPill) agentPill.style.fontSize = Math.max(10, Math.min(16, Math.round(11.5 * Math.pow(s, 0.7) * 2) / 2)) + 'px'
+      }
 
       window.__asumiSetWindowStyle = (style) => {
         if (!style) return
@@ -346,6 +414,14 @@
           document.documentElement.style.setProperty('--pet-opacity', clamped.toFixed(2))
         }
         if (typeof style.shiftDrag === 'boolean') shiftDrag = style.shiftDrag
+        if (typeof style.noMove === 'boolean') {
+          noMove = style.noMove
+          document.body.classList.toggle('no-move', noMove)
+        }
+        const scaleVal = Number(style.scale)
+        if (Number.isFinite(scaleVal) && scaleVal >= 0.45 && scaleVal <= 2.0) {
+          currentScale = scaleVal
+        }
         if (typeof style.desktopLyrics === 'boolean') {
           desktopLyricsEnabled = style.desktopLyrics
           if (!desktopLyricsEnabled && lyricPill) {
@@ -387,6 +463,9 @@
           agentHideTimer = setTimeout(() => {
             agentPill.classList.remove('show', 'agent-warn', 'agent-err')
             agentPill.textContent = ''
+            if (!caption.classList.contains('show')) {
+              window.__asumiRestoreEmotion()
+            }
           }, ttl)
         }
       }
@@ -449,15 +528,58 @@
 
       let emotion = 'default'
       let preferBlush = false
+      let savedBeforeSpeech = null
+      let transientSafetyTimer = null
       let pokeResetTimer = null
 
-      // 壳侧切换情绪时调用。
-      window.__asumiSetState = (state) => {
-        emotion = state && EMOTIONS[state] ? state : 'default'
-        preferBlush = false
-        document.body.dataset.state = EMOTIONS[emotion].pose
-        // 只换表情，身体保持不变。
+      function applyCurrentEmotionFace() {
+        document.body.dataset.state = (EMOTIONS[emotion] || EMOTIONS.default).pose
         if (form === 'tachie') refreshSprite(false)
+      }
+
+      // 显式持久化切换休息表情（如 MCP set-state）。
+      window.__asumiSetState = (state) => {
+        const nextEmotion = state && EMOTIONS[state] ? state : 'default'
+        emotion = nextEmotion
+        preferBlush = false
+        if (savedBeforeSpeech) {
+          savedBeforeSpeech = { emotion: nextEmotion, blush: false }
+        }
+        applyCurrentEmotionFace()
+      }
+
+      // 临时通知/台词表情：首次触发时自动快照通知前的表情与脸红状态，
+      // 待说完全部台词调用 __asumiRestoreEmotion（或字幕收回）后恢复。
+      window.__asumiSetTransientEmotion = (state, optBlush) => {
+        if (savedBeforeSpeech === null) {
+          savedBeforeSpeech = { emotion, blush: preferBlush }
+        }
+        emotion = state && EMOTIONS[state] ? state : 'default'
+        preferBlush = typeof optBlush === 'boolean' ? optBlush : false
+        applyCurrentEmotionFace()
+        if (transientSafetyTimer) clearTimeout(transientSafetyTimer)
+        if (!caption.classList.contains('show')) {
+          transientSafetyTimer = setTimeout(() => {
+            transientSafetyTimer = null
+            if (!caption.classList.contains('show')) {
+              window.__asumiRestoreEmotion()
+            }
+          }, 20000)
+        }
+      }
+
+      // 恢复通知/台词开始前的表情与脸红状态。
+      window.__asumiRestoreEmotion = () => {
+        if (transientSafetyTimer) {
+          clearTimeout(transientSafetyTimer)
+          transientSafetyTimer = null
+        }
+        if (savedBeforeSpeech === null) return
+        const prev = savedBeforeSpeech
+        savedBeforeSpeech = null
+        emotion = prev.emotion && EMOTIONS[prev.emotion] ? prev.emotion : 'default'
+        preferBlush = Boolean(prev.blush)
+        applyCurrentEmotionFace()
       }
 
       function scheduleHide(ms) {
@@ -480,6 +602,7 @@
         stopStreams()
         document.body.classList.remove('asumi-active')
         caption.classList.remove('show')
+        window.__asumiRestoreEmotion()
       }
 
       // 只现身、不说话时（例如换情绪）也能看到人：停留一个 dwell 后收回。
@@ -542,6 +665,13 @@
           }, interval)
         }
 
+        if (transientSafetyTimer) {
+          clearTimeout(transientSafetyTimer)
+          transientSafetyTimer = null
+        }
+        if (savedBeforeSpeech === null) {
+          savedBeforeSpeech = { emotion, blush: preferBlush }
+        }
         if (presence === 'ghost') document.body.classList.add('asumi-active')
         caption.classList.add('show')
         scheduleHide(SAFETY_MS)
@@ -549,7 +679,10 @@
 
       // 用整段文字预排版，逐级缩字号直到装得下，保证长台词不被裁掉。
       function fitFont(lines) {
-        linesEl.style.fontSize = MAX_FONT + 'px'
+        const fontScale = Math.pow(Math.max(0.5, Math.min(2.0, currentScale)), 0.72)
+        const scaledMax = Math.max(10.5, Math.min(22, Math.round(MAX_FONT * fontScale * 2) / 2))
+        const scaledMin = Math.max(9.5, Math.min(18, Math.round(MIN_FONT * fontScale * 2) / 2))
+        linesEl.style.fontSize = scaledMax + 'px'
         linesEl.replaceChildren()
         lines.forEach((line, index) => {
           const node = document.createElement('div')
@@ -558,8 +691,8 @@
           node.textContent = line
           linesEl.append(node)
         })
-        let size = MAX_FONT
-        while (size > MIN_FONT && linesEl.getBoundingClientRect().height > caption.clientHeight) {
+        let size = scaledMax
+        while (size > scaledMin && linesEl.getBoundingClientRect().height > caption.clientHeight) {
           size -= 0.5
           linesEl.style.fontSize = size + 'px'
         }
@@ -628,6 +761,11 @@
         manualAction = null
         preferBlush = false
         emotion = 'default'
+        savedBeforeSpeech = null
+        if (transientSafetyTimer) {
+          clearTimeout(transientSafetyTimer)
+          transientSafetyTimer = null
+        }
         document.body.dataset.state = EMOTIONS.default.pose
         if (form === 'tachie') {
           refreshSprite(true, false)
@@ -664,10 +802,12 @@
         if (typeof diff.emotion === 'string' && EMOTIONS[diff.emotion]) {
           emotion = diff.emotion
           document.body.dataset.state = EMOTIONS[emotion].pose
+          if (savedBeforeSpeech) savedBeforeSpeech.emotion = emotion
           faceChanged = true
         }
         if (typeof diff.blush === 'boolean') {
           preferBlush = diff.blush
+          if (savedBeforeSpeech) savedBeforeSpeech.blush = preferBlush
           faceChanged = true
         }
         if (form === 'tachie') {
@@ -1014,24 +1154,151 @@
         if (idx === lastPokeIndex) idx = (idx + 1) % POKE_REACTIONS.length
         lastPokeIndex = idx
         const reaction = POKE_REACTIONS[idx]
-        emotion = reaction.emotion
-        preferBlush = reaction.blush
-        document.body.dataset.state = EMOTIONS[emotion].pose
-        if (form === 'tachie') refreshSprite(false)
+        window.__asumiSetTransientEmotion(reaction.emotion, reaction.blush)
         window.__asumiSay(reaction.text)
         if (pokeResetTimer) clearTimeout(pokeResetTimer)
         pokeResetTimer = setTimeout(() => {
           window.__asumiSpeechDone()
-          emotion = 'default'
-          preferBlush = false
-          document.body.dataset.state = 'neutral'
-          if (form === 'tachie') refreshSprite(false)
-        }, 2200)
+          window.__asumiRestoreEmotion()
+        }, 2600)
       }
+
+      // ── 等比缩放交互（四角拖拽、双指捏合、⌘/Ctrl/Option + 滚轮）────────────
+      let resizeState = null
+      let resizeRaf = null
+      let pendingResizeScale = null
+      let wheelPersistTimer = null
+      let pinchBaseScale = null
+
+      function showScaleHint(scale) {
+        const pct = Math.round(scale * 100)
+        window.__asumiSetAgentStatus({ text: `缩放 ${pct}%`, ttlMs: 900 })
+      }
+
+      function applyInteractiveScale(nextScale, anchor, persist) {
+        const clamped = Math.max(0.45, Math.min(2.0, Math.round(nextScale * 100) / 100))
+        currentScale = clamped
+        showScaleHint(clamped)
+        if (window.asumi && window.asumi.invoke) {
+          window.asumi.invoke('pet_set_scale', { scale: clamped, anchor, persist })
+        }
+      }
+
+      function bindResizeGrip(el, anchor, sign) {
+        if (!el) return
+        el.addEventListener('mousedown', (event) => {
+          if (event.button !== 0 || noMove) return
+          event.preventDefault()
+          event.stopPropagation()
+          dragOrigin = null
+          dragging = false
+          resizeState = {
+            el,
+            anchor,
+            sign,
+            startX: event.screenX,
+            startY: event.screenY,
+            startScale: currentScale
+          }
+          el.classList.add('active')
+          document.body.classList.add('asumi-resizing')
+          if (window.asumi && window.asumi.invoke) {
+            window.asumi.invoke('pet_set_resizing', { active: true })
+          }
+        })
+      }
+
+      bindResizeGrip(document.getElementById('resizeGripTl'), 'bottom-right', -1)
+      bindResizeGrip(document.getElementById('resizeGripBr'), 'top-left', 1)
+
+      window.addEventListener('mousemove', (event) => {
+        if (!resizeState) return
+        const dx = (event.screenX - resizeState.startX) * resizeState.sign
+        const dy = (event.screenY - resizeState.startY) * resizeState.sign
+        const deltaScale = (dx / 360 + dy / 420) / 2
+        pendingResizeScale = Math.max(0.45, Math.min(2.0, resizeState.startScale + deltaScale))
+        if (!resizeRaf) {
+          resizeRaf = requestAnimationFrame(() => {
+            resizeRaf = null
+            if (!resizeState || pendingResizeScale == null) return
+            applyInteractiveScale(pendingResizeScale, resizeState.anchor, false)
+          })
+        }
+      })
+
+      window.addEventListener('mouseup', () => {
+        if (!resizeState) return
+        const st = resizeState
+        resizeState = null
+        st.el.classList.remove('active')
+        document.body.classList.remove('asumi-resizing')
+        if (resizeRaf) {
+          cancelAnimationFrame(resizeRaf)
+          resizeRaf = null
+        }
+        const finalScale = pendingResizeScale != null ? pendingResizeScale : currentScale
+        pendingResizeScale = null
+        applyInteractiveScale(finalScale, st.anchor, true)
+        if (window.asumi && window.asumi.invoke) {
+          window.asumi.invoke('pet_set_resizing', { active: false })
+        }
+      })
+
+      // macOS 触控板双指捏合（WebKit gesture 事件）
+      document.addEventListener('gesturestart', (event) => {
+        if (noMove) return
+        event.preventDefault()
+        pinchBaseScale = currentScale
+      })
+      document.addEventListener('gesturechange', (event) => {
+        if (noMove || pinchBaseScale == null) return
+        event.preventDefault()
+        applyInteractiveScale(pinchBaseScale * (event.scale || 1), 'bottom-center', false)
+      })
+      document.addEventListener('gestureend', (event) => {
+        if (noMove || pinchBaseScale == null) return
+        event.preventDefault()
+        const finalScale = pinchBaseScale * (event.scale || 1)
+        pinchBaseScale = null
+        applyInteractiveScale(finalScale, 'bottom-center', true)
+      })
+
+      // ⌘ / Ctrl / Option + 滚轮（以及触控板 ctrlKey 捏合）等比缩放
+      document.addEventListener(
+        'wheel',
+        (event) => {
+          if (noMove) return
+          if (!(event.ctrlKey || event.metaKey || event.altKey)) return
+          event.preventDefault()
+          const step = -event.deltaY * 0.0025
+          if (!Number.isFinite(step) || Math.abs(step) < 0.001) return
+          const next = Math.max(0.45, Math.min(2.0, currentScale + step))
+          applyInteractiveScale(next, 'bottom-center', false)
+          if (wheelPersistTimer) clearTimeout(wheelPersistTimer)
+          wheelPersistTimer = setTimeout(() => {
+            wheelPersistTimer = null
+            applyInteractiveScale(currentScale, 'bottom-center', true)
+          }, 260)
+        },
+        { passive: false }
+      )
+
+      // 窗口尺寸变化时按最新像素密度重绘立绘 canvas 并更新命中框。
+      let redrawOnResizeRaf = null
+      window.addEventListener('resize', () => {
+        syncUiScale()
+        if (redrawOnResizeRaf) return
+        redrawOnResizeRaf = requestAnimationFrame(() => {
+          redrawOnResizeRaf = null
+          if (form === 'tachie') refreshSprite(false)
+          else reportHitRect()
+        })
+      })
 
       // 左键：移动 ≥ 5px 触发拖窗；单击触发轻触互动；双击打断朗读或唤起 DSH。
       document.addEventListener('mousedown', (event) => {
-        if (event.button !== 0) return
+        if (event.button !== 0 || resizeState) return
+        if (event.target && event.target.closest && event.target.closest('.resize-grip')) return
         event.preventDefault()
         dragOrigin = { x: event.screenX, y: event.screenY }
         dragging = false
@@ -1086,6 +1353,7 @@
       // 采纳壳侧在本脚本之前注入的状态。放在最后很重要：上面是赋值，不是
       // 会被提升的函数声明。
       const init = window.__ASUMI_INIT || {}
+      syncUiScale()
       window.__asumiSetPresence(init.presence || presence)
       window.__asumiSetAppearance(init.appearance || appearance)
       window.__asumiSetCaptionStyle(init.caption || null)

@@ -31,6 +31,9 @@
         --accent: #4c8bf5;
         --accent-soft: rgba(76, 139, 245, 0.15);
         --accent-ring: rgba(76, 139, 245, 0.28);
+        --success: #34d399;
+        --success-soft: rgba(52, 211, 153, 0.14);
+        --success-border: rgba(52, 211, 153, 0.34);
         --switch-off: #2c364d;
         --danger: #f87171;
         --danger-border: rgba(248, 113, 113, 0.34);
@@ -55,6 +58,9 @@
         --accent: #2563eb;
         --accent-soft: rgba(37, 99, 235, 0.1);
         --accent-ring: rgba(37, 99, 235, 0.22);
+        --success: #059669;
+        --success-soft: rgba(16, 185, 129, 0.12);
+        --success-border: rgba(16, 185, 129, 0.32);
         --switch-off: #cbd5e1;
         --danger: #dc2626;
         --danger-border: rgba(220, 38, 38, 0.3);
@@ -174,6 +180,10 @@
       .tab-panel {
         display: none;
         max-width: 600px;
+      }
+
+      .tab-panel[data-panel="crawler"] {
+        max-width: 680px;
       }
 
       .tab-panel.active {
@@ -891,6 +901,287 @@
         opacity: 1;
         transform: translateY(0);
       }
+
+      /* ── Crawler Composer & Cards ──────────────────────────────────── */
+      textarea {
+        width: 100%;
+        min-height: 62px;
+        padding: 7px 10px;
+        border-radius: 7px;
+        border: 1px solid var(--border);
+        background: var(--ctrl-bg);
+        color: var(--text);
+        font: inherit;
+        font-size: 12px;
+        resize: vertical;
+        outline: none;
+      }
+      textarea:focus {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 2px var(--accent-ring);
+      }
+      .crawler-banner {
+        display: block;
+        padding: 15px 18px;
+        margin: 12px 0 18px;
+        border-radius: 10px;
+        background: var(--surface-elev);
+        border: 1px solid var(--border);
+      }
+      .section-head {
+        margin-bottom: 14px;
+      }
+      .section-head-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+      }
+      .section-head-desc {
+        margin-top: 6px;
+        font-size: 12px;
+        color: var(--muted);
+        line-height: 1.55;
+      }
+      .crawler-card {
+        padding: 14px 16px;
+        border-radius: 10px;
+        border: 1px solid var(--border);
+        background: var(--surface-elev);
+        margin-top: 12px;
+      }
+      .crawler-card-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 16px;
+      }
+      .crawler-card-info {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+      }
+      .crawler-url {
+        margin-top: 4px;
+        font-size: 12px;
+        color: var(--muted);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        max-width: 100%;
+      }
+      .crawler-note {
+        margin-top: 4px;
+        font-size: 12px;
+        color: var(--text-dim);
+        line-height: 1.45;
+      }
+      .crawler-card-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 7px;
+        margin-top: 11px;
+        padding-top: 10px;
+        border-top: 1px solid var(--divider);
+      }
+      .crawler-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 9px;
+      }
+      .chip {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 9px;
+        border-radius: 999px;
+        font-size: 11px;
+        background: var(--accent-soft);
+        color: var(--accent);
+        border: 1px solid var(--border);
+      }
+      .chip.green {
+        background: var(--success-soft);
+        color: var(--success);
+        border-color: var(--success-border);
+        font-weight: 500;
+      }
+      .chip.muted {
+        background: var(--ctrl-bg);
+        color: var(--text-dim);
+      }
+      .chip.err {
+        background: rgba(248, 113, 113, 0.14);
+        color: var(--danger);
+        border-color: var(--danger-border);
+      }
+      .status-dot {
+        display: inline-block;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--success);
+        margin-right: 6px;
+        vertical-align: middle;
+      }
+      .composer-box {
+        margin-top: 14px;
+        padding: 16px 18px;
+        border-radius: 11px;
+        border: 1px solid var(--border-strong);
+        background: var(--surface-elev);
+      }
+      .composer-fold {
+        margin-top: 12px;
+        border-radius: 9px;
+        border: 1px solid var(--border);
+        background: var(--bg);
+        overflow: hidden;
+      }
+      .composer-fold-summary {
+        list-style: none;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 10px 13px;
+        cursor: pointer;
+        user-select: none;
+        -webkit-user-select: none;
+        background: var(--surface-elev);
+        transition: background 0.12s ease;
+      }
+      .composer-fold-summary::-webkit-details-marker {
+        display: none;
+      }
+      .composer-fold-summary:hover {
+        background: var(--ctrl-hover);
+      }
+      .fold-title-wrap {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--text);
+        min-width: 0;
+      }
+      .fold-chevron {
+        width: 14px;
+        height: 14px;
+        flex-shrink: 0;
+        color: var(--muted);
+        transition: transform 0.16s ease;
+      }
+      .composer-fold[open] > .composer-fold-summary .fold-chevron {
+        transform: rotate(90deg);
+        color: var(--accent);
+      }
+      .composer-fold[open] > .composer-fold-summary {
+        border-bottom: 1px solid var(--divider);
+      }
+      .composer-fold-body {
+        padding: 12px 14px 14px;
+      }
+      .proc-toolbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin-bottom: 4px;
+      }
+      .composer-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+      }
+      .field-group {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        margin-top: 8px;
+      }
+      .field-group label {
+        font-size: 12px;
+        color: var(--text-dim);
+        font-weight: 500;
+      }
+      .proc-step-card {
+        margin-top: 8px;
+        padding: 10px 12px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: var(--bg);
+      }
+      .proc-step-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .preset-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin: 8px 0 4px;
+      }
+      .preview-box {
+        margin-top: 12px;
+        padding: 10px 12px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: var(--bg);
+        font-size: 12px;
+        max-height: 240px;
+        overflow-y: auto;
+      }
+      .preview-item {
+        padding: 6px 0;
+        border-bottom: 1px solid var(--divider);
+      }
+      .preview-item:last-child { border-bottom: none; }
+      .stage-list {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin: 8px 0 10px;
+      }
+      .stage-pill {
+        font-size: 11px;
+        padding: 3px 8px;
+        border-radius: 6px;
+        background: var(--ctrl-bg);
+        border: 1px solid var(--border);
+        color: var(--text-dim);
+      }
+      .code-pre {
+        margin: 6px 0 0;
+        padding: 10px;
+        border-radius: 7px;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11.5px;
+        line-height: 1.5;
+        white-space: pre-wrap;
+        word-break: break-all;
+        max-height: 220px;
+        overflow-y: auto;
+        color: var(--text-dim);
+      }
+      .link-btn {
+        background: none;
+        border: none;
+        padding: 0;
+        color: var(--accent);
+        cursor: pointer;
+        font: inherit;
+        font-size: 11.5px;
+        text-decoration: underline;
+        text-align: left;
+      }
     </style>
   </head>
   <body>
@@ -944,6 +1235,13 @@
             <circle cx="18" cy="16" r="3" />
           </svg>
           音乐
+        </button>
+        <button class="nav-item" data-tab="crawler">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+            <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+          </svg>
+          通知爬取
         </button>
         <button class="nav-item" data-tab="extensions">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
@@ -1315,10 +1613,10 @@
           <div class="setting-row">
             <div class="row-info">
               <div class="row-title">桌宠缩放比例</div>
-              <div class="row-desc">按比例调整桌宠窗口与立绘尺寸（65% – 135%）</div>
+              <div class="row-desc">按比例调整桌宠区域与立绘尺寸（45% – 200%，也可直接在桌宠边角拖拽、双指捏合或 ⌘+滚轮等比缩放）</div>
             </div>
             <div class="row-control">
-              <input id="petScale" type="range" min="0.65" max="1.35" step="0.05" style="width:140px;accent-color:var(--accent)" />
+              <input id="petScale" type="range" min="0.45" max="2.0" step="0.01" style="width:140px;accent-color:var(--accent)" />
               <span id="petScaleText" style="width:42px;text-align:right;font-size:12px;color:var(--muted)">100%</span>
             </div>
           </div>
@@ -1682,20 +1980,272 @@
             <div class="list" id="scriptsList"></div>
           </div>
 
-          <div class="setting-row block">
+          <div class="setting-row">
             <div class="row-info">
-              <div class="row-title">信息源订阅</div>
-              <div class="row-desc">供 <code>asumi-digest</code> Skill 抓取汇总的网站或 RSS</div>
+              <div class="row-title">信息源订阅与通知爬取</div>
+              <div class="row-desc">已升级为可扩展组件化爬取引擎（支持免认证 / CAS 统一认证 / Webhook / 自定义组件与定时通知）</div>
             </div>
-            <div style="display:grid;grid-template-columns:1fr 1.6fr;gap:8px;margin-top:10px">
-              <input id="feedName" type="text" placeholder="名称（如 Hacker News）" />
-              <input id="feedUrl" type="text" placeholder="地址（https://...）" />
+            <div class="row-control">
+              <button id="jumpToCrawlerTab" type="button" class="btn btn-accent">前往「通知爬取」</button>
             </div>
-            <div style="display:flex;gap:8px;margin-top:8px">
-              <input id="feedNote" type="text" class="w-full" placeholder="关注重点（可选）" />
-              <button id="addFeed" type="button" class="btn btn-accent">添加</button>
+          </div>
+        </section>
+
+        <!-- 7. 通知爬取 -->
+        <section class="tab-panel" data-panel="crawler">
+          <div class="crawler-banner">
+            <div class="section-head-top">
+              <div class="row-title" id="crawlerSummaryTitle">通知爬取与订阅中心</div>
+              <div class="row-control">
+                <button id="openFeedsWindowBtn" type="button" class="btn btn-accent">打开「通知动态」</button>
+                <button id="runAllCrawlersBtn" type="button" class="btn">全部抓取</button>
+              </div>
             </div>
-            <div class="list" id="feedsList"></div>
+            <div class="section-head-desc" id="crawlerSummaryDesc">自由组装抓取组件、格式化处理链与定时规则，发现新消息时通过系统通知提醒。</div>
+          </div>
+
+          <div class="setting-row block">
+            <div class="section-head">
+              <div class="section-head-top">
+                <div class="row-title">爬取对象（已组装实例）</div>
+                <div class="row-control">
+                  <button id="toggleBrowserRecorderBtn" type="button" class="btn btn-accent">内嵌浏览器录制</button>
+                  <button id="newCrawlerTargetBtn" type="button" class="btn">+ 手动新建</button>
+                </div>
+              </div>
+              <div class="section-head-desc">支持通过「内嵌浏览器」自然点击录制并由 AI 自动生成配置，或手动组装抓取组件与处理链。</div>
+            </div>
+
+            <!-- Agentic Embedded Browser Recorder & AI Synthesizer -->
+            <div id="browserRecorderBox" class="composer-box hidden">
+              <div class="section-head-top">
+                <div class="row-title">内嵌浏览器录制 · 自动分析流量并生成爬取对象</div>
+                <button id="closeRecorderBoxBtn" type="button" class="btn">收起</button>
+              </div>
+              <div class="section-head-desc">
+                不懂流量分析也能轻松配置：启动内嵌浏览器后，像平时一样登录（支持 CAS / 扫码 / SSO）并点击进入目标通知页，程序会自动捕获 XHR/Fetch 接口、重定向链路、HttpOnly 会话 Cookie 与页面 DOM 结构，由 AI 自主组装爬取对象（必要时自动编写专属 Python 解析组件）并实测验证。
+              </div>
+              <div class="composer-grid" style="margin-top:10px">
+                <div class="field-group" style="margin-top:0">
+                  <label>入口起始网址</label>
+                  <input id="brStartUrl" type="text" placeholder="如 https://www.xxx.edu.cn 或目标网站首页" />
+                </div>
+                <div class="field-group" style="margin-top:0">
+                  <label>你想关注什么通知？（自然语言描述，可选）</label>
+                  <input id="brGoal" type="text" placeholder="如：抓取教务处本科生选课和奖学金通知" />
+                </div>
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center">
+                <button id="launchProxyBrowserBtn" type="button" class="btn btn-accent">启动内嵌浏览器</button>
+                <button id="synthesizeNowBtn" type="button" class="btn hidden">已到达目标页，立即分析并生成</button>
+                <button id="closeProxyBrowserBtn" type="button" class="btn btn-danger hidden">关闭浏览器</button>
+                <span id="brLiveStatus" class="row-desc" style="margin:0"></span>
+              </div>
+              <div id="brSynthesisResult" class="hidden" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--divider)"></div>
+            </div>
+
+            <!-- Global Test Crawl Verification Report Card -->
+            <div id="crawlerTestReportCard" class="composer-box hidden">
+              <div class="section-head-top">
+                <div class="row-title" id="testReportHeading">测试爬取验证报告</div>
+                <button id="closeTestReportBtn" type="button" class="btn">关闭报告</button>
+              </div>
+              <div id="testReportBody" style="margin-top:8px"></div>
+            </div>
+
+            <div id="crawlerComposer" class="composer-box hidden">
+              <div class="section-head-top">
+                <div class="row-title" id="composerHeading">新建爬取对象</div>
+                <div class="row-control">
+                  <button id="toggleAllFoldsBtn" type="button" class="btn">全部展开</button>
+                  <button id="cancelComposerBtn" type="button" class="btn">关闭</button>
+                </div>
+              </div>
+
+              <div class="preset-bar">
+                <span style="font-size:11.5px;color:var(--muted);align-self:center">快捷预设：</span>
+                <button type="button" class="btn" data-preset="rss">RSS / Atom 订阅</button>
+                <button type="button" class="btn" data-preset="html">公开网页列表</button>
+                <button type="button" class="btn" data-preset="cas">CAS 统一认证通知</button>
+                <button type="button" class="btn" data-preset="diff">网页变动监控</button>
+                <button type="button" class="btn" data-preset="webhook">Webhook 推送接入</button>
+              </div>
+
+              <div class="composer-grid">
+                <div class="field-group">
+                  <label>爬取对象名称</label>
+                  <input id="ctName" type="text" placeholder="如：教务处通知 / Hacker News / GitHub Webhook" />
+                </div>
+                <div class="field-group">
+                  <label>目标地址 URL（纯本地入站 Webhook 可留空）</label>
+                  <input id="ctUrl" type="text" placeholder="https://..." />
+                </div>
+              </div>
+              <div class="field-group">
+                <label>爬取信息说明 / 关注重点（可选，同步供 asumi-digest 使用）</label>
+                <input id="ctNote" type="text" placeholder="如：关注奖学金、选课时间与放假通知" />
+              </div>
+
+              <details class="composer-fold" id="foldFetcher">
+                <summary class="composer-fold-summary">
+                  <span class="fold-title-wrap">
+                    <svg class="fold-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18" /></svg>
+                    <span>1. 抓取方式（Fetcher 组件）</span>
+                  </span>
+                </summary>
+                <div class="composer-fold-body">
+                  <div class="field-group" style="margin-top:0">
+                    <select id="ctFetcherSelect" class="w-full"></select>
+                    <div id="ctFetcherDesc" class="row-desc"></div>
+                  </div>
+                  <div id="ctFetcherParams"></div>
+                  <div id="ctCasSecretsBox" class="hidden" style="margin-top:8px;padding:10px;border-radius:8px;border:1px dashed var(--border-strong)">
+                    <div style="font-size:12px;font-weight:500;margin-bottom:6px">CAS 凭据（安全存入 macOS 钥匙串，不落明文配置）</div>
+                    <div class="composer-grid">
+                      <div class="field-group" style="margin-top:0">
+                        <label id="ctCasPwdLabel">统一身份认证密码</label>
+                        <input id="ctCasPassword" type="password" placeholder="输入密码（编辑时留空保持不变）" />
+                      </div>
+                      <div class="field-group" style="margin-top:0">
+                        <label id="ctCasCookieLabel">备用手动会话 Cookie（可选）</label>
+                        <input id="ctCasCookie" type="password" placeholder="遇验证码或双因素认证时粘贴 Cookie" />
+                      </div>
+                    </div>
+                  </div>
+                  <div id="ctWebhookBox" class="hidden" style="margin-top:8px;padding:10px;border-radius:8px;border:1px dashed var(--border-strong)">
+                    <div style="font-size:12px;font-weight:500;margin-bottom:6px">本地入站 Webhook 端点</div>
+                    <div style="display:flex;gap:8px">
+                      <input id="ctWebhookFullUrl" type="text" readonly class="w-full" />
+                      <button id="copyWebhookUrlBtn" type="button" class="btn">复制地址</button>
+                    </div>
+                    <div class="field-group">
+                      <label id="ctWebhookSecretLabel">Webhook 校验密钥（可选，存入钥匙串，校验 X-Webhook-Secret 或 Bearer）</label>
+                      <input id="ctWebhookSecret" type="password" placeholder="留空则不校验密钥" />
+                    </div>
+                  </div>
+                </div>
+              </details>
+
+              <details class="composer-fold" id="foldProcessors">
+                <summary class="composer-fold-summary">
+                  <span class="fold-title-wrap">
+                    <svg class="fold-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18" /></svg>
+                    <span>2. 解析与格式化流水线（Processor 组件链）</span>
+                  </span>
+                </summary>
+                <div class="composer-fold-body">
+                  <div class="proc-toolbar">
+                    <span class="row-desc" style="margin:0">按顺序串联解析、过滤与格式化组件</span>
+                    <button id="addProcessorStepBtn" type="button" class="btn">+ 添加处理组件</button>
+                  </div>
+                  <div id="ctProcessorsList"></div>
+                </div>
+              </details>
+
+              <details class="composer-fold" id="foldSchedule">
+                <summary class="composer-fold-summary">
+                  <span class="fold-title-wrap">
+                    <svg class="fold-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18" /></svg>
+                    <span>3. 定时计划与通知策略</span>
+                  </span>
+                </summary>
+                <div class="composer-fold-body">
+                  <div class="composer-grid">
+                    <div class="field-group" style="margin-top:0">
+                      <label>定时模式</label>
+                      <select id="ctScheduleMode">
+                        <option value="interval">按固定间隔定时爬取</option>
+                        <option value="daily">按每日固定时刻爬取（HH:MM）</option>
+                        <option value="manual">仅手动触发 / Webhook 实时触发</option>
+                      </select>
+                    </div>
+                    <div class="field-group" id="ctIntervalWrap" style="margin-top:0">
+                      <label>爬取间隔（分钟）</label>
+                      <input id="ctIntervalMins" type="number" min="1" max="10080" value="30" />
+                    </div>
+                    <div class="field-group hidden" id="ctDailyWrap" style="margin-top:0">
+                      <label>每日时刻（逗号分隔 24h）</label>
+                      <input id="ctDailyTimes" type="text" placeholder="08:30, 12:30, 19:00" />
+                    </div>
+                  </div>
+                  <div style="display:flex;flex-wrap:wrap;gap:18px;margin-top:12px;align-items:center">
+                    <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+                      <input id="ctEnabled" type="checkbox" checked /> 启用定时爬取
+                    </label>
+                    <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+                      <input id="ctNotifySystem" type="checkbox" checked /> 新消息发送 macOS 系统通知
+                    </label>
+                    <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+                      <input id="ctNotifyPet" type="checkbox" checked /> 桌宠轻提醒
+                    </label>
+                    <label style="display:inline-flex;align-items:center;gap:6px">
+                      最多保留
+                      <input id="ctMaxKeep" type="number" min="10" max="500" value="100" style="width:72px" />
+                      条
+                    </label>
+                  </div>
+                </div>
+              </details>
+
+              <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;justify-content:space-between">
+                <div style="display:flex;gap:8px">
+                  <button id="testComposerBtn" type="button" class="btn">测试组装效果（预览）</button>
+                  <button id="resetTargetStateBtn" type="button" class="btn hidden">重置去重与会话缓存</button>
+                </div>
+                <div style="display:flex;gap:8px">
+                  <button id="saveComposerBtn" type="button" class="btn btn-accent">保存爬取对象</button>
+                </div>
+              </div>
+              <div id="composerPreviewBox" class="preview-box hidden"></div>
+            </div>
+
+            <div id="crawlerTargetsList"></div>
+          </div>
+
+          <div class="setting-row block">
+            <div class="section-head">
+              <div class="section-head-top">
+                <div class="row-title">可扩展爬取组件库（内置 &amp; Skill 式自定义组件）</div>
+                <div class="row-control">
+                  <button id="toggleNewCompFormBtn" type="button" class="btn btn-accent">+ 新建组件模板</button>
+                  <button id="openComponentsDirBtn" type="button" class="btn">打开目录</button>
+                  <button id="refreshComponentsBtn" type="button" class="btn">刷新</button>
+                </div>
+              </div>
+              <div class="section-head-desc">在组件目录放入 <code>component.json</code> + <code>run.py</code>/<code>.mjs</code>/<code>.sh</code> 即可像 Skill 一样扩展自定义抓取或格式化组件。</div>
+            </div>
+
+            <div id="newCompForm" class="composer-box hidden" style="margin-top:10px">
+              <div class="composer-grid">
+                <div class="field-group" style="margin-top:0">
+                  <label>组件标识（英文小写/连字符）</label>
+                  <input id="ncSlug" type="text" placeholder="如：jwc-notice-parser" />
+                </div>
+                <div class="field-group" style="margin-top:0">
+                  <label>组件显示名称</label>
+                  <input id="ncName" type="text" placeholder="如：教务处公告格式化器" />
+                </div>
+              </div>
+              <div class="composer-grid">
+                <div class="field-group">
+                  <label>组件类型</label>
+                  <select id="ncKind">
+                    <option value="processor">处理 / 格式化组件（Processor）</option>
+                    <option value="fetcher">抓取组件（Fetcher）</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label>用途描述</label>
+                  <input id="ncDesc" type="text" placeholder="简述该组件的抓取或格式化职责" />
+                </div>
+              </div>
+              <div style="display:flex;gap:8px;margin-top:10px;justify-content:flex-end">
+                <button id="cancelNewCompBtn" type="button" class="btn">取消</button>
+                <button id="createNewCompBtn" type="button" class="btn btn-accent">生成模板并打开目录</button>
+              </div>
+            </div>
+
+            <div class="list" id="crawlerComponentsList"></div>
           </div>
         </section>
       </main>
@@ -1728,13 +2278,16 @@
       })
 
       // Sidebar navigation
+      function selectTab(tab) {
+        if (!tab) return
+        document.querySelectorAll('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab))
+        document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.dataset.panel === tab))
+      }
+      window.__asumiSelectTab = selectTab
       document.querySelectorAll('.nav-item').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const tab = btn.dataset.tab
-          document.querySelectorAll('.nav-item').forEach((b) => b.classList.toggle('active', b === btn))
-          document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.dataset.panel === tab))
-        })
+        btn.addEventListener('click', () => selectTab(btn.dataset.tab))
       })
+      if (window.__ASUMI_INITIAL_TAB) selectTab(window.__ASUMI_INITIAL_TAB)
 
       let state = null
       let options = null
@@ -1946,7 +2499,6 @@
         renderBodies()
         renderBackgrounds()
         renderScripts()
-        renderFeeds()
       }
 
       // ── Sprite thumbnails ───────────────────────────────────────────
@@ -2287,34 +2839,864 @@
         }
       }
 
-      function renderFeeds() {
-        const container = document.getElementById('feedsList')
+      // ── Modular Notification Crawler UI ─────────────────────────────
+      let crawlerCatalog = { fetchers: [], processors: [], componentsDir: '', webhookBaseUrl: 'http://127.0.0.1:3099/webhook' }
+      let crawlerTargets = []
+      let crawlerTotalUnread = 0
+      let editingTargetId = ''
+      let editingSecrets = { hasPassword: false, hasCookie: false, hasWebhookSecret: false }
+      let draftFetcherParams = {}
+      let draftProcessors = []
+
+      function findComp(kind, id) {
+        const list = kind === 'fetcher' ? crawlerCatalog.fetchers : crawlerCatalog.processors
+        return (list || []).find((c) => c.id === id) || null
+      }
+
+      function compName(kind, id) {
+        const c = findComp(kind, id)
+        return c ? c.name : id
+      }
+
+      function renderDynamicParams(container, schema, valuesObj, onChange) {
         container.replaceChildren()
-        const feeds = (state && state.feeds) || []
-        if (feeds.length === 0) {
-          container.innerHTML = '<p class="empty">暂未添加信息源</p>'
+        if (!schema || schema.length === 0) return
+        for (const spec of schema) {
+          const wrap = document.createElement('div')
+          wrap.className = 'field-group'
+          const curVal =
+            valuesObj && Object.prototype.hasOwnProperty.call(valuesObj, spec.key)
+              ? valuesObj[spec.key]
+              : spec.defaultValue
+
+          if (spec.kind === 'boolean') {
+            const lbl = document.createElement('label')
+            lbl.style.cssText = 'display:inline-flex;align-items:center;gap:6px;cursor:pointer'
+            const cb = document.createElement('input')
+            cb.type = 'checkbox'
+            cb.checked = curVal === true || curVal === 'true'
+            cb.addEventListener('change', () => {
+              valuesObj[spec.key] = cb.checked
+              if (onChange) onChange()
+            })
+            lbl.append(cb, document.createTextNode(spec.label || spec.key))
+            wrap.append(lbl)
+          } else {
+            const lbl = document.createElement('label')
+            lbl.textContent = spec.label || spec.key
+            wrap.append(lbl)
+            let ctrl
+            if (spec.kind === 'select') {
+              ctrl = document.createElement('select')
+              for (const opt of spec.options || []) {
+                const o = document.createElement('option')
+                o.value = String(opt.value ?? '')
+                o.textContent = String(opt.label ?? opt.value ?? '')
+                ctrl.append(o)
+              }
+              ctrl.value = String(curVal ?? '')
+            } else if (spec.kind === 'textarea') {
+              ctrl = document.createElement('textarea')
+              ctrl.placeholder = spec.placeholder || ''
+              ctrl.value = typeof curVal === 'string' ? curVal : (curVal ? JSON.stringify(curVal) : '')
+            } else {
+              ctrl = document.createElement('input')
+              ctrl.type = spec.kind === 'number' ? 'number' : (spec.kind === 'password' ? 'password' : 'text')
+              ctrl.placeholder = spec.placeholder || ''
+              ctrl.value = curVal != null ? String(curVal) : ''
+            }
+            ctrl.addEventListener('input', () => {
+              valuesObj[spec.key] =
+                spec.kind === 'number' ? (Number.parseFloat(ctrl.value) || 0) : ctrl.value
+              if (onChange) onChange()
+            })
+            ctrl.addEventListener('change', () => {
+              valuesObj[spec.key] =
+                spec.kind === 'number' ? (Number.parseFloat(ctrl.value) || 0) : ctrl.value
+              if (onChange) onChange()
+            })
+            wrap.append(ctrl)
+          }
+          container.append(wrap)
+        }
+      }
+
+      function updateWebhookPreviewUrl() {
+        const fid = document.getElementById('ctFetcherSelect').value
+        const whBox = document.getElementById('ctWebhookBox')
+        const casBox = document.getElementById('ctCasSecretsBox')
+        whBox.classList.toggle('hidden', fid !== 'builtin:webhook')
+        casBox.classList.toggle('hidden', fid !== 'builtin:cas_sso')
+        if (fid === 'builtin:webhook') {
+          if (!draftFetcherParams.webhookToken) {
+            draftFetcherParams.webhookToken = 'whk_' + Math.random().toString(16).slice(2, 14)
+          }
+          const base = crawlerCatalog.webhookBaseUrl || 'http://127.0.0.1:3099/webhook'
+          document.getElementById('ctWebhookFullUrl').value = `${base}/${draftFetcherParams.webhookToken}`
+          document.getElementById('ctWebhookSecretLabel').textContent = editingSecrets.hasWebhookSecret
+            ? 'Webhook 校验密钥（已存入钥匙串，留空保持不变）'
+            : 'Webhook 校验密钥（可选，存入钥匙串，校验 X-Webhook-Secret 或 Bearer）'
+        }
+        if (fid === 'builtin:cas_sso') {
+          document.getElementById('ctCasPwdLabel').textContent = editingSecrets.hasPassword
+            ? '统一身份认证密码（已安全保存在钥匙串，留空保持不变）'
+            : '统一身份认证密码（将存入 macOS 钥匙串）'
+          document.getElementById('ctCasCookieLabel').textContent = editingSecrets.hasCookie
+            ? '备用手动会话 Cookie（已保存在钥匙串，留空保持不变）'
+            : '备用手动会话 Cookie（可选，遇验证码时粘贴）'
+        }
+      }
+
+      function syncToggleAllFoldsLabel() {
+        const folds = ['foldFetcher', 'foldProcessors', 'foldSchedule']
+          .map((id) => document.getElementById(id))
+          .filter(Boolean)
+        const anyOpen = folds.some((d) => d.open)
+        const btn = document.getElementById('toggleAllFoldsBtn')
+        if (btn) btn.textContent = anyOpen ? '全部折叠' : '全部展开'
+      }
+
+      function renderComposerFetcher() {
+        const sel = document.getElementById('ctFetcherSelect')
+        const fid = sel.value || 'builtin:http_public'
+        const comp = findComp('fetcher', fid)
+        document.getElementById('ctFetcherDesc').textContent = comp ? comp.description : ''
+        renderDynamicParams(
+          document.getElementById('ctFetcherParams'),
+          comp ? comp.paramsSchema : [],
+          draftFetcherParams,
+          updateWebhookPreviewUrl
+        )
+        updateWebhookPreviewUrl()
+      }
+
+      function renderComposerProcessors() {
+        const listEl = document.getElementById('ctProcessorsList')
+        listEl.replaceChildren()
+        if (draftProcessors.length === 0) {
+          draftProcessors.push({ componentId: 'builtin:auto_parse', params: {} })
+        }
+        draftProcessors.forEach((step, idx) => {
+          const card = document.createElement('div')
+          card.className = 'proc-step-card'
+          const head = document.createElement('div')
+          head.className = 'proc-step-head'
+
+          const sel = document.createElement('select')
+          sel.style.flex = '1'
+          for (const comp of crawlerCatalog.processors || []) {
+            const opt = document.createElement('option')
+            opt.value = comp.id
+            opt.textContent = `${comp.name}${comp.source !== 'builtin' ? ' [' + comp.source + ']' : ''}`
+            sel.append(opt)
+          }
+          sel.value = step.componentId || 'builtin:auto_parse'
+          sel.addEventListener('change', () => {
+            step.componentId = sel.value
+            step.params = {}
+            renderComposerProcessors()
+          })
+
+          const actions = document.createElement('div')
+          actions.style.cssText = 'display:flex;gap:4px'
+          const upBtn = document.createElement('button')
+          upBtn.type = 'button'
+          upBtn.className = 'btn'
+          upBtn.textContent = '↑'
+          upBtn.disabled = idx === 0
+          upBtn.addEventListener('click', () => {
+            const tmp = draftProcessors[idx - 1]
+            draftProcessors[idx - 1] = draftProcessors[idx]
+            draftProcessors[idx] = tmp
+            renderComposerProcessors()
+          })
+          const dnBtn = document.createElement('button')
+          dnBtn.type = 'button'
+          dnBtn.className = 'btn'
+          dnBtn.textContent = '↓'
+          dnBtn.disabled = idx === draftProcessors.length - 1
+          dnBtn.addEventListener('click', () => {
+            const tmp = draftProcessors[idx + 1]
+            draftProcessors[idx + 1] = draftProcessors[idx]
+            draftProcessors[idx] = tmp
+            renderComposerProcessors()
+          })
+          const rmBtn = document.createElement('button')
+          rmBtn.type = 'button'
+          rmBtn.className = 'btn btn-danger'
+          rmBtn.textContent = '移除'
+          rmBtn.disabled = draftProcessors.length <= 1
+          rmBtn.addEventListener('click', () => {
+            draftProcessors.splice(idx, 1)
+            renderComposerProcessors()
+          })
+          actions.append(upBtn, dnBtn, rmBtn)
+          head.append(sel, actions)
+
+          const comp = findComp('processor', step.componentId)
+          const desc = document.createElement('div')
+          desc.className = 'row-desc'
+          desc.style.marginTop = '5px'
+          desc.textContent = comp ? comp.description : ''
+
+          const paramsDiv = document.createElement('div')
+          renderDynamicParams(paramsDiv, comp ? comp.paramsSchema : [], step.params)
+
+          card.append(head, desc, paramsDiv)
+          listEl.append(card)
+        })
+      }
+
+      function syncScheduleInputs() {
+        const mode = document.getElementById('ctScheduleMode').value
+        document.getElementById('ctIntervalWrap').classList.toggle('hidden', mode !== 'interval')
+        document.getElementById('ctDailyWrap').classList.toggle('hidden', mode !== 'daily')
+      }
+
+      function populateFetcherSelect(selectedId) {
+        const sel = document.getElementById('ctFetcherSelect')
+        sel.replaceChildren()
+        for (const comp of crawlerCatalog.fetchers || []) {
+          const opt = document.createElement('option')
+          opt.value = comp.id
+          opt.textContent = `${comp.name}${comp.source !== 'builtin' ? ' [' + comp.source + ']' : ''}`
+          sel.append(opt)
+        }
+        sel.value = selectedId || 'builtin:http_public'
+      }
+
+      function openComposer(row = null) {
+        const box = document.getElementById('crawlerComposer')
+        box.classList.remove('hidden')
+        document.getElementById('composerPreviewBox').classList.add('hidden')
+        document.getElementById('ctCasPassword').value = ''
+        document.getElementById('ctCasCookie').value = ''
+        document.getElementById('ctWebhookSecret').value = ''
+
+        if (row && row.target) {
+          const t = row.target
+          editingTargetId = t.id
+          editingSecrets = row.secrets || { hasPassword: false, hasCookie: false, hasWebhookSecret: false }
+          document.getElementById('composerHeading').textContent = `编辑爬取对象：${t.name}`
+          document.getElementById('resetTargetStateBtn').classList.remove('hidden')
+          document.getElementById('ctName').value = t.name || ''
+          document.getElementById('ctUrl').value = t.url || ''
+          document.getElementById('ctNote').value = t.note || ''
+          document.getElementById('ctEnabled').checked = t.enabled !== false
+          document.getElementById('ctNotifySystem').checked = t.notifySystem !== false
+          document.getElementById('ctNotifyPet').checked = t.notifyPet !== false
+          document.getElementById('ctMaxKeep').value = t.maxKeepItems || 100
+          document.getElementById('ctScheduleMode').value = (t.schedule && t.schedule.mode) || 'interval'
+          document.getElementById('ctIntervalMins').value = (t.schedule && t.schedule.intervalMins) || 30
+          document.getElementById('ctDailyTimes').value =
+            ((t.schedule && t.schedule.dailyTimes) || ['09:00', '18:00']).join(', ')
+          draftFetcherParams = JSON.parse(JSON.stringify((t.fetcher && t.fetcher.params) || {}))
+          draftProcessors = JSON.parse(JSON.stringify(t.processors || [{ componentId: 'builtin:auto_parse', params: {} }]))
+          populateFetcherSelect((t.fetcher && t.fetcher.componentId) || 'builtin:http_public')
+        } else {
+          editingTargetId = ''
+          editingSecrets = { hasPassword: false, hasCookie: false, hasWebhookSecret: false }
+          document.getElementById('composerHeading').textContent = '新建爬取对象'
+          document.getElementById('resetTargetStateBtn').classList.add('hidden')
+          document.getElementById('ctName').value = ''
+          document.getElementById('ctUrl').value = ''
+          document.getElementById('ctNote').value = ''
+          document.getElementById('ctEnabled').checked = true
+          document.getElementById('ctNotifySystem').checked = true
+          document.getElementById('ctNotifyPet').checked = true
+          document.getElementById('ctMaxKeep').value = 100
+          document.getElementById('ctScheduleMode').value = 'interval'
+          document.getElementById('ctIntervalMins').value = 30
+          document.getElementById('ctDailyTimes').value = '09:00, 18:00'
+          draftFetcherParams = {}
+          draftProcessors = [{ componentId: 'builtin:auto_parse', params: {} }]
+          populateFetcherSelect('builtin:http_public')
+        }
+        syncScheduleInputs()
+        renderComposerFetcher()
+        renderComposerProcessors()
+        for (const id of ['foldFetcher', 'foldProcessors', 'foldSchedule']) {
+          const el = document.getElementById(id)
+          if (el) el.open = false
+        }
+        syncToggleAllFoldsLabel()
+      }
+
+      function buildDraftTargetFromForm() {
+        const dailyRaw = document.getElementById('ctDailyTimes').value || ''
+        const dailyTimes = dailyRaw
+          .split(/[,，\s]+/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+        return {
+          id: editingTargetId || '',
+          name: document.getElementById('ctName').value.trim(),
+          enabled: document.getElementById('ctEnabled').checked,
+          url: document.getElementById('ctUrl').value.trim(),
+          note: document.getElementById('ctNote').value.trim(),
+          fetcher: {
+            componentId: document.getElementById('ctFetcherSelect').value || 'builtin:http_public',
+            params: draftFetcherParams
+          },
+          processors: draftProcessors.map((s) => ({
+            componentId: s.componentId,
+            params: s.params || {}
+          })),
+          schedule: {
+            mode: document.getElementById('ctScheduleMode').value || 'interval',
+            intervalMins: Number.parseInt(document.getElementById('ctIntervalMins').value, 10) || 30,
+            dailyTimes
+          },
+          notifySystem: document.getElementById('ctNotifySystem').checked,
+          notifyPet: document.getElementById('ctNotifyPet').checked,
+          maxKeepItems: Number.parseInt(document.getElementById('ctMaxKeep').value, 10) || 100
+        }
+      }
+
+      function applyPreset(preset) {
+        if (preset === 'rss') {
+          populateFetcherSelect('builtin:http_public')
+          draftFetcherParams = {}
+          draftProcessors = [{ componentId: 'builtin:rss_atom', params: { maxItems: 30 } }]
+          document.getElementById('ctScheduleMode').value = 'interval'
+          document.getElementById('ctIntervalMins').value = 60
+        } else if (preset === 'html') {
+          populateFetcherSelect('builtin:http_public')
+          draftFetcherParams = {}
+          draftProcessors = [
+            {
+              componentId: 'builtin:html_selector',
+              params: { itemSelector: 'ul.news-list li', titleSelector: 'a', urlSelector: 'a', urlAttr: 'href', maxItems: 30 }
+            }
+          ]
+          document.getElementById('ctScheduleMode').value = 'interval'
+          document.getElementById('ctIntervalMins').value = 30
+        } else if (preset === 'cas') {
+          populateFetcherSelect('builtin:cas_sso')
+          draftFetcherParams = { usernameField: 'username', passwordField: 'password', timeoutSecs: 30 }
+          draftProcessors = [
+            {
+              componentId: 'builtin:html_selector',
+              params: { itemSelector: '.notice-list li', titleSelector: 'a', urlSelector: 'a', urlAttr: 'href', maxItems: 30 }
+            }
+          ]
+          document.getElementById('ctScheduleMode').value = 'daily'
+          document.getElementById('ctDailyTimes').value = '08:30, 12:30, 18:30'
+        } else if (preset === 'diff') {
+          populateFetcherSelect('builtin:http_public')
+          draftFetcherParams = {}
+          draftProcessors = [{ componentId: 'builtin:page_diff', params: { focusSelector: '' } }]
+          document.getElementById('ctScheduleMode').value = 'interval'
+          document.getElementById('ctIntervalMins').value = 60
+        } else if (preset === 'webhook') {
+          populateFetcherSelect('builtin:webhook')
+          draftFetcherParams = { mode: 'both', webhookImmediate: true, webhookToken: 'whk_' + Math.random().toString(16).slice(2, 14) }
+          draftProcessors = [{ componentId: 'builtin:json_extract', params: { maxItems: 30 } }]
+          document.getElementById('ctScheduleMode').value = 'manual'
+        }
+        syncScheduleInputs()
+        renderComposerFetcher()
+        renderComposerProcessors()
+        showToast('已套用预设模板')
+      }
+
+      function renderCrawlerTargets() {
+        const container = document.getElementById('crawlerTargetsList')
+        container.replaceChildren()
+        document.getElementById('crawlerSummaryTitle').textContent =
+          `通知爬取与订阅中心（${crawlerTargets.length} 个爬取对象 · ${crawlerTotalUnread} 条未读）`
+
+        if (crawlerTargets.length === 0) {
+          container.innerHTML = '<p class="empty">暂未配置爬取对象，点击右上角「+ 新建爬取对象」开始组装</p>'
           return
         }
-        feeds.forEach((feed, idx) => {
+
+        for (const row of crawlerTargets) {
+          const t = row.target
+          const st = row.status || {}
+          const card = document.createElement('div')
+          card.className = 'crawler-card'
+
+          const head = document.createElement('div')
+          head.className = 'crawler-card-head'
+          const info = document.createElement('div')
+          info.className = 'crawler-card-info'
+          const title = document.createElement('div')
+          title.className = 'row-title'
+          title.textContent = t.name || t.url || t.id
+          if (row.unread > 0) {
+            const b = document.createElement('span')
+            b.className = 'chip'
+            b.style.marginLeft = '8px'
+            b.textContent = `${row.unread} 未读`
+            title.append(b)
+          }
+          const sub = document.createElement('div')
+          sub.className = 'crawler-url'
+          const subText = t.url || (t.fetcher && t.fetcher.componentId === 'builtin:webhook' ? '本地入站 Webhook' : '')
+          sub.textContent = subText
+          sub.title = subText
+          info.append(title, sub)
+          if (t.note && t.note.trim()) {
+            const noteEl = document.createElement('div')
+            noteEl.className = 'crawler-note'
+            noteEl.textContent = t.note.trim()
+            info.append(noteEl)
+          }
+
+          const sw = document.createElement('label')
+          sw.className = 'switch'
+          sw.style.marginTop = '2px'
+          const cb = document.createElement('input')
+          cb.type = 'checkbox'
+          cb.checked = !!t.enabled
+          cb.addEventListener('change', () => {
+            invoke('crawler_toggle_target', { targetId: t.id, enabled: cb.checked }).then(refreshCrawler)
+          })
+          const trk = document.createElement('span')
+          trk.className = 'track'
+          sw.append(cb, trk)
+          head.append(info, sw)
+
+          const actionsRow = document.createElement('div')
+          actionsRow.className = 'crawler-card-actions'
+
+          const testBtn = document.createElement('button')
+          testBtn.type = 'button'
+          testBtn.className = 'btn'
+          testBtn.textContent = '测试爬取'
+          testBtn.addEventListener('click', () => runSavedTargetTest(t, testBtn))
+
+          const runBtn = document.createElement('button')
+          runBtn.type = 'button'
+          runBtn.className = 'btn'
+          runBtn.textContent = st.running ? '抓取中…' : '立即抓取'
+          runBtn.disabled = !!st.running
+          runBtn.addEventListener('click', () => {
+            runBtn.disabled = true
+            runBtn.textContent = '抓取中…'
+            invoke('crawler_run_target', { targetId: t.id })
+              .then((res) => {
+                if (res && res.ok) showToast(`「${t.name}」完成，新增 ${res.newCount || 0} 条`)
+                else showToast(`抓取失败：${(res && res.error) || '未知错误'}`)
+                refreshCrawler()
+              })
+              .catch(() => {
+                showToast('抓取异常')
+                refreshCrawler()
+              })
+          })
+
+          const viewBtn = document.createElement('button')
+          viewBtn.type = 'button'
+          viewBtn.className = 'btn'
+          viewBtn.textContent = '查看动态'
+          viewBtn.addEventListener('click', () => invoke('crawler_open_feeds', { targetId: t.id }))
+
+          const editBtn = document.createElement('button')
+          editBtn.type = 'button'
+          editBtn.className = 'btn'
+          editBtn.textContent = '编辑'
+          editBtn.addEventListener('click', () => openComposer(row))
+
+          const delBtn = document.createElement('button')
+          delBtn.type = 'button'
+          delBtn.className = 'btn btn-danger'
+          delBtn.textContent = '删除'
+          delBtn.addEventListener('click', () => {
+            invoke('crawler_delete_target', { targetId: t.id }).then(() => {
+              showToast('已删除爬取对象')
+              refreshCrawler()
+            })
+          })
+
+          actionsRow.append(testBtn, runBtn, viewBtn, editBtn, delBtn)
+
+          const chips = document.createElement('div')
+          chips.className = 'crawler-chips'
+
+          const schedChip = document.createElement('span')
+          schedChip.className = 'chip green'
+          if (t.schedule && t.schedule.mode === 'daily') {
+            schedChip.textContent = `每日 ${(t.schedule.dailyTimes || []).join(', ') || '未设时刻'}`
+          } else if (t.schedule && t.schedule.mode === 'manual') {
+            schedChip.textContent = '手动 / Webhook 实时'
+          } else {
+            schedChip.textContent = `每 ${(t.schedule && t.schedule.intervalMins) || 30} 分钟`
+          }
+          chips.append(schedChip)
+
+          const fChip = document.createElement('span')
+          fChip.className = 'chip'
+          fChip.textContent = compName('fetcher', t.fetcher && t.fetcher.componentId)
+          chips.append(fChip)
+
+          for (const step of t.processors || []) {
+            const pChip = document.createElement('span')
+            pChip.className = 'chip muted'
+            pChip.textContent = '→ ' + compName('processor', step.componentId)
+            chips.append(pChip)
+          }
+
+          if (st.lastError) {
+            const errChip = document.createElement('span')
+            errChip.className = 'chip err'
+            errChip.textContent = (st.authRequired ? '需重新认证：' : '异常：') + st.lastError
+            chips.append(errChip)
+          }
+
+          card.append(head, chips, actionsRow)
+          container.append(card)
+        }
+      }
+
+      function renderCrawlerComponents() {
+        const container = document.getElementById('crawlerComponentsList')
+        container.replaceChildren()
+        const all = [...(crawlerCatalog.fetchers || []), ...(crawlerCatalog.processors || [])]
+        if (all.length === 0) {
+          container.innerHTML = '<p class="empty">暂无可用组件</p>'
+          return
+        }
+        for (const comp of all) {
           const item = document.createElement('div')
           item.className = 'list-item'
           const meta = document.createElement('div')
           meta.className = 'meta'
           const title = document.createElement('div')
           title.className = 'primary'
-          title.textContent = feed.name || feed.url
+          title.textContent = comp.name
+          const kindTag = document.createElement('span')
+          kindTag.className = 'tag'
+          kindTag.textContent = comp.kind === 'fetcher' ? '抓取' : '处理'
+          const srcTag = document.createElement('span')
+          srcTag.className = 'tag'
+          srcTag.textContent = comp.source
+          title.append(kindTag, srcTag)
           const sub = document.createElement('div')
           sub.className = 'secondary'
-          sub.textContent = feed.note ? `${feed.url} · ${feed.note}` : feed.url
+          sub.textContent = `${comp.id} · ${comp.description || comp.path || ''}`
           meta.append(title, sub)
-          const btn = document.createElement('button')
-          btn.type = 'button'
-          btn.className = 'btn btn-danger'
-          btn.textContent = '移除'
-          btn.addEventListener('click', () => update({ feeds: feeds.filter((_, i) => i !== idx) }))
-          item.append(meta, btn)
+          item.append(meta)
           container.append(item)
+        }
+      }
+
+      function refreshCrawler() {
+        Promise.all([invoke('crawler_catalog'), invoke('crawler_targets')])
+          .then(([cat, res]) => {
+            if (cat) crawlerCatalog = cat
+            crawlerTargets = (res && res.targets) || []
+            crawlerTotalUnread = (res && res.totalUnread) || 0
+            renderCrawlerTargets()
+            renderCrawlerComponents()
+          })
+          .catch(() => {})
+      }
+
+      window.__asumiCrawlerEvent = () => refreshCrawler()
+
+      // ── Detailed Test Crawl Report Renderer ─────────────────────────
+      let activeStagedSessionId = ''
+
+      function renderTestReportInto(container, res) {
+        container.replaceChildren()
+        if (!res) {
+          container.textContent = '未返回测试结果'
+          return
+        }
+        const summary = document.createElement('div')
+        summary.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:6px'
+        const badge = document.createElement('span')
+        badge.className = res.ok ? 'chip green' : 'chip err'
+        badge.textContent = res.ok
+          ? `爬取成功 · 共提取 ${res.totalExtracted ?? (res.items || []).length} 条`
+          : `爬取失败${res.authRequired ? '（需重新认证）' : ''}`
+        summary.append(badge)
+
+        if (res.statusCode) {
+          const stChip = document.createElement('span')
+          stChip.className = 'chip muted'
+          stChip.textContent = `HTTP ${res.statusCode}`
+          summary.append(stChip)
+        }
+        if (typeof res.elapsedMs === 'number') {
+          const msChip = document.createElement('span')
+          msChip.className = 'chip muted'
+          msChip.textContent = `${res.elapsedMs} ms`
+          summary.append(msChip)
+        }
+        if (typeof res.bodyBytes === 'number') {
+          const kb = (res.bodyBytes / 1024).toFixed(1)
+          const bChip = document.createElement('span')
+          bChip.className = 'chip muted'
+          bChip.textContent = `${kb} KB`
+          summary.append(bChip)
+        }
+        container.append(summary)
+
+        if (res.finalUrl) {
+          const urlRow = document.createElement('div')
+          urlRow.className = 'row-desc'
+          urlRow.style.wordBreak = 'break-all'
+          urlRow.textContent = `落地地址：${res.finalUrl}`
+          container.append(urlRow)
+        }
+
+        if (res.error) {
+          const errEl = document.createElement('div')
+          errEl.style.cssText = 'color:var(--danger);margin-top:6px;font-size:12px'
+          errEl.textContent = `错误详情：${res.error}`
+          container.append(errEl)
+        }
+
+        if (Array.isArray(res.stages) && res.stages.length > 0) {
+          const stageWrap = document.createElement('div')
+          stageWrap.className = 'stage-list'
+          for (const st of res.stages) {
+            const pill = document.createElement('span')
+            pill.className = 'stage-pill'
+            pill.textContent = `${st.componentName}：${st.detail} (${st.elapsedMs}ms)`
+            stageWrap.append(pill)
+          }
+          container.append(stageWrap)
+        }
+
+        const items = res.items || []
+        if (items.length > 0) {
+          const listWrap = document.createElement('div')
+          listWrap.className = 'preview-box'
+          listWrap.style.maxHeight = '300px'
+          items.forEach((it, idx) => {
+            const row = document.createElement('div')
+            row.className = 'preview-item'
+            const tEl = document.createElement('div')
+            tEl.style.fontWeight = '600'
+            tEl.textContent = `#${idx + 1} ${it.title || '（无标题）'}`
+            row.append(tEl)
+            if (it.url && /^https?:\/\//i.test(it.url)) {
+              const link = document.createElement('button')
+              link.type = 'button'
+              link.className = 'link-btn'
+              link.textContent = it.url
+              link.addEventListener('click', () => invoke('chat_open_url', { url: it.url }))
+              row.append(link)
+            }
+            if (it.summary) {
+              const sEl = document.createElement('div')
+              sEl.style.cssText = 'color:var(--muted);margin-top:3px'
+              sEl.textContent = it.summary
+              row.append(sEl)
+            }
+            if (it.content && it.content !== it.summary) {
+              const det = document.createElement('details')
+              det.style.marginTop = '4px'
+              const sum = document.createElement('summary')
+              sum.style.cssText = 'cursor:pointer;color:var(--text-dim);font-size:11.5px'
+              sum.textContent = '展开完整正文'
+              const pre = document.createElement('pre')
+              pre.className = 'code-pre'
+              pre.textContent = it.content
+              det.append(sum, pre)
+              row.append(det)
+            }
+            listWrap.append(row)
+          })
+          container.append(listWrap)
+        } else if (res.ok) {
+          const empty = document.createElement('div')
+          empty.className = 'row-desc'
+          empty.style.marginTop = '6px'
+          empty.textContent = '请求成功但当前解析组件提取到 0 条内容，可展开下方原始响应检查结构或调整选择器/路径。'
+          container.append(empty)
+        }
+
+        if (res.rawPreview) {
+          const det = document.createElement('details')
+          det.style.marginTop = '8px'
+          const sum = document.createElement('summary')
+          sum.style.cssText = 'cursor:pointer;color:var(--muted);font-size:12px'
+          sum.textContent = '查看原始响应片段（Raw Response）'
+          const pre = document.createElement('pre')
+          pre.className = 'code-pre'
+          pre.textContent = res.rawPreview
+          det.append(sum, pre)
+          container.append(det)
+        }
+      }
+
+      function runSavedTargetTest(target, btn) {
+        const card = document.getElementById('crawlerTestReportCard')
+        const heading = document.getElementById('testReportHeading')
+        const body = document.getElementById('testReportBody')
+        card.classList.remove('hidden')
+        heading.textContent = `测试爬取验证报告 · ${target.name || target.id}`
+        body.textContent = '正在执行测试爬取（不影响已读状态与去重记录）…'
+        card.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+        if (btn) {
+          btn.disabled = true
+          btn.textContent = '测试中…'
+        }
+        invoke('crawler_test_saved_target', { targetId: target.id })
+          .then((res) => renderTestReportInto(body, res))
+          .catch((err) => {
+            body.textContent = `测试爬取异常：${err}`
+          })
+          .finally(() => {
+            if (btn) {
+              btn.disabled = false
+              btn.textContent = '测试爬取'
+            }
+          })
+      }
+
+      // ── Agentic Proxy Browser Recorder & AI Synthesizer UI ──────────
+      function updateRecorderStatusUi(st) {
+        if (!st) return
+        const open = !!st.browserOpen
+        const synthBtn = document.getElementById('synthesizeNowBtn')
+        const closeBtn = document.getElementById('closeProxyBrowserBtn')
+        const statusEl = document.getElementById('brLiveStatus')
+        synthBtn.classList.toggle('hidden', !open)
+        closeBtn.classList.toggle('hidden', !open)
+        synthBtn.disabled = !!st.synthesizing
+        synthBtn.textContent = st.synthesizing ? '正在分析与实测验证…' : '已到达目标页，立即分析并生成'
+        if (st.synthesizing) {
+          statusEl.textContent = '正在分析捕获的流量、Cookie 与页面结构并自动实测验证…'
+        } else if (open) {
+          const casTag = st.detectedCasUrl ? ' · 已检测到 CAS 认证跳转' : ''
+          statusEl.replaceChildren()
+          const dot = document.createElement('span')
+          dot.className = 'status-dot'
+          statusEl.append(
+            dot,
+            document.createTextNode(`录制中 · 已捕获 ${st.apiCount || 0} 个数据接口 · ${st.navCount || 0} 次跳转${casTag}`)
+          )
+        } else {
+          statusEl.textContent = ''
+        }
+      }
+
+      function renderSynthesisResult(res) {
+        const box = document.getElementById('brSynthesisResult')
+        box.classList.remove('hidden')
+        box.replaceChildren()
+
+        if (!res || !res.ok) {
+          const err = document.createElement('div')
+          err.style.color = 'var(--danger)'
+          err.textContent = `自动编写失败：${(res && res.error) || '未知错误'}`
+          box.append(err)
+          return
+        }
+
+        const header = document.createElement('div')
+        header.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:8px'
+        const okChip = document.createElement('span')
+        okChip.className = 'chip green'
+        okChip.textContent = `已由「${res.provider || 'AI'}」自主编写爬取对象`
+        header.append(okChip)
+        if (res.hasBrowserSession) {
+          const ckChip = document.createElement('span')
+          ckChip.className = 'chip muted'
+          ckChip.textContent = `已继承浏览器会话（${res.cookieCount || 0} 个 Cookie）`
+          header.append(ckChip)
+        }
+        if (res.detectedCasUrl) {
+          const casChip = document.createElement('span')
+          casChip.className = 'chip muted'
+          casChip.textContent = '检测到 CAS 认证'
+          header.append(casChip)
+        }
+        box.append(header)
+
+        const exp = document.createElement('div')
+        exp.style.cssText = 'font-size:12.5px;color:var(--text);margin-bottom:8px'
+        exp.textContent = res.explanation || ''
+        box.append(exp)
+
+        const tgt = res.target || {}
+        const meta = document.createElement('div')
+        meta.className = 'row-desc'
+        meta.style.marginBottom = '8px'
+        meta.textContent = `目标：${tgt.name || ''} · ${tgt.url || ''} · 抓取：${tgt.fetcher && tgt.fetcher.componentId} → ${(tgt.processors || []).map((p) => p.componentId).join(' → ')}`
+        box.append(meta)
+
+        if (res.pendingCustomComponent) {
+          const comp = res.pendingCustomComponent
+          const det = document.createElement('details')
+          det.open = true
+          det.style.marginBottom = '10px'
+          const sum = document.createElement('summary')
+          sum.style.cssText = 'cursor:pointer;font-size:12px;font-weight:500;color:var(--accent)'
+          sum.textContent = `已生成专属自定义组件：custom:${comp.slug}（点击展开/收起 run.py 代码审查）`
+          const pre = document.createElement('pre')
+          pre.className = 'code-pre'
+          pre.textContent = comp.pythonCode || ''
+          det.append(sum, pre)
+          box.append(det)
+        }
+
+        if (res.testReport && typeof res.testReport === 'object') {
+          const repWrap = document.createElement('div')
+          repWrap.style.marginBottom = '10px'
+          renderTestReportInto(repWrap, res.testReport)
+          box.append(repWrap)
+        }
+
+        const actions = document.createElement('div')
+        actions.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin-top:8px'
+
+        const saveBtn = document.createElement('button')
+        saveBtn.type = 'button'
+        saveBtn.className = 'btn btn-accent'
+        saveBtn.textContent = '确认保存并启用（自动写入浏览器会话）'
+        saveBtn.addEventListener('click', () => {
+          saveBtn.disabled = true
+          invoke('recorder_apply_and_save', {
+            target: tgt,
+            sessionId: res.sessionId || null,
+            customComponent: res.pendingCustomComponent || null
+          })
+            .then(() => {
+              box.classList.add('hidden')
+              document.getElementById('browserRecorderBox').classList.add('hidden')
+              showToast('已保存爬取对象并继承浏览器登录会话！')
+              refreshCrawler()
+            })
+            .catch((err) => {
+              saveBtn.disabled = false
+              showToast(`保存失败：${err}`)
+            })
         })
+
+        const editBtn = document.createElement('button')
+        editBtn.type = 'button'
+        editBtn.className = 'btn'
+        editBtn.textContent = '载入可视化组装器微调'
+        editBtn.addEventListener('click', () => {
+          activeStagedSessionId = res.sessionId || ''
+          openComposer({ target: tgt, secrets: { hasPassword: false, hasCookie: !!res.hasBrowserSession, hasWebhookSecret: false } })
+          showToast('已载入组装器（保存或测试时将附带录制的浏览器会话）')
+        })
+
+        actions.append(saveBtn, editBtn)
+        box.append(actions)
+      }
+
+      window.__asumiRecorderEvent = (ev) => {
+        if (!ev) return
+        if (ev.type === 'status') {
+          updateRecorderStatusUi(ev.status)
+        } else if (ev.type === 'synthesizing') {
+          document.getElementById('browserRecorderBox').classList.remove('hidden')
+          const resBox = document.getElementById('brSynthesisResult')
+          resBox.classList.remove('hidden')
+          resBox.textContent = '正在结合浏览器流量、Cookie 会话与 DOM 结构自主编写并实测验证爬取对象…'
+        } else if (ev.type === 'synthesized') {
+          document.getElementById('browserRecorderBox').classList.remove('hidden')
+          renderSynthesisResult(ev.result)
+        }
       }
 
       function refreshCatalog(clearThumbCache = false) {
@@ -2594,11 +3976,17 @@
         const v = Number.parseFloat(e.target.value)
         if (Number.isFinite(v)) {
           document.getElementById('petScaleText').textContent = `${Math.round(v * 100)}%`
+          invoke('pet_set_scale', { scale: v, anchor: 'bottom-center', persist: false }).catch(() => {})
         }
       })
       document.getElementById('petScale').addEventListener('change', (e) => {
         const v = Number.parseFloat(e.target.value)
-        if (Number.isFinite(v)) update({ petScale: v })
+        if (Number.isFinite(v)) {
+          if (state) state.petScale = v
+          invoke('pet_set_scale', { scale: v, anchor: 'bottom-center', persist: true })
+            .then(() => showToast('已保存'))
+            .catch(() => update({ petScale: v }))
+        }
       })
       document.getElementById('petOpacity').addEventListener('input', (e) => {
         const v = Number.parseFloat(e.target.value)
@@ -2694,19 +4082,187 @@
         if (!scripts.includes(path)) update({ scripts: [...scripts, path] })
       })
 
-      document.getElementById('addFeed').addEventListener('click', () => {
-        const nameEl = document.getElementById('feedName')
-        const urlEl = document.getElementById('feedUrl')
-        const noteEl = document.getElementById('feedNote')
-        const url = urlEl.value.trim()
-        if (!url) return
-        const feeds = state.feeds || []
-        const entry = { name: nameEl.value.trim() || url, url, note: noteEl.value.trim() }
-        nameEl.value = ''
-        urlEl.value = ''
-        noteEl.value = ''
-        update({ feeds: [...feeds, entry] })
+      document.getElementById('jumpToCrawlerTab').addEventListener('click', () => selectTab('crawler'))
+      document.getElementById('openFeedsWindowBtn').addEventListener('click', () => invoke('crawler_open_feeds', { targetId: null }))
+      document.getElementById('runAllCrawlersBtn').addEventListener('click', (e) => {
+        const btn = e.currentTarget
+        btn.disabled = true
+        btn.textContent = '抓取中…'
+        invoke('crawler_run_all')
+          .then((res) => {
+            showToast(`全部抓取完成，新增 ${(res && res.totalNew) || 0} 条通知`)
+            refreshCrawler()
+          })
+          .finally(() => {
+            btn.disabled = false
+            btn.textContent = '全部抓取'
+          })
       })
+      document.getElementById('newCrawlerTargetBtn').addEventListener('click', () => openComposer(null))
+      document.getElementById('cancelComposerBtn').addEventListener('click', () => {
+        document.getElementById('crawlerComposer').classList.add('hidden')
+      })
+      document.getElementById('toggleAllFoldsBtn').addEventListener('click', () => {
+        const folds = ['foldFetcher', 'foldProcessors', 'foldSchedule']
+          .map((id) => document.getElementById(id))
+          .filter(Boolean)
+        const shouldOpen = !folds.some((d) => d.open)
+        folds.forEach((d) => {
+          d.open = shouldOpen
+        })
+        syncToggleAllFoldsLabel()
+      })
+      for (const id of ['foldFetcher', 'foldProcessors', 'foldSchedule']) {
+        const el = document.getElementById(id)
+        if (el) el.addEventListener('toggle', syncToggleAllFoldsLabel)
+      }
+      document.querySelectorAll('#crawlerComposer [data-preset]').forEach((btn) => {
+        btn.addEventListener('click', () => applyPreset(btn.dataset.preset))
+      })
+      document.getElementById('ctFetcherSelect').addEventListener('change', () => {
+        draftFetcherParams = {}
+        renderComposerFetcher()
+      })
+      document.getElementById('addProcessorStepBtn').addEventListener('click', () => {
+        draftProcessors.push({ componentId: 'builtin:keyword_filter', params: {} })
+        renderComposerProcessors()
+      })
+      document.getElementById('ctScheduleMode').addEventListener('change', syncScheduleInputs)
+      document.getElementById('copyWebhookUrlBtn').addEventListener('click', () => {
+        const url = document.getElementById('ctWebhookFullUrl').value
+        if (navigator.clipboard && url) navigator.clipboard.writeText(url).then(() => showToast('已复制 Webhook 地址'))
+      })
+      document.getElementById('closeTestReportBtn').addEventListener('click', () => {
+        document.getElementById('crawlerTestReportCard').classList.add('hidden')
+      })
+      document.getElementById('toggleBrowserRecorderBtn').addEventListener('click', () => {
+        document.getElementById('browserRecorderBox').classList.toggle('hidden')
+        invoke('recorder_status').then(updateRecorderStatusUi).catch(() => {})
+      })
+      document.getElementById('closeRecorderBoxBtn').addEventListener('click', () => {
+        document.getElementById('browserRecorderBox').classList.add('hidden')
+      })
+      document.getElementById('launchProxyBrowserBtn').addEventListener('click', (e) => {
+        const btn = e.currentTarget
+        const startUrl = document.getElementById('brStartUrl').value.trim()
+        const goal = document.getElementById('brGoal').value.trim()
+        btn.disabled = true
+        btn.textContent = '正在启动…'
+        document.getElementById('brSynthesisResult').classList.add('hidden')
+        invoke('recorder_open_browser', { startUrl, goal: goal || null })
+          .then((st) => {
+            updateRecorderStatusUi(st)
+            showToast('内嵌浏览器已启动，请在窗口内自然点击进入目标页')
+          })
+          .catch((err) => showToast(`启动失败：${err}`))
+          .finally(() => {
+            btn.disabled = false
+            btn.textContent = '启动内嵌浏览器'
+          })
+      })
+      document.getElementById('synthesizeNowBtn').addEventListener('click', () => {
+        const goal = document.getElementById('brGoal').value.trim()
+        const resBox = document.getElementById('brSynthesisResult')
+        resBox.classList.remove('hidden')
+        resBox.textContent = '正在结合浏览器流量、Cookie 会话与 DOM 结构自主编写并实测验证爬取对象…'
+        invoke('recorder_synthesize', { goal: goal || null })
+          .then((res) => renderSynthesisResult(res))
+          .catch((err) => {
+            resBox.textContent = `分析失败：${err}`
+          })
+      })
+      document.getElementById('closeProxyBrowserBtn').addEventListener('click', () => {
+        invoke('recorder_close_browser').then(() => {
+          showToast('已关闭内嵌浏览器')
+        })
+      })
+
+      document.getElementById('saveComposerBtn').addEventListener('click', () => {
+        const target = buildDraftTargetFromForm()
+        if (!target.name && !target.url && target.fetcher.componentId !== 'builtin:webhook') {
+          showToast('请填写名称或目标地址')
+          return
+        }
+        const savePromise = activeStagedSessionId
+          ? invoke('recorder_apply_and_save', {
+              target,
+              sessionId: activeStagedSessionId,
+              customComponent: null
+            })
+          : invoke('crawler_save_target', {
+              target,
+              secretPassword: document.getElementById('ctCasPassword').value || null,
+              secretCookie: document.getElementById('ctCasCookie').value.trim() || null,
+              secretWebhook: document.getElementById('ctWebhookSecret').value.trim() || null,
+              clearSecrets: false
+            })
+        savePromise
+          .then(() => {
+            activeStagedSessionId = ''
+            document.getElementById('crawlerComposer').classList.add('hidden')
+            showToast('已保存爬取对象')
+            refreshCrawler()
+          })
+          .catch((err) => showToast(`保存失败：${err}`))
+      })
+      document.getElementById('testComposerBtn').addEventListener('click', (e) => {
+        const btn = e.currentTarget
+        const box = document.getElementById('composerPreviewBox')
+        btn.disabled = true
+        btn.textContent = '测试抓取中…'
+        box.classList.remove('hidden')
+        box.textContent = '正在执行组装流水线测试爬取…'
+        invoke('crawler_test_target', {
+          target: buildDraftTargetFromForm(),
+          secretPassword: document.getElementById('ctCasPassword').value || null,
+          secretCookie: document.getElementById('ctCasCookie').value.trim() || null,
+          secretWebhook: document.getElementById('ctWebhookSecret').value.trim() || null,
+          sessionId: activeStagedSessionId || null
+        })
+          .then((res) => renderTestReportInto(box, res))
+          .catch((err) => {
+            box.textContent = `测试异常：${err}`
+          })
+          .finally(() => {
+            btn.disabled = false
+            btn.textContent = '测试组装效果（预览）'
+          })
+      })
+      document.getElementById('resetTargetStateBtn').addEventListener('click', () => {
+        if (!editingTargetId) return
+        invoke('crawler_reset_target_state', { targetId: editingTargetId }).then(() => {
+          showToast('已重置去重记录与会话缓存')
+        })
+      })
+
+      document.getElementById('toggleNewCompFormBtn').addEventListener('click', () => {
+        document.getElementById('newCompForm').classList.toggle('hidden')
+      })
+      document.getElementById('cancelNewCompBtn').addEventListener('click', () => {
+        document.getElementById('newCompForm').classList.add('hidden')
+      })
+      document.getElementById('createNewCompBtn').addEventListener('click', () => {
+        const slug = document.getElementById('ncSlug').value.trim()
+        const name = document.getElementById('ncName').value.trim()
+        const kind = document.getElementById('ncKind').value
+        const description = document.getElementById('ncDesc').value.trim()
+        if (!slug) {
+          showToast('请输入组件英文标识')
+          return
+        }
+        invoke('crawler_create_component', { slug, name, kind, description })
+          .then((res) => {
+            document.getElementById('newCompForm').classList.add('hidden')
+            document.getElementById('ncSlug').value = ''
+            document.getElementById('ncName').value = ''
+            document.getElementById('ncDesc').value = ''
+            showToast(`已创建组件 ${(res && res.id) || slug}`)
+            refreshCrawler()
+          })
+          .catch((err) => showToast(`创建失败：${err}`))
+      })
+      document.getElementById('openComponentsDirBtn').addEventListener('click', () => invoke('crawler_open_components_dir'))
+      document.getElementById('refreshComponentsBtn').addEventListener('click', refreshCrawler)
 
       invoke('shell_settings').then((res) => {
         state = res.settings
@@ -2719,6 +4275,7 @@
         refreshAudio()
         refreshSkills()
         refreshFocus()
+        refreshCrawler()
       })
     </script>
   </body>

@@ -1136,14 +1136,7 @@ fn trigger_voice_header(app: &AppHandle, vh: &VoiceHeader) {
     } else {
         Some(vh.outfit.as_str())
     };
-    pet::set_differential(
-        app,
-        outfit,
-        None,
-        None,
-        Some(&vh.emotion),
-        Some(vh.blush),
-    );
+    pet::set_speech_differential(app, outfit, &vh.emotion, vh.blush);
     if vh.ja.is_empty() && vh.zh.is_empty() {
         return;
     }
@@ -1153,11 +1146,13 @@ fn trigger_voice_header(app: &AppHandle, vh: &VoiceHeader) {
         let line = (vh.ja.clone(), vh.zh.clone(), vh.emotion.clone());
         std::thread::spawn(move || tts::say(&handle, &[line]));
     } else {
+        let hold_ms = pet::speech_hold_ms(&vh.zh, &vh.ja);
         pet::say_pair(app, &vh.zh, &vh.ja);
         let handle = app.clone();
         std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(3200));
+            std::thread::sleep(Duration::from_millis(hold_ms));
             pet::speech_done(&handle);
+            pet::restore_emotion(&handle);
         });
     }
 }
@@ -1522,12 +1517,14 @@ fn stream_llm(
     if filter.voice.is_none() && !filter.visible.trim().is_empty() {
         let summary = first_spoken_sentence(&filter.visible);
         if !summary.is_empty() {
+            let hold_ms = pet::speech_hold_ms(&summary, "");
             pet::set_emotion(app, "default");
             pet::say_pair(app, &summary, "");
             let handle = app.clone();
             std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(3000));
+                std::thread::sleep(Duration::from_millis(hold_ms));
                 pet::speech_done(&handle);
+                pet::restore_emotion(&handle);
             });
         }
     }
@@ -1844,11 +1841,150 @@ pub fn chat_send(app: AppHandle, text: String, attachments: Vec<ChatAttachment>)
             Err(err) => {
                 pet::set_emotion(&handle, "helpless");
                 emit_chat_event(&handle, &json!({ "type": "error", "message": err }));
+                let restore_handle = handle.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(3500));
+                    pet::restore_emotion(&restore_handle);
+                });
             }
         }
     });
 
     json!({ "ok": true, "provider": provider_label })
+}
+
+/// Non-streaming one-shot LLM completion reusing Quick Chat's discovered provider
+/// (DeepSeek / Gemini / OpenAI). Used by the browser crawler synthesizer.
+pub fn complete_text_oneshot(
+    system_prompt: &str,
+    user_prompt: &str,
+    max_tokens: u32,
+) -> Result<(String, String), String> {
+    let llm = resolve_llm_config(false)?;
+    let seq = STREAM_GEN.fetch_add(1, Ordering::Relaxed);
+    let req_path = std::env::temp_dir().join(format!(
+        "asumi-oneshot-{}-{seq}.json",
+        std::process::id()
+    ));
+
+    let (url, auth_header, body_json) = if llm.kind == "gemini" {
+        let url = format!(
+            "{}/v1beta/models/{}:generateContent?key={}",
+            llm.base_url, llm.model, llm.api_key
+        );
+        let body = json!({
+            "system_instruction": { "parts": [{ "text": system_prompt }] },
+            "contents": [{ "role": "user", "parts": [{ "text": user_prompt }] }],
+            "generationConfig": {
+                "temperature": 0.2,
+                "maxOutputTokens": max_tokens.clamp(256, 8192)
+            }
+        });
+        (url, None, body)
+    } else {
+        let endpoint = if llm.base_url.ends_with("/chat/completions") {
+            llm.base_url.clone()
+        } else if llm.base_url.ends_with("/v1") {
+            format!("{}/chat/completions", llm.base_url)
+        } else {
+            format!("{}/v1/chat/completions", llm.base_url)
+        };
+        let body = json!({
+            "model": llm.model,
+            "messages": [
+                { "role": "system", "content": system_prompt },
+                { "role": "user", "content": user_prompt }
+            ],
+            "stream": false,
+            "temperature": 0.2,
+            "max_tokens": max_tokens.clamp(256, 8192)
+        });
+        (
+            endpoint,
+            Some(format!("Authorization: Bearer {}", llm.api_key)),
+            body,
+        )
+    };
+
+    std::fs::write(&req_path, body_json.to_string())
+        .map_err(|e| format!("无法写入模型请求缓冲：{e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&req_path, std::fs::Permissions::from_mode(0o600));
+    }
+
+    let mut cmd = Command::new("/usr/bin/curl");
+    cmd.args([
+        "-sS",
+        "--max-time",
+        "90",
+        "-X",
+        "POST",
+        "-H",
+        "Content-Type: application/json",
+    ]);
+    if let Some(auth) = auth_header {
+        cmd.arg("-H").arg(auth);
+    }
+    cmd.arg("--data-binary")
+        .arg(format!("@{}", req_path.display()))
+        .arg(&url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let out = cmd.output().map_err(|e| format!("无法启动 curl：{e}"));
+    let _ = std::fs::remove_file(&req_path);
+    let out = out?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(if err.is_empty() {
+            format!("模型接口调用失败（退出码 {:?}）", out.status.code())
+        } else {
+            format!("模型接口调用失败：{err}")
+        });
+    }
+
+    let raw = String::from_utf8_lossy(&out.stdout).to_string();
+    let parsed: Value = serde_json::from_str(&raw)
+        .map_err(|e| format!("模型响应 JSON 解析失败：{e}"))?;
+    if let Some(err_msg) = parsed
+        .get("error")
+        .and_then(|e| e.get("message").and_then(|m| m.as_str()).or_else(|| e.as_str()))
+    {
+        return Err(format!("模型返回错误：{err_msg}"));
+    }
+
+    let text = if llm.kind == "gemini" {
+        parsed
+            .get("candidates")
+            .and_then(|c| c.get(0))
+            .and_then(|c| c.get("content"))
+            .and_then(|c| c.get("parts"))
+            .and_then(|p| p.as_array())
+            .map(|parts| {
+                parts
+                    .iter()
+                    .filter_map(|p| p.get("text").and_then(|t| t.as_str()))
+                    .collect::<String>()
+            })
+            .unwrap_or_default()
+    } else {
+        parsed
+            .get("choices")
+            .and_then(|c| c.get(0))
+            .and_then(|c| c.get("message"))
+            .and_then(|m| m.get("content"))
+            .and_then(|s| s.as_str())
+            .unwrap_or("")
+            .to_string()
+    };
+
+    if text.trim().is_empty() {
+        return Err("模型返回了空内容".to_string());
+    }
+    Ok((text, llm.provider_label))
 }
 
 #[cfg(test)]

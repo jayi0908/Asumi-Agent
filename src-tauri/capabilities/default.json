@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Standalone Asumi Desktop companion: pet and settings webviews talk to Rust through an injected bridge, so only core defaults are needed.",
-  "windows": ["pet", "settings"],
+  "windows": ["pet", "settings", "quick-chat", "feeds"],
   "permissions": ["core:default"]
 }

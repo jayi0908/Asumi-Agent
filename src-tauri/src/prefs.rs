@@ -25,9 +25,20 @@ const HEIGHT: f64 = 600.0;
 
 /// Open the settings window, creating it on first use.
 pub fn open(app: &AppHandle) {
+    open_tab(app, None);
+}
+
+/// Open the settings window and optionally switch to a specific tab (e.g. `"crawler"`).
+pub fn open_tab(app: &AppHandle, tab: Option<&str>) {
+    let encoded_tab = serde_json::to_string(&tab.unwrap_or("")).unwrap_or_else(|_| "\"\"".to_string());
     if let Some(window) = app.get_webview_window(LABEL) {
         let _ = window.show();
         let _ = window.set_focus();
+        if tab.is_some() {
+            let _ = window.eval(&format!(
+                "window.__asumiSelectTab && window.__asumiSelectTab({encoded_tab})"
+            ));
+        }
         return;
     }
 
@@ -35,7 +46,10 @@ pub fn open(app: &AppHandle) {
     // always present in a Tauri webview even without the global API. The sprite
     // previews load the layered art through the asset protocol, so the page also
     // gets `convertFileSrc`.
-    let init = "window.asumi = { invoke: (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args ?? {}), convertFileSrc: (path) => window.__TAURI_INTERNALS__.convertFileSrc(path) };";
+    let init = format!(
+        "window.asumi = {{ invoke: (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args ?? {{}}), convertFileSrc: (path) => window.__TAURI_INTERNALS__.convertFileSrc(path) }}; \
+         window.__ASUMI_INITIAL_TAB = {encoded_tab};"
+    );
 
     // Served from the app's own origin: a file:// page counts as a remote
     // origin, and the IPC layer refuses custom commands to remote content.
@@ -45,12 +59,18 @@ pub fn open(app: &AppHandle) {
         .min_inner_size(700.0, 480.0)
         .resizable(true)
         .center()
-        .initialization_script(init)
+        .initialization_script(&init)
         .build()
     {
         Ok(_) => eprintln!("[asumi] settings window opened"),
         Err(error) => eprintln!("[asumi] settings window failed: {error}"),
     }
+}
+
+/// Open the settings window directly on a named tab (used by the Feeds reader window).
+#[tauri::command]
+pub fn open_settings_tab(app: AppHandle, tab: String) {
+    open_tab(&app, Some(tab.as_str()));
 }
 
 /// Everything the settings page needs to render itself.

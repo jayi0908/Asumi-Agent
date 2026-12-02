@@ -22,9 +22,8 @@ use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 
 use serde_json::{json, Value};
 use tauri::AppHandle;
-use tauri_plugin_notification::NotificationExt;
 
-use crate::{audio, commands, companion, inbox, music, pet, settings, tts};
+use crate::{audio, commands, companion, crawler, inbox, music, pet, settings, tts};
 
 /// Default local port for the MCP server.
 pub const DEFAULT_PORT: u16 = 3099;
@@ -118,6 +117,7 @@ pub fn spawn_server(app: AppHandle) {
 struct HttpRequest {
     method: String,
     path: String,
+    headers: Vec<(String, String)>,
     body: Vec<u8>,
 }
 
@@ -246,6 +246,37 @@ fn handle_connection(app: AppHandle, stream: TcpStream) {
             }
         }
         ("POST", "/event") => handle_event_post(&app, &req.body, &mut writer),
+        ("POST", p) if p.starts_with("/webhook/") => {
+            let token = decode_uri_component(p.trim_start_matches("/webhook/"));
+            let (status, resp) = crawler::handle_inbound_webhook(&app, &token, &req.headers, &req.body);
+            let reason = match status {
+                200 => "OK",
+                202 => "Accepted",
+                400 => "Bad Request",
+                401 => "Unauthorized",
+                404 => "Not Found",
+                _ => "Internal Server Error",
+            };
+            let bytes = serde_json::to_vec(&resp).unwrap_or_else(|_| b"{}".to_vec());
+            write_response(
+                &mut writer,
+                status,
+                reason,
+                &[("Access-Control-Allow-Origin", "*")],
+                "application/json",
+                &bytes,
+            );
+        }
+        ("GET", p) if p.starts_with("/webhook/") => {
+            write_response(
+                &mut writer,
+                200,
+                "OK",
+                &[("Access-Control-Allow-Origin", "*")],
+                "application/json",
+                b"{\"ok\":true,\"endpoint\":\"asumi-crawler-webhook\"}",
+            );
+        }
         _ => {
             write_response(
                 &mut writer,
@@ -270,6 +301,7 @@ fn read_http_request(reader: &mut BufReader<TcpStream>) -> Option<HttpRequest> {
 
     let mut content_length: usize = 0;
     let mut chunked = false;
+    let mut headers = Vec::new();
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line).ok()? == 0 {
@@ -287,6 +319,7 @@ fn read_http_request(reader: &mut BufReader<TcpStream>) -> Option<HttpRequest> {
             } else if lower == "transfer-encoding" && val.to_ascii_lowercase().contains("chunked") {
                 chunked = true;
             }
+            headers.push((lower, val.to_string()));
         }
     }
 
@@ -303,7 +336,7 @@ fn read_http_request(reader: &mut BufReader<TcpStream>) -> Option<HttpRequest> {
         Vec::new()
     };
 
-    Some(HttpRequest { method, path, body })
+    Some(HttpRequest { method, path, headers, body })
 }
 
 fn read_chunked_body(reader: &mut BufReader<TcpStream>) -> Option<Vec<u8>> {
@@ -551,7 +584,7 @@ fn handle_event_post(app: &AppHandle, body: &[u8], writer: &mut TcpStream) {
                 .and_then(|v| v.as_str())
                 .unwrap_or("Asumi");
             let body = message.get("body").and_then(|v| v.as_str()).unwrap_or("");
-            let _ = app.notification().builder().title(title).body(body).show();
+            let _ = crate::notify::send(app, title, body);
         }
         "say" => {
             let lines = parse_lines(&message);
@@ -764,10 +797,52 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "asumi_feeds",
-            "description": "列出先輩在 Asumi 设置里订阅的信息源（网站、RSS、社交媒体等及关注重点），供你抓取并汇总最新动态。",
+            "description": "列出先輩在 Asumi「通知爬取」中配置的所有爬取对象（含免认证、CAS 统一认证、Webhook 与自定义组件组装实例、定时策略、未读数与关注重点）。",
             "inputSchema": {
                 "type": "object",
                 "properties": {}
+            }
+        },
+        {
+            "name": "asumi_feed_items",
+            "description": "查询 Asumi 本地爬取并持久化保存的通知动态详情（含 CAS 认证内网通知与 Webhook 推送消息）。支持按爬取对象过滤、仅看未读或自动标为已读。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "targetId": {
+                        "type": "string",
+                        "description": "（可选）指定爬取对象 ID（来自 asumi_feeds）"
+                    },
+                    "unreadOnly": {
+                        "type": "boolean",
+                        "description": "（可选）是否只返回未读条目，默认 false"
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "（可选）返回条数上限（1–100，默认 20）"
+                    },
+                    "markRead": {
+                        "type": "boolean",
+                        "description": "（可选）查询后是否将这些条目标记为已读，默认 false"
+                    }
+                }
+            }
+        },
+        {
+            "name": "asumi_crawl_now",
+            "description": "立即触发 Asumi 本地爬取引擎抓取指定爬取对象或全部已启用的爬取对象，并返回本次新增条数与状态。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "targetId": {
+                        "type": "string",
+                        "description": "（可选）要立即抓取的爬取对象 ID；省略或传 all: true 时抓取全部已启用对象"
+                    },
+                    "all": {
+                        "type": "boolean",
+                        "description": "（可选）为 true 时抓取全部已启用的爬取对象"
+                    }
+                }
             }
         },
         {
@@ -926,11 +1001,13 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value) -> Value {
         "asumi_audio_play" => tool_audio_play(args),
         "asumi_inbox" => tool_inbox(),
         "asumi_inbox_clear" => tool_inbox_clear(),
-        "asumi_feeds" => tool_feeds(),
+        "asumi_feeds" => tool_feeds(app),
+        "asumi_feed_items" => tool_feed_items(app, args),
+        "asumi_crawl_now" => tool_crawl_now(app, args),
         "asumi_notify" => tool_notify(app, args),
         "asumi_context" => tool_context(),
         "asumi_focus" => tool_focus(app, args),
-        "asumi_status" => tool_status(),
+        "asumi_status" => tool_status(app),
         "asumi_music" => tool_music(app),
         "asumi_music_analyze" => tool_music_analyze(app, args),
         "asumi_music_note" => tool_music_note(app, args),
@@ -1139,30 +1216,132 @@ fn tool_inbox_clear() -> Value {
     text_result(&format!("已清空收件箱（共清理 {removed} 项）。"), false)
 }
 
-fn tool_feeds() -> Value {
-    let feeds = settings::get().feeds;
-    if feeds.is_empty() {
+fn tool_feeds(app: &AppHandle) -> Value {
+    let targets = crawler::list_targets_for_mcp(app);
+    let legacy = settings::get().feeds;
+    if targets.is_empty() && legacy.is_empty() {
         return text_result(
-            "先輩还没有在 Asumi 设置 → 信息源里添加任何订阅源。",
+            "先輩还没有在 Asumi 设置 → 通知爬取里配置任何爬取对象。",
             false,
         );
     }
-    let lines: Vec<String> = feeds
-        .iter()
-        .map(|f| {
+    let mut lines = Vec::new();
+    for (t, st, unread) in targets {
+        let state_label = if !t.enabled {
+            "已暂停"
+        } else if st.auth_required {
+            "需重新认证"
+        } else if !st.last_error.is_empty() {
+            "上次异常"
+        } else {
+            "正常"
+        };
+        let procs: Vec<&str> = t.processors.iter().map(|p| p.component_id.as_str()).collect();
+        let mut line = format!(
+            "- [{}] {} (id: {}) | 抓取: {} -> {} | 未读: {} | 状态: {}",
+            if t.enabled { "启用" } else { "停用" },
+            t.name,
+            t.id,
+            t.fetcher.component_id,
+            procs.join(" -> "),
+            unread,
+            state_label
+        );
+        if !t.url.is_empty() {
+            line.push_str(&format!(" | URL: {}", t.url));
+        }
+        if !t.note.is_empty() {
+            line.push_str(&format!("（关注重点：{}）", t.note));
+        }
+        lines.push(line);
+    }
+    if lines.is_empty() {
+        for f in legacy {
             let title = if f.name.trim().is_empty() {
                 f.url.as_str()
             } else {
                 f.name.as_str()
             };
-            if f.note.trim().is_empty() {
-                format!("- {title}: {}", f.url)
+            lines.push(format!("- {title}: {}（备注：{}）", f.url, f.note));
+        }
+    }
+    text_result(&format!("先輩配置的通知爬取对象：\n{}", lines.join("\n")), false)
+}
+
+fn tool_feed_items(app: &AppHandle, args: &Value) -> Value {
+    let target_id = args.get("targetId").and_then(|v| v.as_str());
+    let unread_only = args.get("unreadOnly").and_then(|v| v.as_bool()).unwrap_or(false);
+    let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(20) as usize;
+    let mark_read = args.get("markRead").and_then(|v| v.as_bool()).unwrap_or(false);
+    let items = crawler::query_items_for_mcp(app, target_id, unread_only, limit, mark_read);
+    if items.is_empty() {
+        return text_result("没有符合条件的通知动态记录。", false);
+    }
+    let lines: Vec<String> = items
+        .iter()
+        .map(|it| {
+            let tag = if it.read { "已读" } else { "未读" };
+            let url_part = if it.url.is_empty() {
+                String::new()
             } else {
-                format!("- {title}: {}（备注：{}）", f.url, f.note)
+                format!("\n  链接：{}", it.url)
+            };
+            let summary = if it.summary.is_empty() {
+                it.content.chars().take(160).collect::<String>()
+            } else {
+                it.summary.clone()
+            };
+            format!("- [{tag}][{}] {}{url_part}\n  摘要：{summary}", it.target_name, it.title)
+        })
+        .collect();
+    text_result(
+        &format!("通知动态（共 {} 条）：\n{}", items.len(), lines.join("\n")),
+        false,
+    )
+}
+
+fn tool_crawl_now(app: &AppHandle, args: &Value) -> Value {
+    let target_id = args
+        .get("targetId")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let run_all = args.get("all").and_then(|v| v.as_bool()).unwrap_or(false) || target_id.is_none();
+
+    if !run_all {
+        let tid = target_id.unwrap();
+        let rep = crawler::run_target_sync(app, tid);
+        if rep.ok {
+            return text_result(
+                &format!(
+                    "爬取「{}」完成：提取 {} 条，新增 {} 条。",
+                    rep.target_name, rep.total_extracted, rep.new_count
+                ),
+                false,
+            );
+        } else {
+            return text_result(
+                &format!("爬取「{}」失败：{}", rep.target_name, rep.error),
+                true,
+            );
+        }
+    }
+
+    let reports = crawler::run_all_sync(app);
+    if reports.is_empty() {
+        return text_result("没有已启用的爬取对象。", false);
+    }
+    let lines: Vec<String> = reports
+        .iter()
+        .map(|r| {
+            if r.ok {
+                format!("- {}：成功，新增 {} 条（共提取 {} 条）", r.target_name, r.new_count, r.total_extracted)
+            } else {
+                format!("- {}：失败（{}）", r.target_name, r.error)
             }
         })
         .collect();
-    text_result(&format!("先輩订阅的信息源：\n{}", lines.join("\n")), false)
+    text_result(&format!("批量爬取结果：\n{}", lines.join("\n")), false)
 }
 
 fn tool_notify(app: &AppHandle, args: &Value) -> Value {
@@ -1176,7 +1355,7 @@ fn tool_notify(app: &AppHandle, args: &Value) -> Value {
     if body.is_empty() {
         return text_result("通知正文 `body` 不能为空。", true);
     }
-    match app.notification().builder().title(title).body(body).show() {
+    match crate::notify::send(app, title, body) {
         Ok(_) => text_result(&format!("已发送桌面通知：{title} — {body}"), false),
         Err(error) => text_result(&format!("发送桌面通知失败：{error}"), true),
     }
@@ -1470,17 +1649,19 @@ fn tool_focus(app: &AppHandle, args: &Value) -> Value {
     }
 }
 
-fn tool_status() -> Value {
+fn tool_status(app: &AppHandle) -> Value {
     let current = settings::get();
     let focus = companion::focus_status();
     let days = companion::companionship_days();
     let birthday = companion::birthday_note();
     let inbox_count = inbox::list().len();
+    let (unread_feeds, total_targets) = crawler::summary_counts(app);
 
     let mut lines = vec![
         format!("陪伴天数：第 {days} 天"),
         format!("桌宠存在方式：{} / 强制出声：{}", current.presence, if current.force_speak { "开" } else { "关" }),
         format!("收件箱待处理文件：{inbox_count} 项"),
+        format!("通知动态未读：{unread_feeds} 条（共 {total_targets} 个爬取对象）"),
     ];
     if focus.active {
         lines.push(format!(

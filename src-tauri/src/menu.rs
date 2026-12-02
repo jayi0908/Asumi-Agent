@@ -22,10 +22,14 @@ use tauri::menu::{
 use tauri::{AppHandle, LogicalPosition, Manager, Wry};
 
 use crate::settings::{self, APPEARANCES, PET_FORMS, PRESENCES};
-use crate::{audio, companion, pet, prefs, tray};
+use crate::{audio, companion, crawler, feeds_win, pet, prefs, tray};
 
 /// Open or focus the external DeepSeek Harness desktop app.
 pub const ITEM_OPEN_DSH: &str = "asumi.open-dsh";
+/// Open the standalone「通知动态」crawled notification reader window.
+pub const ITEM_OPEN_FEEDS: &str = "asumi.open-feeds";
+/// Trigger an immediate crawl across all enabled crawler targets.
+pub const ITEM_CRAWL_ALL: &str = "asumi.crawl-all";
 /// Toggle the standalone Quick Chat popup (`Cmd+E`).
 pub const ITEM_QUICK_CHAT: &str = "asumi.quick-chat";
 /// Capture the full screen and ask Asumi in Quick Chat.
@@ -122,6 +126,13 @@ pub fn form_label(form: &str) -> &'static str {
 pub fn dispatch(app: &AppHandle, id: &str) {
     if id == ITEM_OPEN_DSH {
         open_dsh();
+    } else if id == ITEM_OPEN_FEEDS {
+        feeds_win::open(app, None);
+    } else if id == ITEM_CRAWL_ALL {
+        let handle = app.clone();
+        std::thread::spawn(move || {
+            let _ = crawler::run_all_sync(&handle);
+        });
     } else if id == ITEM_QUICK_CHAT {
         crate::chat::toggle_window(app);
     } else if id == ITEM_LOOK_SCREEN {
@@ -205,6 +216,10 @@ pub fn dispatch(app: &AppHandle, id: &str) {
         pet::set_default_position(app);
     } else if id == ITEM_RETURN_DEFAULT {
         pet::return_default(app);
+    } else if let Some(pct_str) = id.strip_prefix("asumi.scale.") {
+        if let Ok(pct) = pct_str.parse::<u32>() {
+            pet::set_scale(app, pct as f64 / 100.0, "bottom-center", true);
+        }
     } else if id == ITEM_AUDIO_STOP {
         audio::stop();
     } else if let Some(track) = id.strip_prefix("asumi.audio.play.") {
@@ -580,6 +595,17 @@ fn launch_antigravity_with_proxy(configured_port: &str) {
     }
 }
 
+/// Build the「通知动态」item with live unread count, shared by tray and pet context menu.
+pub fn open_feeds_item(app: &AppHandle) -> tauri::Result<tauri::menu::MenuItem<Wry>> {
+    let unread = crawler::unread_count(app);
+    let label = if unread > 0 {
+        format!("通知动态（{unread} 条未读）")
+    } else {
+        "通知动态".to_string()
+    };
+    MenuItemBuilder::with_id(ITEM_OPEN_FEEDS, label).build(app)
+}
+
 /// Build the explicit「刷新立绘」action item shared by tray and pet context menu.
 pub fn refresh_sprite_item(app: &AppHandle) -> tauri::Result<tauri::menu::MenuItem<Wry>> {
     MenuItemBuilder::with_id(ITEM_REFRESH_SPRITE, "刷新立绘")
@@ -773,7 +799,27 @@ pub fn pet_controls_submenu(app: &AppHandle) -> tauri::Result<Submenu<Wry>> {
     let set_default =
         MenuItemBuilder::with_id(ITEM_SET_DEFAULT_POS, "将当前位置设为默认").build(app)?;
     let return_default = MenuItemBuilder::with_id(ITEM_RETURN_DEFAULT, "回到默认位置").build(app)?;
+
+    let cur_pct = (current.pet_scale * 100.0).round() as i32;
+    let mut scale_builder = SubmenuBuilder::new(app, "桌宠大小");
+    for (pct, label) in [
+        (60, "60%"),
+        (80, "80%"),
+        (100, "100%（默认）"),
+        (125, "125%"),
+        (150, "150%"),
+        (175, "175%"),
+    ] {
+        let item = CheckMenuItemBuilder::with_id(format!("asumi.scale.{pct}"), label)
+            .checked((cur_pct - pct).abs() <= 2)
+            .build(app)?;
+        scale_builder = scale_builder.item(&item);
+    }
+    let scale_submenu = scale_builder.build()?;
+
     SubmenuBuilder::new(app, "桌宠控制")
+        .item(&scale_submenu)
+        .item(&PredefinedMenuItem::separator(app)?)
         .item(&on_top)
         .item(&no_move)
         .item(&shift_drag)
@@ -804,6 +850,8 @@ fn popup(window: tauri::Window, x: f64, y: f64) -> tauri::Result<()> {
     let quick_chat = MenuItemBuilder::with_id(ITEM_QUICK_CHAT, "快速对话 (⌘E)").build(app)?;
     let look_screen = MenuItemBuilder::with_id(ITEM_LOOK_SCREEN, "让あすみ看看屏幕 (⌘⇧E)").build(app)?;
     let look_region = MenuItemBuilder::with_id(ITEM_LOOK_REGION, "框选截图提问…").build(app)?;
+    let open_feeds = open_feeds_item(app)?;
+    let crawl_all = MenuItemBuilder::with_id(ITEM_CRAWL_ALL, "立即检查新通知").build(app)?;
     let app_label = format!("打开 {}", settings::get().dsh_app);
     let chat = MenuItemBuilder::with_id(ITEM_OPEN_DSH, app_label).build(app)?;
     let force_speak = force_speak_item(app)?;
@@ -823,6 +871,9 @@ fn popup(window: tauri::Window, x: f64, y: f64) -> tauri::Result<()> {
         .item(&quick_chat)
         .item(&look_screen)
         .item(&look_region)
+        .item(&separator()?)
+        .item(&open_feeds)
+        .item(&crawl_all)
         .item(&separator()?)
         .item(&chat)
         .item(&force_speak)

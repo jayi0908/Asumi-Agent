@@ -372,7 +372,7 @@ impl ShellSettings {
             1.0
         };
         self.pet_scale = if self.pet_scale.is_finite() {
-            self.pet_scale.clamp(0.65, 1.35)
+            self.pet_scale.clamp(0.45, 2.0)
         } else {
             1.0
         };

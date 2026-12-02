@@ -11,14 +11,18 @@
 pub mod agy_backdrop;
 pub mod audio;
 pub mod backgrounds;
+pub mod browser_recorder;
 pub mod chat;
 pub mod commands;
 pub mod companion;
+pub mod crawler;
+pub mod feeds_win;
 pub mod hotkeys;
 pub mod inbox;
 pub mod mcp;
 pub mod menu;
 pub mod music;
+pub mod notify;
 pub mod pet;
 pub mod prefs;
 pub mod settings;
@@ -33,12 +37,16 @@ use tauri::{DragDropEvent, Manager, RunEvent, WindowEvent};
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .register_uri_scheme_protocol("asumirec", |ctx, req| {
+            browser_recorder::handle_uri_scheme_request(ctx.app_handle(), ctx.webview_label(), req)
+        })
         .plugin(tauri_plugin_notification::init())
         .plugin(hotkeys::plugin())
         .invoke_handler(tauri::generate_handler![
             prefs::shell_settings,
             prefs::save_shell_settings,
             prefs::open_settings_file,
+            prefs::open_settings_tab,
             prefs::sprite_catalog,
             prefs::sprite_layer_data_url,
             prefs::theme_backgrounds,
@@ -78,13 +86,40 @@ pub fn run() {
             pet::pet_set_hit_rect,
             pet::pet_set_sd_mask,
             pet::pet_set_sprite_mask,
-            menu::pet_context_menu
+            pet::pet_set_scale,
+            pet::pet_set_resizing,
+            menu::pet_context_menu,
+            feeds_win::crawler_open_feeds,
+            crawler::crawler_catalog,
+            crawler::crawler_targets,
+            crawler::crawler_save_target,
+            crawler::crawler_delete_target,
+            crawler::crawler_toggle_target,
+            crawler::crawler_run_target,
+            crawler::crawler_run_all,
+            crawler::crawler_test_target,
+            crawler::crawler_test_saved_target,
+            crawler::crawler_reset_target_state,
+            crawler::crawler_create_component,
+            crawler::crawler_open_components_dir,
+            crawler::feed_items_query,
+            crawler::feed_item_set_read,
+            crawler::feed_items_mark_all_read,
+            crawler::feed_item_delete,
+            crawler::feed_items_clear,
+            browser_recorder::recorder_open_browser,
+            browser_recorder::recorder_status,
+            browser_recorder::recorder_close_browser,
+            browser_recorder::recorder_synthesize,
+            browser_recorder::recorder_apply_and_save
         ])
         .setup(|app| {
             let handle = app.handle().clone();
 
             // Settings first: the pet, tray, hotkeys, and MCP server all read them.
             settings::load(&handle);
+            crawler::init(&handle);
+            notify::init(&handle);
 
             // Allow webviews to read the user's layered sprite art directory.
             sprite::allow(&handle);
@@ -103,7 +138,7 @@ pub fn run() {
                         pet::set_emotion(&event_handle, "surprised");
                     }
                     WindowEvent::DragDrop(DragDropEvent::Leave) => {
-                        pet::set_emotion(&event_handle, "default");
+                        pet::restore_emotion(&event_handle);
                     }
                     WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
                         inbox::handle_drop(&event_handle, paths.clone());
@@ -130,6 +165,9 @@ pub fn run() {
             // Start the background music & synced-lyrics watcher (drives cat-ear
             // headphones differential + desktop lyrics capsule).
             music::spawn_watcher(handle.clone());
+
+            // Start the modular notification crawler scheduler.
+            crawler::spawn_scheduler(handle.clone());
 
             // Start the Antigravity working-window backdrop tracker.
             agy_backdrop::spawn(handle);

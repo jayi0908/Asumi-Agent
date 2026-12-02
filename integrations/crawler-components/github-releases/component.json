@@ -1,0 +1,25 @@
+{
+  "id": "github-releases",
+  "name": "GitHub Releases 抓取组件",
+  "kind": "fetcher",
+  "stageHint": "fetch",
+  "description": "示例自定义抓取组件：通过 GitHub Public API 获取指定仓库（owner/repo）的最新发布版本与更新说明。",
+  "entry": "run.py",
+  "timeoutSecs": 25,
+  "params": [
+    {
+      "key": "repo",
+      "label": "仓库名（owner/repo）",
+      "kind": "text",
+      "defaultValue": "",
+      "placeholder": "如 tauri-apps/tauri（留空则从目标 URL 自动提取）"
+    },
+    {
+      "key": "limit",
+      "label": "拉取版本数",
+      "kind": "number",
+      "defaultValue": 10,
+      "placeholder": "10"
+    }
+  ]
+}

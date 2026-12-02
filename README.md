@@ -22,18 +22,23 @@ A lightweight macOS desktop AI companion inspired by [錦 あすみ (Asumi Nishi
 
 ## Features
 
-- [x] **Multi-Workbench MCP Integration**: Exposes **18 standard Streamable HTTP MCP tools** (`127.0.0.1:3099/mcp`) plus declarative `SKILL.md` bundles (`asumi`, `asumi-secretary`, `asumi-digest`, `asumi-memory`), with one-command setup (`pnpm setup:all`) for **DeepSeek Harness** and **Google Antigravity**.
-- [x] **Layered Sprite Differentials & Orthogonal Outfits**: Pixel-accurate layered CG sprite composition (`assets/z1/`, `z2/`, `no/`, `fa/`) and SD sticker mode, **20 expressions × blush layers**, automatic day/night outfits (Chitama school uniform / casual wear / cat-ear hoodie), automatic cat-ear headphones while music is playing, and menu bar checkmarks for manual override & one-click reset.
-- [x] **`⌘E` Quick Chat & `⌘⇧E` Screen Understanding**: Global hotkeys summon a monochrome linear quick-chat card (`beside-pet` or centered `spotlight`) with region/fullscreen capture (`⌘⇧E`), clipboard image paste (`⌘V`), streaming Markdown, synchronized voice/emotion reactions, and one-click **`↗` Handoff** to DeepSeek Harness or Antigravity with full context.
-- [x] **Character Voice Pipeline**: Sentence-level Japanese TTS via **Style-Bert-VITS2** (with automatic macOS system TTS fallback) paired with synchronized bilingual subtitles.
-- [x] **Dynamic Lyrics & Multimodal Music Companion**: Real-time macOS Now Playing detection and **Dynamic Lyrics (`.lrcx`)** sync (`[offset]` calibration & hot-reload) rendered in a floating lyric pill above Asumi, plus `ffmpeg` audio-clip extraction + local MIR (BPM / key / energy) + **Gemini** multimodal music appreciation (`asumi_music_analyze`).
-- [x] **Workbench Theme & Click-Through Backdrop**: Built-in 6 CG wallpapers (`assets/bg-1.png`–`bg-6.png`) and custom wallpaper import with all-random / subset-random / fixed rotation and 60fps winter snow; includes a native theme plugin for DeepSeek Harness (`integrations/dsh-asumi-theme/`) and a CoreGraphics click-through working-window backdrop for Google Antigravity (auto-occluded behind front windows and auto-destroyed when idle for near-zero memory overhead).
-- [x] **Transparent Presence & Menu Bar**: Always-on, ghost (fade-in on speech), and hidden modes with corner-peek / fade transitions, plus full macOS menu bar tray controls.
-- [x] **Secretary Inbox, Digest, Shortcuts & Memory**: Drag-and-drop files onto Asumi (`asumi-secretary`), RSS/web feed digests (`asumi-digest`), Pomodoro focus timer (`asumi_focus`), whitelisted macOS Shortcuts/scripts (`asumi_commands` / `asumi_run`), ambient audio playback, cross-session companion memory (`asumi-memory`), and automatic third-party Skill discovery (`~/.dsh/skills/`, `~/.agents/skills/`).
+- [x] **Menu Bar Controls**: Display an Asumi icon in the macOS menu bar for quick access to pet states and everyday actions.
+- [x] **Multi-Model & Workbench Support**: Connect to cloud or local LLMs and integrate seamlessly with DeepSeek Harness and Google Antigravity.
+- [x] **Layered Desktop Pet**: Display Asumi on the desktop with multi-expression differentials, automatic day/night outfits, proportional resizing, and interactive touch/text reactions.
+- [x] **Voice Output & Bilingual Subtitles**: Speak in Asumi's Japanese character voice via TTS with synchronized bilingual subtitles, returning naturally to her resting expression afterward.
+- [x] **Transparent Companion**: Choose between always-on, ghost (appearing only when speaking or interacting), and hidden modes to blend quietly into your workflow.
+- [x] **Quick Launch & Screen Understanding**: Summon a compact chat window via global hotkey, capture regions or the full screen for multimodal understanding, and hand off conversations to your workbench in one click.
+- [x] **Music Companion & Floating Lyrics**: Detect what you are playing in real time, put on cat-ear headphones automatically, show synced floating lyrics, and chat about tracks with multimodal audio analysis.
+- [x] **Workbench Themes & Backdrops**: Rotate built-in or custom wallpapers with native theme styling and a click-through working-window backdrop.
+- [x] **Information Retrieval & Notification Crawler**: Assemble modular fetchers and parsers — or record flows naturally in the embedded browser — to check target sites on a schedule and alert you via system notifications.
+- [x] **Secretary File Processing**: Drag and drop files or folders onto Asumi to sort and organize them with scripts or Skills.
+- [x] **Shortcuts & Focus Companion**: Run whitelisted macOS Shortcuts and local scripts, play ambient audio, and stay on track with a Pomodoro focus timer and gentle reminders.
+- [x] **Asumi Skill & Companion Memory**: Keep Asumi's authentic tone and habits while remembering your preferences and routines across sessions.
+- [x] **Third-Party Skill Extension**: Automatically discover and integrate third-party Skills and custom crawler components to extend Asumi's capabilities.
 
 ## Architecture
 
-- **Asumi Desktop (`src-tauri/`)**: Standalone lightweight Tauri 2 (Rust) macOS host — layered sprite compositor, `⌘E` Quick Chat, Style-Bert-VITS2 voice pipeline, Now Playing + `.lrcx` lyric sync, CoreGraphics click-through backdrop, drag-and-drop file inbox, settings UI, and the `http://127.0.0.1:3099/mcp` Streamable HTTP server (18 tools).
+- **Asumi Desktop (`src-tauri/`)**: Standalone lightweight Tauri 2 (Rust) macOS host — layered sprite compositor, `⌘E` Quick Chat, Style-Bert-VITS2 voice pipeline, Now Playing + `.lrcx` lyric sync, modular notification crawler with embedded browser recorder, CoreGraphics click-through backdrop, drag-and-drop file inbox, settings UI, and the `http://127.0.0.1:3099/mcp` Streamable HTTP server.
 - **Agent Workbenches (`integrations/` & `scripts/`)**: Decoupled integration with [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) and Google Antigravity (`agy`) through standard MCP, filesystem `SKILL.md` bundles, and theme plugins — keeping Asumi independent of upstream engine updates.
 
 See [docs/architecture.md](./docs/architecture.md) for architecture background.
