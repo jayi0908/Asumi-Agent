@@ -1,6 +1,6 @@
 {
   "name": "asumi-agent",
-  "version": "0.2.0",
+  "version": "0.1.0",
   "private": true,
   "description": "Asumi Desktop — a lightweight Tauri desktop companion (錦 あすみ) exposing a standard Streamable HTTP MCP server for DeepSeek Harness and other agents",
   "type": "module",
