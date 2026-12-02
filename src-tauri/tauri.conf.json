@@ -27,6 +27,19 @@
       "icons/icon.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "resources": {
+      "../assets/no": "assets/no",
+      "../assets/z1": "assets/z1",
+      "../assets/z2": "assets/z2",
+      "../assets/fa": "assets/fa",
+      "../assets/bg-*.png": "assets",
+      "../scripts/analyze_music.py": "scripts/analyze_music.py",
+      "../integrations/crawler-components": "integrations/crawler-components"
+    },
+    "macOS": {
+      "entitlements": "entitlements.plist",
+      "infoPlist": "Info.plist"
+    }
   }
 }

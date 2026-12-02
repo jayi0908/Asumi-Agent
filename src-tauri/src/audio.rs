@@ -102,20 +102,13 @@ fn compose_handakuten(base: char) -> Option<char> {
     }
 }
 
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
-}
-
-/// Directory scanned for audio clips: `settings.audio_dir` or `<repo>/assets/audio`.
+/// Directory scanned for audio clips: `settings.audio_dir` or bundled/dev `assets/audio`.
 pub fn dir() -> PathBuf {
     let configured = settings::get().audio_dir.trim().to_string();
     if !configured.is_empty() {
-        return PathBuf::from(configured);
+        return crate::paths::expand_tilde(&configured);
     }
-    repo_root().join("assets").join("audio")
+    crate::paths::resolve_resource("assets/audio")
 }
 
 /// List all playable audio tracks in the configured audio directory.

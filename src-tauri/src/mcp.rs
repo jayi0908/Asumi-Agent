@@ -1364,7 +1364,9 @@ fn tool_notify(app: &AppHandle, args: &Value) -> Value {
 #[cfg(target_os = "macos")]
 pub(crate) fn run_osascript(script: &str, timeout: std::time::Duration) -> Result<String, String> {
     use std::process::Stdio;
-    let mut child = Command::new("/usr/bin/osascript")
+    let mut cmd = Command::new("/usr/bin/osascript");
+    crate::paths::apply_gui_safe_env(&mut cmd);
+    let mut child = cmd
         .arg("-e")
         .arg(script)
         .stdin(Stdio::null())

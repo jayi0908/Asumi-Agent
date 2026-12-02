@@ -973,6 +973,29 @@
         })
       }
 
+      async function loadLayerImage(name) {
+        const root = String((sprite.catalog && sprite.catalog.root) || '').replace(/\/+$/, '')
+        const cacheKey = `${root}::${sprite.pack}::${name}`
+        const cached = imageCache.get(cacheKey)
+        if (cached) return cached
+        try {
+          const image = await loadImage(layerUrl(name))
+          imageCache.set(cacheKey, image)
+          return image
+        } catch (_err) {
+          if (window.asumi && window.asumi.invoke) {
+            const dataUrl = await window.asumi.invoke('sprite_layer_data_url', {
+              pack: sprite.pack,
+              id: name
+            })
+            const image = await loadImage(dataUrl)
+            imageCache.set(cacheKey, image)
+            return image
+          }
+          throw _err
+        }
+      }
+
       // 把身体与表情按 pos 叠好，再按「盖满窗口、只取上半身」画进 canvas。
       // 图层来自 asset://（与应用不同源），所以只绘制、不导出像素。
       async function drawBust(canvas, pack, body, face) {
@@ -985,10 +1008,10 @@
         full.width = Math.max(1, maxX - minX)
         full.height = Math.max(1, maxY - minY)
         const fullContext = full.getContext('2d')
-        const bodyImage = await loadImage(layerUrl(body.id))
+        const bodyImage = await loadLayerImage(body.id)
         fullContext.drawImage(bodyImage, body.x - minX, body.y - minY, body.w, body.h)
         if (face) {
-          const faceImage = await loadImage(layerUrl(face.id))
+          const faceImage = await loadLayerImage(face.id)
           fullContext.drawImage(faceImage, face.x - minX, face.y - minY, face.w, face.h)
         }
 

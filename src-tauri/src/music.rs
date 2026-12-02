@@ -34,42 +34,34 @@ struct LiveTrackSnapshot {
 
 static LIVE_SNAPSHOT: Mutex<Option<LiveTrackSnapshot>> = Mutex::new(None);
 
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
-}
-
 fn script_path() -> PathBuf {
-    repo_root().join("scripts").join("analyze_music.py")
+    crate::paths::resolve_resource("scripts/analyze_music.py")
 }
 
 fn cache_path(app: &AppHandle) -> PathBuf {
     let dir = app
         .path()
         .app_config_dir()
-        .unwrap_or_else(|_| repo_root().join(".asumi-cache"));
+        .unwrap_or_else(|_| crate::paths::dev_repo_root().join(".asumi-cache"));
     dir.join("music-memory.json")
 }
 
 fn resolve_python() -> String {
     let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(home) = std::env::var("HOME") {
-        let h = PathBuf::from(home);
+    if let Some(h) = crate::paths::home_dir() {
         candidates.push(h.join("miniconda3/envs/sbv2/bin/python"));
         candidates.push(h.join("anaconda3/envs/sbv2/bin/python"));
     }
     let tts_py = settings::get().tts_python.trim().to_string();
     if !tts_py.is_empty() {
-        candidates.push(PathBuf::from(tts_py));
+        candidates.push(crate::paths::expand_tilde(&tts_py));
     }
-    if let Ok(home) = std::env::var("HOME") {
-        let h = PathBuf::from(home);
+    if let Some(h) = crate::paths::home_dir() {
         candidates.push(h.join("miniconda3/envs/research/bin/python"));
         candidates.push(h.join("miniconda3/bin/python"));
     }
     candidates.push(PathBuf::from("/opt/homebrew/bin/python3"));
+    candidates.push(PathBuf::from("/usr/local/bin/python3"));
     candidates.push(PathBuf::from("/usr/bin/python3"));
 
     for path in candidates {
@@ -158,8 +150,7 @@ fn resolve_gemini_api_key(shell: &settings::ShellSettings) -> Option<String> {
             }
         }
     }
-    if let Ok(home) = std::env::var("HOME") {
-        let h = PathBuf::from(home);
+    if let Some(h) = crate::paths::home_dir() {
         for rel in [".dsh-uncensored/.credentials.yaml", ".dsh/.credentials.yaml"] {
             if let Ok(text) = std::fs::read_to_string(h.join(rel)) {
                 if let Some(key) = parse_gemini_key_from_credentials_yaml(&text) {
@@ -189,6 +180,7 @@ fn run_python_script(
     }
     let python = resolve_python();
     let mut cmd = Command::new(&python);
+    crate::paths::apply_gui_safe_env(&mut cmd);
     cmd.arg(&script)
         .args(args)
         .stdin(Stdio::null())
@@ -417,6 +409,7 @@ pub fn build_compact_audio_clip(path: &Path, pos_sec: f64, dur_sec: f64) -> Opti
     }
     let ffmpeg = resolve_ffmpeg()?;
     let mut cmd = Command::new(ffmpeg);
+    crate::paths::apply_gui_safe_env(&mut cmd);
     cmd.args(["-v", "error", "-i"]).arg(path);
     if dur_sec <= 95.0 || dur_sec <= 0.0 {
         cmd.args(["-t", "90"]);
@@ -590,6 +583,20 @@ fn format_stream_track(
             let items: Vec<&str> = notes.iter().filter_map(|n| n.as_str()).collect();
             if !items.is_empty() {
                 out.push(format!("\n【过去的听歌记忆】\n- {}", items.join("\n- ")));
+            }
+        }
+    } else if let Some((_path, raw_lrc, src_label)) =
+        find_local_lrc_native(title, artist, track_path)
+    {
+        let (lines, instrumental) = parse_lrcx_native(&raw_lrc);
+        if !instrumental && !lines.is_empty() {
+            let win = format_synced_window_native(&lines, pos);
+            if !win.is_empty() {
+                out.push(format!("\n【当前播放歌词进度】\n{win}"));
+            }
+            let excerpt = build_lyrics_excerpt_native(&lines, 26);
+            if !excerpt.is_empty() {
+                out.push(format!("\n【歌词节选（来源：{src_label}）】\n{excerpt}"));
             }
         }
     }
@@ -1071,63 +1078,695 @@ struct FetchedLyrics {
     local_path: Option<PathBuf>,
 }
 
-fn dynamic_lyrics_dirs() -> Vec<PathBuf> {
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+fn dynamic_lyrics_dirs_with_meta() -> Vec<(PathBuf, &'static str, i32)> {
+    let Some(home) = crate::paths::home_dir() else {
         return Vec::new();
     };
     vec![
-        home.join("Library/Group Containers/NAC5X5LCW4.com.bing.lyrics/lyrics"),
-        home.join("Library/Group Containers/NAC5X5LCW4.com.bing.lyrics/Documents"),
-        home.join("Library/Containers/com.bing.lyrics/Data/Documents"),
-        home.join("Music/LyricsX"),
+        (
+            home.join("Library/Group Containers/NAC5X5LCW4.com.bing.lyrics/lyrics"),
+            "dynamic-lyrics",
+            30,
+        ),
+        (
+            home.join("Library/Group Containers/NAC5X5LCW4.com.bing.lyrics/Documents"),
+            "dynamic-lyrics-doc",
+            20,
+        ),
+        (
+            home.join("Library/Containers/com.bing.lyrics/Data/Documents"),
+            "dynamic-lyrics-sandbox",
+            10,
+        ),
+        (home.join("Music/LyricsX"), "lyricsx-local", 5),
     ]
 }
 
-fn has_any_local_lrc_candidate(title: &str, artist: &str, track_path: &str) -> bool {
-    if !track_path.is_empty() {
-        let p = Path::new(track_path);
-        if p.with_extension("lrcx").is_file() || p.with_extension("lrc").is_file() {
-            return true;
-        }
-    }
-    let t = title.trim();
-    if t.is_empty() {
-        return false;
-    }
-    let a = artist.trim();
-    let t_colon = t.replace('/', ":");
-    let a_colon = a.replace('/', ":");
-    let mut stems = vec![format!("{t} - {a}")];
-    if t_colon != t || a_colon != a {
-        stems.push(format!("{t_colon} - {a_colon}"));
-    }
-    if a.is_empty() {
-        stems.push(t.to_string());
-        if t_colon != t {
-            stems.push(t_colon);
-        }
-    }
-    for dir in dynamic_lyrics_dirs() {
-        if !dir.is_dir() {
+fn unescape_basic_html(input: &str) -> String {
+    input
+        .replace("&apos;", "'")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&quot;", "\"")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+}
+
+fn compact_music_text(text: &str) -> String {
+    let nfc = audio::normalize_nfc(text);
+    let mut out = String::with_capacity(nfc.len());
+    for ch in nfc.chars() {
+        // Strip Unicode combining diacritical marks (e.g. NFD accents on macOS APFS)
+        if ('\u{0300}'..='\u{036F}').contains(&ch) {
             continue;
         }
-        for stem in &stems {
-            for ext in ["lrcx", "lrc"] {
-                if dir.join(format!("{stem}.{ext}")).is_file() {
-                    return true;
-                }
+        if ch.is_whitespace()
+            || matches!(
+                ch,
+                '-' | '–'
+                    | '—'
+                    | '|'
+                    | '·'
+                    | '_'
+                    | '/'
+                    | '、'
+                    | ','
+                    | '，'
+                    | ';'
+                    | '；'
+                    | ':'
+                    | '：'
+                    | '\''
+                    | '"'
+                    | '“'
+                    | '”'
+                    | '‘'
+                    | '’'
+                    | '（'
+                    | '）'
+                    | '('
+                    | ')'
+                    | '【'
+                    | '】'
+                    | '['
+                    | ']'
+                    | '「'
+                    | '」'
+                    | '『'
+                    | '』'
+                    | '《'
+                    | '》'
+                    | '.'
+                    | '!'
+                    | '?'
+                    | '！'
+                    | '？'
+            )
+        {
+            continue;
+        }
+        for lower in ch.to_lowercase() {
+            out.push(lower);
+        }
+    }
+    out
+}
+
+fn split_artist_parts(raw: &str) -> Vec<String> {
+    let normalized = audio::normalize_nfc(raw).to_lowercase();
+    let replaced = normalized
+        .replace("feat.", ",")
+        .replace("feat ", ",")
+        .replace("ft.", ",")
+        .replace("ft ", ",");
+    replaced
+        .split(|c: char| matches!(c, '、' | '/' | '／' | '&' | '×' | ',' | '，' | ';' | '；' | '-'))
+        .map(|s| s.chars().filter(|c| !c.is_whitespace()).collect::<String>())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn artist_name_matches(candidate: &str, wanted: &str) -> bool {
+    let a: String = audio::normalize_nfc(candidate)
+        .to_lowercase()
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    let b: String = audio::normalize_nfc(wanted)
+        .to_lowercase()
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    if a.contains(&b) || b.contains(&a) {
+        return true;
+    }
+    let parts_a = split_artist_parts(candidate);
+    let parts_b = split_artist_parts(wanted);
+    for pa in &parts_a {
+        for pb in &parts_b {
+            if pa == pb
+                || (pa.chars().count() >= 2
+                    && pb.chars().count() >= 2
+                    && (pa.contains(pb.as_str()) || pb.contains(pa.as_str())))
+            {
+                return true;
             }
         }
     }
     false
 }
 
+fn strip_audio_ext(s: &str) -> &str {
+    let lower = s.to_ascii_lowercase();
+    for ext in [".mp3", ".flac", ".wav", ".m4a", ".aac", ".ogg", ".ape", ".alac"] {
+        if lower.ends_with(ext) && s.len() > ext.len() {
+            return &s[..s.len() - ext.len()];
+        }
+    }
+    s
+}
+
+fn strip_track_num_prefix(s: &str) -> &str {
+    let trimmed = s.trim_start();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("track") {
+        let rest = trimmed[5..].trim_start();
+        let digits = rest.bytes().take_while(|b| b.is_ascii_digit()).count();
+        if (1..=2).contains(&digits) {
+            let after = rest[digits..].trim_start_matches(|c: char| {
+                c.is_whitespace() || matches!(c, '-' | '.' | '_')
+            });
+            if !after.is_empty() {
+                return after;
+            }
+        }
+    }
+    let digits = trimmed.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if (1..=2).contains(&digits) {
+        let after = &trimmed[digits..];
+        let sep_len = after
+            .chars()
+            .take_while(|c| c.is_whitespace() || matches!(c, '.' | '_' | '-'))
+            .map(char::len_utf8)
+            .sum::<usize>();
+        if sep_len > 0 && sep_len < after.len() {
+            return after[sep_len..].trim_start();
+        }
+    }
+    trimmed
+}
+
+fn strip_trailing_paren(s: &str) -> &str {
+    let trimmed = s.trim_end();
+    for (open, close) in [('(', ')'), ('（', '）')] {
+        if trimmed.ends_with(close) {
+            if let Some(idx) = trimmed.rfind(open) {
+                let inside_chars = trimmed[idx + open.len_utf8()..trimmed.len() - close.len_utf8()]
+                    .chars()
+                    .count();
+                if (1..=30).contains(&inside_chars) {
+                    let prefix = trimmed[..idx].trim_end();
+                    if compact_music_text(prefix).chars().count() >= 2 {
+                        return prefix;
+                    }
+                }
+            }
+        }
+    }
+    trimmed
+}
+
+fn clean_music_title_artist_native(raw_title: &str, raw_artist: &str) -> (String, String) {
+    let rt = audio::normalize_nfc(raw_title).trim().to_string();
+    let mut ra = audio::normalize_nfc(raw_artist).trim().to_string();
+    let ra_lower = ra.to_lowercase();
+    if matches!(
+        ra_lower.as_str(),
+        "unknown" | "unknown artist" | "未知艺人" | "未知歌手" | "群星" | "various artists" | "va"
+    ) {
+        ra.clear();
+    }
+    let mut cleaned = strip_audio_ext(&rt).trim();
+    cleaned = strip_track_num_prefix(cleaned).trim();
+    let cleaned_owned = if compact_music_text(cleaned).chars().count() < 2 {
+        rt
+    } else {
+        cleaned.to_string()
+    };
+    (cleaned_owned, ra)
+}
+
+fn is_lrcx_meta_line(line: &str) -> bool {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'[' {
+            if let Some(rel_end) = line[i + 1..].find(']') {
+                let tag = &line[i + 1..i + 1 + rel_end];
+                let head = tag.split(':').next().unwrap_or(tag).trim();
+                if head.eq_ignore_ascii_case("tt")
+                    || head.eq_ignore_ascii_case("tr")
+                    || head.eq_ignore_ascii_case("tl")
+                    || head.eq_ignore_ascii_case("romaji")
+                    || head.eq_ignore_ascii_case("furigana")
+                    || head.eq_ignore_ascii_case("kana")
+                    || head.eq_ignore_ascii_case("bg")
+                {
+                    return true;
+                }
+                i += rel_end + 2;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+fn parse_lrc_offset_ms(text: &str) -> Option<i64> {
+    for line in text.lines() {
+        let s = line.trim();
+        let lower = s.to_ascii_lowercase();
+        if let Some(start) = lower.find("[offset:") {
+            let after = &s[start + 8..];
+            if let Some(end) = after.find(']') {
+                if let Ok(ms) = after[..end].trim().parse::<i64>() {
+                    return Some(ms);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn strip_inline_timing_tags(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(open) = rest.find('<') {
+        out.push_str(&rest[..open]);
+        let after_open = &rest[open + 1..];
+        if let Some(close) = after_open.find('>') {
+            let inside = &after_open[..close];
+            let is_timing = !inside.is_empty()
+                && inside.bytes().all(|b| b.is_ascii_digit() || matches!(b, b',' | b':' | b'.'))
+                && (inside.contains(',') || inside.contains(':'));
+            if is_timing {
+                rest = &after_open[close + 1..];
+                continue;
+            }
+        }
+        out.push('<');
+        rest = after_open;
+    }
+    out.push_str(rest);
+    out
+}
+
+fn is_lrc_credit_line(body: &str) -> bool {
+    let trimmed = body.trim();
+    let Some((prefix, _)) = trimmed
+        .split_once(':')
+        .or_else(|| trimmed.split_once('：'))
+    else {
+        return false;
+    };
+    let key = prefix.trim();
+    if key.is_empty() {
+        return false;
+    }
+    let key_lower = key.to_ascii_lowercase();
+    matches!(
+        key,
+        "作词"
+            | "作曲"
+            | "编曲"
+            | "填词"
+            | "原唱"
+            | "翻唱"
+            | "制作人"
+            | "音乐制作"
+            | "制作"
+            | "监制"
+            | "出品人"
+            | "出品"
+            | "录音"
+            | "混音"
+            | "母带"
+            | "和声"
+            | "吉他"
+            | "贝斯"
+            | "鼓"
+            | "键盘"
+            | "企划"
+            | "统筹"
+            | "视觉"
+            | "封面"
+            | "视频"
+            | "推广"
+            | "发行"
+            | "鸣谢"
+            | "词"
+            | "曲"
+    ) || matches!(key_lower.as_str(), "op" | "sp")
+        || (key.ends_with("实录") && key.chars().count() <= 6)
+}
+
+fn parse_lrc_stamp(tag: &str) -> Option<f64> {
+    let (mm_str, rest) = tag.split_once(':')?;
+    if mm_str.is_empty() || mm_str.len() > 3 || !mm_str.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let mm: f64 = mm_str.parse().ok()?;
+    let (ss_str, frac_opt) = if let Some((s, f)) = rest.split_once('.') {
+        (s, Some(f))
+    } else if let Some((s, f)) = rest.split_once(':') {
+        (s, Some(f))
+    } else {
+        (rest, None)
+    };
+    if ss_str.is_empty() || ss_str.len() > 2 || !ss_str.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let ss: f64 = ss_str.parse().ok()?;
+    let frac = if let Some(f) = frac_opt {
+        if f.is_empty() || f.len() > 3 || !f.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let val: f64 = f.parse().ok()?;
+        val / 10_f64.powi(f.len() as i32)
+    } else {
+        0.0
+    };
+    Some(mm * 60.0 + ss + frac)
+}
+
+fn is_instrumental_text(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    const PATTERNS: [&str; 9] = [
+        "纯音乐，请欣赏",
+        "纯音乐,请欣赏",
+        "没有填词的纯音乐",
+        "此歌曲为没有填词",
+        "该歌曲为纯音乐",
+        "暂无歌词",
+        "无歌词",
+        "instrumental",
+        "no lyrics",
+    ];
+    PATTERNS.iter().any(|p| lower.contains(p))
+}
+
+/// Pure-Rust `.lrcx` / `.lrc` parser matching `scripts/analyze_music.py::sanitize_and_parse_lrc`:
+/// applies `[offset:±ms]`, strips Dynamic Lyrics `[tr]`/`[tt]`/`[romaji]`/`<karaoke>` tags and
+/// credit lines, deduplicates identical timestamps for bilingual sub-lines, and detects instrumentals.
+fn parse_lrcx_native(raw_text: &str) -> (Vec<LrcLine>, bool) {
+    if raw_text.trim().is_empty() {
+        return (Vec::new(), false);
+    }
+    let text = unescape_basic_html(raw_text)
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+    let offset_sec = parse_lrc_offset_ms(&text).unwrap_or(0) as f64 / 1000.0;
+
+    let mut rows: Vec<(f64, String)> = Vec::new();
+    let mut seen_ts: std::collections::HashSet<i64> = std::collections::HashSet::new();
+
+    for raw_line in text.lines() {
+        let s = raw_line.trim();
+        if s.is_empty() || is_lrcx_meta_line(s) {
+            continue;
+        }
+        let mut stamps: Vec<f64> = Vec::new();
+        let mut last_stamp_end = 0usize;
+        let bytes = s.as_bytes();
+        let mut i = 0usize;
+        while i < bytes.len() {
+            if bytes[i] == b'[' {
+                if let Some(rel_end) = s[i + 1..].find(']') {
+                    let tag = &s[i + 1..i + 1 + rel_end];
+                    if let Some(sec) = parse_lrc_stamp(tag) {
+                        stamps.push(sec);
+                        last_stamp_end = i + 1 + rel_end + 1;
+                    }
+                    i += rel_end + 2;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        if stamps.is_empty() {
+            continue;
+        }
+        let raw_body = s[last_stamp_end..].trim();
+        let body = strip_inline_timing_tags(raw_body).trim().to_string();
+        if !body.is_empty() && is_lrc_credit_line(&body) {
+            continue;
+        }
+        for raw_sec in stamps {
+            // LyricsKit (灵动歌词 / LyricsX): delayedPosition = position + offset_ms / 1000.0
+            let sec = (raw_sec - offset_sec).max(0.0);
+            let ts_ms = (sec * 1000.0).round() as i64;
+            if !body.is_empty() && seen_ts.contains(&ts_ms) {
+                continue;
+            }
+            seen_ts.insert(ts_ms);
+            rows.push((sec, body.clone()));
+        }
+    }
+
+    rows.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    let non_empty: Vec<&str> = rows
+        .iter()
+        .map(|(_, t)| t.as_str())
+        .filter(|t| !t.is_empty())
+        .collect();
+    if !non_empty.is_empty()
+        && non_empty.len() <= 3
+        && non_empty.iter().all(|t| is_instrumental_text(t))
+    {
+        return (Vec::new(), true);
+    }
+
+    let lines = rows
+        .into_iter()
+        .map(|(sec, body)| LrcLine {
+            sec,
+            text: if body.is_empty() {
+                "・・・".to_string()
+            } else {
+                body
+            },
+        })
+        .collect();
+    (lines, false)
+}
+
+fn find_local_lrc_in_dirs(
+    raw_title: &str,
+    raw_artist: &str,
+    track_path: &str,
+    dirs: &[(PathBuf, &'static str, i32)],
+) -> Option<(PathBuf, String, &'static str)> {
+    if !track_path.is_empty() {
+        let p = Path::new(track_path);
+        for ext in ["lrcx", "lrc"] {
+            let sidecar = p.with_extension(ext);
+            if sidecar.is_file() {
+                if let Ok(content) = std::fs::read_to_string(&sidecar) {
+                    if !content.trim().is_empty() {
+                        return Some((sidecar, content, "local-sidecar"));
+                    }
+                }
+            }
+        }
+    }
+
+    let rt = audio::normalize_nfc(raw_title).trim().to_string();
+    let ra = audio::normalize_nfc(raw_artist).trim().to_string();
+    let (ct_raw, ca_raw) = clean_music_title_artist_native(&rt, &ra);
+    let no_paren = strip_trailing_paren(&ct_raw).to_string();
+
+    let c_title = {
+        let c = compact_music_text(&ct_raw);
+        if c.is_empty() {
+            compact_music_text(&rt)
+        } else {
+            c
+        }
+    };
+    let c_raw_title = compact_music_text(&rt);
+    let c_no_paren = compact_music_text(&no_paren);
+    let c_artist = {
+        let c = compact_music_text(&ca_raw);
+        if c.is_empty() {
+            compact_music_text(&ra)
+        } else {
+            c
+        }
+    };
+    if c_title.chars().count() < 2 {
+        return None;
+    }
+
+    let mut exact_stems: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for (t_cand, a_cand) in [(&rt, &ra), (&ct_raw, &ca_raw), (&no_paren, &ca_raw)] {
+        if t_cand.is_empty() {
+            continue;
+        }
+        let t_colon = t_cand.replace('/', ":");
+        let a_colon = a_cand.replace('/', ":");
+        exact_stems.insert(format!("{t_cand} - {a_cand}").to_lowercase());
+        exact_stems.insert(format!("{t_colon} - {a_colon}").to_lowercase());
+        if a_cand.is_empty() {
+            exact_stems.insert(t_cand.to_lowercase());
+            exact_stems.insert(t_colon.to_lowercase());
+        }
+    }
+
+    let mut best_rank: (i32, u128) = (-1, 0);
+    let mut best: Option<(PathBuf, String, &'static str)> = None;
+
+    for (dir, src_label, dir_bonus) in dirs {
+        if !dir.is_dir() {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let ext_lower = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            if ext_lower != "lrcx" && ext_lower != "lrc" {
+                continue;
+            }
+            let Some(stem_raw) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let stem_nfc = audio::normalize_nfc(stem_raw);
+            let stem_lower = stem_nfc.to_lowercase();
+
+            let score: i32 = if exact_stems.contains(&stem_lower) {
+                220 + *dir_bonus
+            } else {
+                let (f_title, f_artist) = match stem_nfc.split_once(" - ") {
+                    Some((ft, fa)) => (ft.trim(), fa.trim()),
+                    None => (stem_nfc.as_str().trim(), ""),
+                };
+                let c_ft = compact_music_text(f_title);
+                if c_ft.is_empty() {
+                    continue;
+                }
+                let title_matches = c_ft == c_title
+                    || c_ft == c_raw_title
+                    || (!c_no_paren.is_empty() && c_ft == c_no_paren);
+                if title_matches {
+                    if !c_artist.is_empty() {
+                        let artist_ref = if !ra.is_empty() {
+                            ra.as_str()
+                        } else {
+                            ca_raw.as_str()
+                        };
+                        if !f_artist.is_empty()
+                            && artist_name_matches(&f_artist.replace(':', "/"), artist_ref)
+                        {
+                            180 + *dir_bonus
+                        } else if f_artist.is_empty() {
+                            140 + *dir_bonus
+                        } else {
+                            // Different artist with same title — skip so we don't pick a wrong cover.
+                            continue;
+                        }
+                    } else if f_artist.is_empty() {
+                        175 + *dir_bonus
+                    } else {
+                        150 + *dir_bonus
+                    }
+                } else if f_artist.is_empty()
+                    && c_title.chars().count() >= 3
+                    && c_ft.contains(&c_title)
+                {
+                    100 + *dir_bonus
+                } else {
+                    continue;
+                }
+            };
+
+            let mtime_ns = std::fs::metadata(&path)
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let rank = (score, mtime_ns);
+            if rank > best_rank {
+                if let Ok(content) = std::fs::read_to_string(&path) {
+                    if !content.trim().is_empty() {
+                        best_rank = rank;
+                        best = Some((path, content, *src_label));
+                    }
+                }
+            }
+        }
+    }
+
+    best
+}
+
+fn find_local_lrc_native(
+    raw_title: &str,
+    raw_artist: &str,
+    track_path: &str,
+) -> Option<(PathBuf, String, &'static str)> {
+    let dirs = dynamic_lyrics_dirs_with_meta();
+    find_local_lrc_in_dirs(raw_title, raw_artist, track_path, &dirs)
+}
+
+fn format_synced_window_native(lines: &[LrcLine], pos_sec: f64) -> String {
+    if lines.is_empty() {
+        return String::new();
+    }
+    let mut active_idx = 0usize;
+    for (idx, line) in lines.iter().enumerate() {
+        if line.sec <= pos_sec + 0.35 {
+            active_idx = idx;
+        } else {
+            break;
+        }
+    }
+    let start = active_idx.saturating_sub(2);
+    let end = (active_idx + 4).min(lines.len());
+    lines[start..end]
+        .iter()
+        .enumerate()
+        .map(|(offset, line)| {
+            let idx = start + offset;
+            let mins = (line.sec / 60.0).floor() as u64;
+            let rem = line.sec - (mins as f64) * 60.0;
+            let marker = if idx == active_idx { "▶ " } else { "  " };
+            format!("{marker}[{mins:02}:{rem:05.2}] {}", line.text)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn build_lyrics_excerpt_native(lines: &[LrcLine], limit: usize) -> String {
+    let cleaned: Vec<&str> = lines
+        .iter()
+        .map(|l| l.text.trim())
+        .filter(|t| !t.is_empty() && *t != "・・・")
+        .collect();
+    if cleaned.len() <= limit {
+        return cleaned.join("\n");
+    }
+    let head = &cleaned[..limit.saturating_sub(4)];
+    let tail = &cleaned[cleaned.len().saturating_sub(4)..];
+    let mut out: Vec<String> = head.iter().map(|s| (*s).to_string()).collect();
+    out.push(format!("……（中间省略 {} 行）……", cleaned.len() - limit));
+    out.extend(tail.iter().map(|s| (*s).to_string()));
+    out.join("\n")
+}
+
+fn has_any_local_lrc_candidate(title: &str, artist: &str, track_path: &str) -> bool {
+    find_local_lrc_native(title, artist, track_path).is_some()
+}
+
 /// Fast 1–2 `stat()` fingerprint of the active local `.lrcx` file and 灵动歌词's
 /// App Group `lyrics/` folder, used to hot-reload user lyric/offset changes within 2s.
 fn local_lyrics_fingerprint(local_path: Option<&Path>) -> (Option<SystemTime>, Option<SystemTime>) {
     let file_mtime = local_path.and_then(|p| std::fs::metadata(p).ok()?.modified().ok());
-    let dir_mtime = std::env::var_os("HOME")
-        .map(PathBuf::from)
+    let dir_mtime = crate::paths::home_dir()
         .map(|h| h.join("Library/Group Containers/NAC5X5LCW4.com.bing.lyrics/lyrics"))
         .and_then(|d| std::fs::metadata(d).ok()?.modified().ok());
     (file_mtime, dir_mtime)
@@ -1143,10 +1782,36 @@ fn fetch_synced_lrc(
     track_path: &str,
     force_refresh: bool,
 ) -> FetchedLyrics {
-    // Only short-circuit on embedded MP3 lyrics when the user has NOT customized
-    // a local `.lrcx`/`.lrc` file in 灵动歌词 / LyricsX / audio sidecar.
+    // 1. Native zero-Python fast path for local 灵动歌词 / LyricsX / sidecar `.lrcx` & `.lrc`.
+    //    Runs in <1 ms and works reliably inside packaged macOS `.app` bundles without Python.
+    if let Some((path, raw_lrc, _src)) = find_local_lrc_native(title, artist, track_path) {
+        let (lines, instrumental) = parse_lrcx_native(&raw_lrc);
+        if instrumental {
+            return FetchedLyrics {
+                lines: Vec::new(),
+                instrumental: true,
+                local_path: Some(path),
+            };
+        }
+        if !lines.is_empty() {
+            return FetchedLyrics {
+                lines,
+                instrumental: false,
+                local_path: Some(path),
+            };
+        }
+    }
+
+    // 2. Embedded synced LRC inside the audio tag when no local `.lrcx`/`.lrc` matched.
     if !force_refresh && !has_any_local_lrc_candidate(title, artist, track_path) {
-        let embedded_lines = parse_lrc_lines(embedded);
+        let (embedded_lines, instrumental) = parse_lrcx_native(embedded);
+        if instrumental {
+            return FetchedLyrics {
+                lines: Vec::new(),
+                instrumental: true,
+                local_path: None,
+            };
+        }
         if !embedded_lines.is_empty() {
             return FetchedLyrics {
                 lines: embedded_lines,
@@ -1491,5 +2156,53 @@ records:
         assert_eq!(active_lrc_line(&lines, 48.0).as_deref(), Some("互いの砂時計"));
         assert_eq!(active_lrc_line(&lines, 52.0).as_deref(), Some("眺めながらキスをしようよ"));
         assert_eq!(active_lrc_line(&lines, 79.0).as_deref(), Some("辞書にある言葉で"));
+    }
+
+    #[test]
+    fn parses_lrcx_with_offset_meta_inline_tags_credits_and_bilingual_dedup() {
+        let sample = "\
+[offset:500]
+[00:01.00] 作词：テスト
+[00:10.50] <0,240>まだ<240,360>この世界は
+[00:10.50][tr:zh-Hans] 这个世界仍然
+[00:10.50][romaji] mada kono sekai wa
+[00:10.50] 重复毫秒翻译行
+[00:15.00] <00:15.00>星が降る夜に &amp; 君と
+[00:20.00][tt] 20000
+";
+        let (lines, instrumental) = parse_lrcx_native(sample);
+        assert!(!instrumental);
+        assert_eq!(lines.len(), 2);
+        assert!((lines[0].sec - 10.0).abs() < 0.01);
+        assert_eq!(lines[0].text, "まだこの世界は");
+        assert!((lines[1].sec - 14.5).abs() < 0.01);
+        assert_eq!(lines[1].text, "星が降る夜に & 君と");
+    }
+
+    #[test]
+    fn finds_dynamic_lyrics_with_nfd_japanese_and_colon_escaped_filenames() {
+        let dir = std::env::temp_dir().join(format!("asumi-lrcx-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // NFD dakuten filename (`ハ` + `\u{3099}` = `バ`) as stored on macOS APFS
+        let nfd_file = dir.join("ハ\u{3099}ケモノ - テスト歌手.lrcx");
+        std::fs::write(&nfd_file, "[00:05.00] テスト歌詞\n").unwrap();
+
+        // `/` escaped to `:` as Dynamic Lyrics does on macOS
+        let colon_file = dir.join("A:B Song - Artist:One.lrcx");
+        std::fs::write(&colon_file, "[00:08.00] Colon Lyric\n").unwrap();
+
+        let dirs = vec![(dir.clone(), "dynamic-lyrics", 30)];
+
+        let found_nfd = find_local_lrc_in_dirs("バケモノ", "テスト歌手", "", &dirs);
+        assert!(found_nfd.is_some());
+        assert_eq!(found_nfd.unwrap().0, nfd_file);
+
+        let found_colon = find_local_lrc_in_dirs("A/B Song", "Artist/One", "", &dirs);
+        assert!(found_colon.is_some());
+        assert_eq!(found_colon.unwrap().0, colon_file);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

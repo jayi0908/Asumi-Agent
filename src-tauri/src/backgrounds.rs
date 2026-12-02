@@ -36,10 +36,7 @@ static THUMB_CACHE: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 static RNG_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 fn repo_assets_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .map(|p| p.join("assets"))
-        .unwrap_or_else(|| PathBuf::from("assets"))
+    crate::paths::resolve_resource("assets")
 }
 
 fn custom_dir(app: &AppHandle) -> PathBuf {

@@ -23,6 +23,7 @@ pub mod mcp;
 pub mod menu;
 pub mod music;
 pub mod notify;
+pub mod paths;
 pub mod pet;
 pub mod prefs;
 pub mod settings;
@@ -115,6 +116,10 @@ pub fn run() {
         ])
         .setup(|app| {
             let handle = app.handle().clone();
+
+            // Cache Tauri's runtime resource directory first so sprite, music,
+            // wallpaper, and crawler modules resolve bundled `.app` assets.
+            paths::init(&handle);
 
             // Settings first: the pet, tray, hotkeys, and MCP server all read them.
             settings::load(&handle);

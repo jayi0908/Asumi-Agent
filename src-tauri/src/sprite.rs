@@ -26,35 +26,13 @@ pub const PACKS: [&str; 4] = ["no", "z1", "z2", "fa"];
 /// Expression used until the diff-to-face mapping exists.
 pub const DEFAULT_FACE: &str = "0004";
 
-/// The repository root, derived from this crate's manifest directory.
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
-}
-
-/// Expand a leading `~/` against `$HOME`.
-fn expand_tilde(raw: &str) -> PathBuf {
-    if let Some(rest) = raw.strip_prefix("~/") {
-        if let Ok(home) = std::env::var("HOME") {
-            return PathBuf::from(home).join(rest);
-        }
-    } else if raw == "~" {
-        if let Ok(home) = std::env::var("HOME") {
-            return PathBuf::from(home);
-        }
-    }
-    PathBuf::from(raw)
-}
-
-/// Where the layered art lives: the setting when set, else `<repo>/assets`.
+/// Where the layered art lives: the setting when set, else the bundled/dev `assets` directory.
 pub fn root() -> PathBuf {
     let configured = settings::get().sprite_root.trim().to_string();
     if !configured.is_empty() {
-        return expand_tilde(&configured);
+        return crate::paths::expand_tilde(&configured);
     }
-    repo_root().join("assets")
+    crate::paths::resolve_resource("assets")
 }
 
 /// Let the webviews load files straight out of the sprite root.
@@ -64,8 +42,27 @@ pub fn root() -> PathBuf {
 pub fn allow(app: &AppHandle) {
     let root = root();
     let scope = app.asset_protocol_scope();
-    if let Err(error) = scope.allow_directory(&root, true) {
-        eprintln!("[asumi] sprite scope {}: {error}", root.display());
+    let mut dirs = vec![root.clone()];
+    if let Ok(canon) = std::fs::canonicalize(&root) {
+        if !dirs.contains(&canon) {
+            dirs.push(canon);
+        }
+    }
+    let bundled = crate::paths::resolve_resource("assets");
+    if !dirs.contains(&bundled) {
+        dirs.push(bundled.clone());
+    }
+    if let Ok(canon_bundled) = std::fs::canonicalize(&bundled) {
+        if !dirs.contains(&canon_bundled) {
+            dirs.push(canon_bundled);
+        }
+    }
+    for dir in dirs {
+        if dir.is_dir() {
+            if let Err(error) = scope.allow_directory(&dir, true) {
+                eprintln!("[asumi] sprite scope {}: {error}", dir.display());
+            }
+        }
     }
 }
 

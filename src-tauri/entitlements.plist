@@ -3,16 +3,11 @@
 <plist version="1.0">
 <dict>
   <!--
-    Entitlements for the bundled Node runtime.
-
-    Node compiles JavaScript to machine code at run time, which the hardened
-    runtime forbids unless the process says otherwise. These are the same
-    grants the official Node builds carry; without them the sidecar is killed
-    on launch instead of starting the engine.
-
-    They apply whether the bundle is signed with a Developer ID (the notarized
-    path) or ad-hoc signed (the no-Apple-account path).
+    Entitlements for bundled runtimes & AppleEvents automation (Apple Music /
+    Spotify Now Playing + Dynamic Lyrics sync + System Events fullscreen check).
   -->
+  <key>com.apple.security.automation.apple-events</key>
+  <true/>
   <key>com.apple.security.cs.allow-jit</key>
   <true/>
   <key>com.apple.security.cs.allow-unsigned-executable-memory</key>

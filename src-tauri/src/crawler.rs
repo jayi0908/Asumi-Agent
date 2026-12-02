@@ -523,7 +523,7 @@ fn dshu_components_dir() -> PathBuf {
 }
 
 fn bundled_components_dir() -> PathBuf {
-    repo_root().join("integrations").join("crawler-components")
+    crate::paths::resolve_resource("integrations/crawler-components")
 }
 
 fn set_private_file_mode(path: &Path) {
@@ -2075,6 +2075,7 @@ fn run_external_script(
     if let Some(dir) = working_dir {
         cmd.current_dir(dir);
     }
+    crate::paths::apply_gui_safe_env(&mut cmd);
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
