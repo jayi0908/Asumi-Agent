@@ -7,7 +7,7 @@
     <style>
       @font-face {
         font-family: "LXGW975Hei";
-        src: url("../pet/fonts/LXGW975HeiSC-700W.ttf") format("truetype");
+        src: url("../pet/fonts/LXGW975HeiSC-700W.woff2") format("woff2");
         font-weight: 700;
         font-style: normal;
         font-display: swap;
@@ -1507,14 +1507,6 @@
               <input id="spriteRoot" type="text" class="w-full" placeholder="留空使用 <repo>/assets（或解包 imgs 目录）" />
             </div>
             <div class="sub-row">
-              <span class="sub-label">分辨率包</span>
-              <select id="spritePack" class="w-md">
-                <option value="no">原图 no</option>
-                <option value="z1">高清 z1</option>
-                <option value="z2">特写 z2</option>
-              </select>
-            </div>
-            <div class="sub-row">
               <span class="sub-label">身体抽取</span>
               <select id="spriteMode" class="w-md">
                 <option value="all">全部随机</option>
@@ -2719,7 +2711,6 @@
         document.getElementById('tachieBlock').classList.toggle('hidden', !isTachie)
         document.getElementById('refreshSpriteTop').classList.toggle('hidden', !isTachie)
         document.getElementById('spriteRoot').value = state.spriteRoot || ''
-        document.getElementById('spritePack').value = state.spritePack || 'z1'
         document.getElementById('spriteMode').value = state.spriteMode || 'all'
         document.getElementById('outfitSchedule').checked = state.outfitSchedule !== false
         const bgOn = state.bgEnabled !== false
@@ -2795,12 +2786,12 @@
       // ── Sprite thumbnails ───────────────────────────────────────────
       function previewPack() {
         if (!catalog || !catalog.packs) return null
-        return catalog.packs.fa || catalog.packs.no || catalog.packs.z1 || catalog.packs.z2 || null
+        return catalog.packs.fa || catalog.packs.z1 || catalog.packs.no || catalog.packs.z2 || null
       }
 
       function previewPackName() {
         if (!catalog || !catalog.packs) return ''
-        for (const name of ['fa', 'no', 'z1', 'z2']) {
+        for (const name of ['fa', 'z1', 'no', 'z2']) {
           if (catalog.packs[name]) return name
         }
         return ''
@@ -2846,25 +2837,35 @@
           const minY = Math.min(...rects.map((r) => r.y))
           const maxX = Math.max(...rects.map((r) => r.x + r.w))
           const maxY = Math.max(...rects.map((r) => r.y + r.h))
-          const full = document.createElement('canvas')
-          full.width = Math.max(1, maxX - minX)
-          full.height = Math.max(1, maxY - minY)
-          const fctx = full.getContext('2d')
+          const fullW = Math.max(1, maxX - minX)
+          const fullH = Math.max(1, maxY - minY)
+          const cropH = packName === 'fa' ? fullH : Math.min(fullH, Math.round(fullW * (108 / 88)))
           const bodyImg = await loadLayerImage(packName, body.id)
-          fctx.drawImage(bodyImg, body.x - minX, body.y - minY, body.w, body.h)
-          if (face) {
-            const faceImg = await loadLayerImage(packName, face.id)
-            fctx.drawImage(faceImg, face.x - minX, face.y - minY, face.w, face.h)
-          }
+          const faceImg = face ? await loadLayerImage(packName, face.id) : null
           const out = document.createElement('canvas')
           out.width = 88
           out.height = 108
           const octx = out.getContext('2d')
           octx.imageSmoothingQuality = 'high'
-          const scale = Math.min(out.width / full.width, out.height / full.height)
-          const dw = full.width * scale
-          const dh = full.height * scale
-          octx.drawImage(full, (out.width - dw) / 2, (out.height - dh) / 2, dw, dh)
+          const scale = Math.min(out.width / fullW, out.height / cropH)
+          const ox = (out.width - fullW * scale) / 2
+          const oy = (out.height - cropH * scale) / 2
+          octx.drawImage(
+            bodyImg,
+            ox + (body.x - minX) * scale,
+            oy + (body.y - minY) * scale,
+            body.w * scale,
+            body.h * scale
+          )
+          if (face && faceImg) {
+            octx.drawImage(
+              faceImg,
+              ox + (face.x - minX) * scale,
+              oy + (face.y - minY) * scale,
+              face.w * scale,
+              face.h * scale
+            )
+          }
           const dataUrl = out.toDataURL('image/png')
           thumbDataUrlCache.set(cacheKey, dataUrl)
           return dataUrl
@@ -2898,7 +2899,7 @@
           const p = document.createElement('p')
           p.className = 'empty'
           p.style.gridColumn = '1 / -1'
-          p.textContent = '暂未找到背景图：请将 bg-*.png 放入 assets/ 或点击下方「导入背景图片…」。'
+          p.textContent = '暂未找到背景图：请将 bg-*.webp 放入 assets/ 或点击下方「导入背景图片…」。'
           container.append(p)
           return
         }
@@ -3011,7 +3012,7 @@
       function renderBodies() {
         const container = document.getElementById('spriteBodies')
         if (!container) return
-        const pack = catalog && catalog.packs && (catalog.packs[state.spritePack] || previewPack())
+        const pack = catalog && catalog.packs && (catalog.packs.z1 || previewPack())
         const bodies = pack && pack.bodies ? pack.bodies : []
         const packName = previewPackName()
         const rootKey = (catalog && catalog.root) || ''
@@ -3020,7 +3021,7 @@
           const p = document.createElement('p')
           p.className = 'empty'
           p.style.gridColumn = '1 / -1'
-          p.textContent = '未找到立绘素材：请将素材目录指向包含 no/z1/z2/fa 的目录。'
+          p.textContent = '未找到立绘素材：请将素材目录指向包含 z1 图层的目录。'
           container.append(p)
           return
         }
@@ -4181,7 +4182,6 @@
           }
           render()
           if ('spriteRoot' in patch) refreshCatalog(true)
-          else if ('spritePack' in patch) refreshCatalog(false)
           if ('audioDir' in patch) refreshAudio()
           showToast('已保存')
         })
@@ -4250,7 +4250,6 @@
         'quickChatLayout',
         'chatProvider',
         'petForm',
-        'spritePack',
         'spriteMode',
         'bgMode',
         'presence',

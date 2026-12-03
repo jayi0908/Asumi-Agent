@@ -254,7 +254,7 @@ for (const { label, dir: dshHome, isDshu } of homes) {
         copyDirClean(themeSrc, themeDest)
         const themeAssetsDir = join(themeDest, 'assets')
         mkdirSync(themeAssetsDir, { recursive: true })
-        for (const img of ['asumi-sd.png', 'asumi-mid.png', 'asumi-icon-hero.png']) {
+        for (const img of ['asumi-sd.png', 'asumi-icon-hero.png']) {
           const imgSrc = join(repoRoot, 'assets', img)
           if (existsSync(imgSrc)) copyFileSync(imgSrc, join(themeAssetsDir, img))
         }

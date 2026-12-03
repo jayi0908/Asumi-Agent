@@ -6,7 +6,7 @@
     <style>
       @font-face {
         font-family: "LXGW975Hei";
-        src: url("./fonts/LXGW975HeiSC-500W.ttf") format("truetype");
+        src: url("./fonts/LXGW975HeiSC-500W.woff2") format("woff2");
         font-weight: 500;
         font-style: normal;
         font-display: swap;
@@ -14,7 +14,7 @@
 
       @font-face {
         font-family: "LXGW975Hei";
-        src: url("./fonts/LXGW975HeiSC-700W.ttf") format("truetype");
+        src: url("./fonts/LXGW975HeiSC-700W.woff2") format("woff2");
         font-weight: 700;
         font-style: normal;
         font-display: swap;
@@ -756,6 +756,9 @@
         const prevMusicHeadphones = sprite ? sprite.musicHeadphones !== false : true
         sprite = config || null
         if (form !== 'tachie') return
+        if (sprite && sprite.catalog && sprite.catalog.packs && !sprite.catalog.packs[sprite.pack]) {
+          if (sprite.catalog.packs.z1) sprite.pack = 'z1'
+        }
         const pack =
           sprite && sprite.catalog && sprite.catalog.packs && sprite.catalog.packs[sprite.pack]
         if (pack && currentBody) {
@@ -1134,6 +1137,9 @@
 
       // repick = true 重选身体；forceDifferent = true 时避开当前立绘（显式刷新立绘）。
       function refreshSprite(repick, forceDifferent = false) {
+        if (sprite && sprite.catalog && sprite.catalog.packs && !sprite.catalog.packs[sprite.pack]) {
+          if (sprite.catalog.packs.z1) sprite.pack = 'z1'
+        }
         const pack =
           sprite && sprite.catalog && sprite.catalog.packs && sprite.catalog.packs[sprite.pack]
         if (!pack || !pack.bodies || pack.bodies.length === 0) {

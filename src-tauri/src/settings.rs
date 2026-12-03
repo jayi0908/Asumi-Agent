@@ -28,9 +28,8 @@ pub const VOICE_BACKENDS: [&str; 2] = ["asumi", "system"];
 /// What the pet is wearing: the chibi sticker, or the layered game sprite.
 pub const PET_FORMS: [&str; 2] = ["sd", "tachie"];
 
-/// Resolution packs the sprite form can load. `fa` is the bust crop and is not
-/// selectable — the settings list only borrows it for thumbnails.
-pub const SPRITE_PACKS: [&str; 3] = ["no", "z1", "z2"];
+/// Resolution packs shipped in the bundle (unified on high-res `z1`).
+pub const SPRITE_PACKS: [&str; 1] = ["z1"];
 
 /// How a sprite body is chosen for each appearance.
 pub const SPRITE_MODES: [&str; 3] = ["fixed", "subset", "all"];
@@ -842,7 +841,7 @@ impl Default for ShellSettings {
             bg_enabled: true,
             agy_bg_overlay: true,
             bg_mode: "all".to_string(),
-            bg_fixed: "bg-1.png".to_string(),
+            bg_fixed: "bg-1.webp".to_string(),
             bg_subset: Vec::new(),
             bg_opacity: 0.36,
             bg_blur: 1.5,
@@ -1001,6 +1000,10 @@ impl ShellSettings {
         if !matches!(self.bg_mode.as_str(), "all" | "subset" | "fixed") {
             self.bg_mode = "all".to_string();
         }
+        self.bg_fixed = migrate_builtin_bg_id(&self.bg_fixed);
+        for item in &mut self.bg_subset {
+            *item = migrate_builtin_bg_id(item);
+        }
         self.bg_opacity = if self.bg_opacity.is_finite() {
             self.bg_opacity.clamp(0.08, 0.75)
         } else {
@@ -1020,6 +1023,19 @@ impl ShellSettings {
         self.agy_proxy_port = self.agy_proxy_port.trim().to_string();
         self.feeds.retain(|f| !f.url.trim().is_empty());
         self
+    }
+}
+
+fn migrate_builtin_bg_id(id: &str) -> String {
+    let trimmed = id.trim();
+    match trimmed.to_ascii_lowercase().as_str() {
+        "bg-1.png" => "bg-1.webp".to_string(),
+        "bg-2.png" => "bg-2.webp".to_string(),
+        "bg-3.png" => "bg-3.webp".to_string(),
+        "bg-4.png" => "bg-4.webp".to_string(),
+        "bg-5.png" => "bg-5.webp".to_string(),
+        "bg-6.png" => "bg-6.webp".to_string(),
+        _ => trimmed.to_string(),
     }
 }
 

@@ -596,7 +596,7 @@ fn sync_dsh_home(label: &str, dsh_home: &Path, is_dshu: bool, port: u16) -> Valu
                 Ok(_) => {
                     let theme_assets = theme_dest.join("assets");
                     let _ = std::fs::create_dir_all(&theme_assets);
-                    for img in ["asumi-sd.png", "asumi-mid.png", "asumi-icon-hero.png"] {
+                    for img in ["asumi-sd.png", "asumi-icon-hero.png"] {
                         let src_img = assets_src.join(img);
                         if src_img.is_file() {
                             if let Ok(bytes) = std::fs::read(&src_img) {

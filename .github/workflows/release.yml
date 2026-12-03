@@ -111,6 +111,8 @@ jobs:
 
           > Screen capture additionally needs permission: System Settings → Privacy &
           > Security → Screen Recording → enable Asumi Agent.
+          >
+          > **Windows**: Choose `x64-setup.exe` / `.msi` for Intel/AMD PCs, or `arm64-setup.exe` for Windows on ARM. If SmartScreen prompts on the unsigned installer, click **More info → Run anyway**（Windows 出现 SmartScreen 提示时，点「更多信息 → 仍要运行」即可）。
           NOTES
 
       - name: Set release body
@@ -145,6 +147,23 @@ jobs:
           git add CHANGELOG.md
           git commit -m "chore: update CHANGELOG.md for $TAG" || echo "no changes"
           git push origin "HEAD:main"
+
+      - name: Ensure draft release exists before parallel builds
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.tag.outputs.TAG }}
+          IS_PRERELEASE: ${{ steps.prerelease.outputs.IS_PRERELEASE }}
+        shell: bash
+        run: |
+          PRE_FLAG=""
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            PRE_FLAG="--prerelease"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --draft --title "Asumi Agent $TAG" --notes-file changelog.gen.md $PRE_FLAG
+          else
+            gh release create "$TAG" --draft --title "Asumi Agent $TAG" --notes-file changelog.gen.md $PRE_FLAG
+          fi
 
   build-macos:
     name: Build macOS
@@ -233,7 +252,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: x86_64-pc-windows-msvc
+          targets: x86_64-pc-windows-msvc,aarch64-pc-windows-msvc
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
@@ -257,7 +276,22 @@ jobs:
           prerelease: ${{ needs.prepare.outputs.IS_PRERELEASE == 'true' }}
           includeRelease: true
           tauriScript: pnpm tauri
-          args: --target x86_64-pc-windows-msvc
+          args: --target x86_64-pc-windows-msvc --bundles nsis,msi
+
+      - name: Build Windows arm64 and upload to draft release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CARGO_INCREMENTAL: 0
+        with:
+          tagName: ${{ needs.prepare.outputs.TAG }}
+          releaseName: Asumi Agent ${{ needs.prepare.outputs.TAG }}
+          releaseBody: ${{ needs.prepare.outputs.RELEASE_BODY }}
+          releaseDraft: true
+          prerelease: ${{ needs.prepare.outputs.IS_PRERELEASE == 'true' }}
+          includeRelease: true
+          tauriScript: pnpm tauri
+          args: --target aarch64-pc-windows-msvc --bundles nsis
 
   finalize-release:
     name: Finalize Release

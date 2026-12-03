@@ -563,7 +563,6 @@ export function apply(ctx, config = {}) {
 
     for (const file of [
       'asumi-sd.png',
-      'asumi-mid.png',
       'asumi-icon-hero.png',
       ...builtinBgFiles
     ]) {

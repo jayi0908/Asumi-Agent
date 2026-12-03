@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -73,12 +74,12 @@ fn mime_for_path(path: &Path) -> &'static str {
 
 fn builtin_title(file_name: &str) -> String {
     match file_name.to_ascii_lowercase().as_str() {
-        "bg-1.png" => "黄昏长椅 · 肉包时光".to_string(),
-        "bg-2.png" => "星夜雪灯 · 冬装微笑".to_string(),
-        "bg-3.png" => "录音棚内 · 猫耳试音".to_string(),
-        "bg-4.png" => "二人房间 · 突然表白".to_string(),
-        "bg-5.png" => "耳机专柜 · 挑选试听".to_string(),
-        "bg-6.png" => "冬雪舞台 · 闪耀偶像".to_string(),
+        "bg-1.webp" | "bg-1.png" => "黄昏长椅 · 肉包时光".to_string(),
+        "bg-2.webp" | "bg-2.png" => "星夜雪灯 · 冬装微笑".to_string(),
+        "bg-3.webp" | "bg-3.png" => "录音棚内 · 猫耳试音".to_string(),
+        "bg-4.webp" | "bg-4.png" => "二人房间 · 突然表白".to_string(),
+        "bg-5.webp" | "bg-5.png" => "耳机专柜 · 挑选试听".to_string(),
+        "bg-6.webp" | "bg-6.png" => "冬雪舞台 · 闪耀偶像".to_string(),
         _ => Path::new(file_name)
             .file_stem()
             .and_then(|s| s.to_str())
@@ -431,52 +432,17 @@ pub fn thumbnail_data_url(app: &AppHandle, id: &str) -> Result<String, String> {
         .ok_or_else(|| format!("background not found: {id}"))?;
 
     let mut data_url = None;
-    #[cfg(target_os = "macos")]
-    {
-        let seq = RNG_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let tmp = std::env::temp_dir().join(format!("asumi-bg-thumb-{}-{seq}.jpg", std::process::id()));
-        let ok = Command::new("/usr/bin/sips")
-            .args([
-                "-Z",
-                "320",
-                "-s",
-                "format",
-                "jpeg",
-                "-s",
-                "formatOptions",
-                "78",
-            ])
-            .arg(&path)
-            .arg("--out")
-            .arg(&tmp)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if ok && tmp.is_file() {
-            if let Ok(bytes) = std::fs::read(&tmp) {
-                data_url = Some(format!("data:image/jpeg;base64,{}", encode_base64(&bytes)));
-            }
-        }
-        let _ = std::fs::remove_file(&tmp);
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    {
-        if let Ok(img) = image::open(&path) {
-            let thumb = img.thumbnail(320, 320);
-            let mut buf = Vec::new();
-            let mut cursor = std::io::Cursor::new(&mut buf);
-            if thumb
-                .to_rgb8()
-                .write_to(&mut cursor, image::ImageFormat::Jpeg)
-                .is_ok()
-                && !buf.is_empty()
-            {
-                data_url = Some(format!("data:image/jpeg;base64,{}", encode_base64(&buf)));
-            }
+    if let Ok(img) = image::open(&path) {
+        let thumb = img.thumbnail(320, 320);
+        let mut buf = Vec::new();
+        let mut cursor = std::io::Cursor::new(&mut buf);
+        if thumb
+            .to_rgb8()
+            .write_to(&mut cursor, image::ImageFormat::Jpeg)
+            .is_ok()
+            && !buf.is_empty()
+        {
+            data_url = Some(format!("data:image/jpeg;base64,{}", encode_base64(&buf)));
         }
     }
 
@@ -612,7 +578,7 @@ pub fn remove_custom(app: &AppHandle, id: &str) -> Result<(), String> {
     let mut next_cfg = settings::get();
     next_cfg.bg_subset.retain(|s| s != id);
     if next_cfg.bg_fixed == id {
-        next_cfg.bg_fixed = "bg-1.png".to_string();
+        next_cfg.bg_fixed = "bg-1.webp".to_string();
     }
     settings::put(app, next_cfg);
     on_settings_changed(app);
@@ -626,10 +592,10 @@ mod tests {
     #[test]
     fn discovers_builtin_bg_pngs_with_natural_titles() {
         let items = list_items_in(&repo_assets_dir(), None);
-        assert!(items.len() >= 6, "expected at least 6 bg-*.png files, got {}", items.len());
-        assert_eq!(items[0].id, "bg-1.png");
+        assert!(items.len() >= 6, "expected at least 6 bg-*.webp files, got {}", items.len());
+        assert_eq!(items[0].id, "bg-1.webp");
         assert_eq!(items[0].title, "黄昏长椅 · 肉包时光");
-        assert_eq!(items[5].id, "bg-6.png");
+        assert_eq!(items[5].id, "bg-6.webp");
         assert_eq!(items[5].title, "冬雪舞台 · 闪耀偶像");
     }
 
@@ -639,17 +605,17 @@ mod tests {
         let mut cfg = ShellSettings::default();
 
         cfg.bg_mode = "fixed".to_string();
-        cfg.bg_fixed = "bg-3.png".to_string();
+        cfg.bg_fixed = "bg-3.webp".to_string();
         let fixed = eligible_items(&cfg, &items);
         assert_eq!(fixed.len(), 1);
-        assert_eq!(fixed[0].id, "bg-3.png");
+        assert_eq!(fixed[0].id, "bg-3.webp");
 
         cfg.bg_mode = "subset".to_string();
-        cfg.bg_subset = vec!["bg-2.png".to_string(), "bg-5.png".to_string()];
+        cfg.bg_subset = vec!["bg-2.webp".to_string(), "bg-5.webp".to_string()];
         let sub = eligible_items(&cfg, &items);
         assert_eq!(sub.len(), 2);
-        let picked = pick_from_pool(&sub, Some("bg-2.png")).unwrap();
-        assert_eq!(picked, "bg-5.png");
+        let picked = pick_from_pool(&sub, Some("bg-2.webp")).unwrap();
+        assert_eq!(picked, "bg-5.webp");
     }
 
     #[test]
@@ -658,6 +624,6 @@ mod tests {
         assert!(resolve_path(&dir, None, "../Cargo.toml").is_none());
         assert!(resolve_path(&dir, None, "custom__../secret.png").is_none());
         assert!(resolve_path(&dir, None, "asumi-sd.png").is_none());
-        assert!(resolve_path(&dir, None, "bg-1.png").is_some());
+        assert!(resolve_path(&dir, None, "bg-1.webp").is_some());
     }
 }
