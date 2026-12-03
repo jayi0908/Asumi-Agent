@@ -1,6 +1,29 @@
 
 
 
+## [0.2.0](https://github.com/jayi0908/Asumi-Agent/compare/v0.1.0...v0.2.0) (2026-12-03)
+
+### ⚙️ Miscellaneous Tasks
+
+- Update CHANGELOG.md for v0.1.0 ([c9f7c1d](https://github.com/jayi0908/Asumi-Agent/commit/c9f7c1d7fb48d501a6629ddbb70fd4e962eaa971))
+
+### ✨ Features
+
+- Provider presets, WebDAV backup, read-only file inspection & click-through fade ([4449cb2](https://github.com/jayi0908/Asumi-Agent/commit/4449cb29f6c248f24874b79b8866ca887ac00f15))
+- Windows adaptation, low-RAM pet optimization, DSH/DSHU theme polish & multi-workbench menu ([c59e1d3](https://github.com/jayi0908/Asumi-Agent/commit/c59e1d3af76b6127ea8d4e882b95fc43308fb060))
+
+### 🐛 Bug Fixes
+
+- *(bundle)* Resolve runtime resources, macOS AppleEvents & native Dynamic Lyrics ([caf2f4c](https://github.com/jayi0908/Asumi-Agent/commit/caf2f4c0bddda608b9722920a2468e27d645986e))
+- *(audio)* Make NFC/NFD track resolution test self-contained for CI ([9e039e6](https://github.com/jayi0908/Asumi-Agent/commit/9e039e6534b38108acb01e9c96b4ded6fc5d80ed))
+
+### 🚀 Performance
+
+- *(bundle)* Slim installer size by 54% and add Windows x64 + arm64 CI ([6f0e844](https://github.com/jayi0908/Asumi-Agent/commit/6f0e8448518ea6617968881511606493625dd54c))
+
+
+
+
 ## [0.1.0](https://github.com/jayi0908/Asumi-Agent/releases/tag/v0.1.0) (2026-12-02)
 
 ### ⚙️ Miscellaneous Tasks
