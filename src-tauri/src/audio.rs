@@ -111,10 +111,9 @@ pub fn dir() -> PathBuf {
     crate::paths::resolve_resource("assets/audio")
 }
 
-/// List all playable audio tracks in the configured audio directory.
-pub fn list_tracks() -> Vec<AudioTrack> {
-    let root = dir();
-    let Ok(entries) = std::fs::read_dir(&root) else {
+/// List all playable audio tracks in a specific directory.
+fn list_tracks_in(root: &Path) -> Vec<AudioTrack> {
+    let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
     };
     let mut tracks = Vec::new();
@@ -149,13 +148,19 @@ pub fn list_tracks() -> Vec<AudioTrack> {
     tracks
 }
 
-/// Resolve a user/model-supplied track name (matching NFC/NFD stem, filename, case-insensitive, or unique substring).
-pub fn resolve_track(query: &str) -> Option<AudioTrack> {
+/// List all playable audio tracks in the configured audio directory.
+pub fn list_tracks() -> Vec<AudioTrack> {
+    list_tracks_in(&dir())
+}
+
+/// Resolve a user/model-supplied track name inside `root` (matching NFC/NFD stem,
+/// filename, case-insensitive, or unique substring).
+fn resolve_track_in(root: &Path, query: &str) -> Option<AudioTrack> {
     let q = normalize_nfc(query.trim());
     if q.is_empty() {
         return None;
     }
-    let tracks = list_tracks();
+    let tracks = list_tracks_in(root);
     if let Some(exact) = tracks.iter().find(|t| t.name == q || t.file == q) {
         return Some(exact.clone());
     }
@@ -173,6 +178,11 @@ pub fn resolve_track(query: &str) -> Option<AudioTrack> {
         (Some(only), None) => Some(only.clone()),
         _ => None,
     }
+}
+
+/// Resolve a user/model-supplied track name (matching NFC/NFD stem, filename, case-insensitive, or unique substring).
+pub fn resolve_track(query: &str) -> Option<AudioTrack> {
+    resolve_track_in(&dir(), query)
 }
 
 /// Return the currently playing local audio track, elapsed seconds, and loop flag.
@@ -432,10 +442,20 @@ mod tests {
 
     #[test]
     fn resolves_local_orgel_track_in_nfc_and_nfd() {
-        let found_stem = resolve_track("三度日のオルゴール");
-        assert!(found_stem.is_some(), "expected stem lookup to match NFD file on disk");
-        let found_file = resolve_track("三度日のオルコ\u{3099}ール.mp3");
+        let dir = std::env::temp_dir().join(format!("asumi-audio-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp audio dir");
+        let nfd_file = dir.join("三度日のオルコ\u{3099}ール.mp3");
+        std::fs::write(&nfd_file, b"stub").expect("write dummy NFD audio file");
+
+        let found_stem = resolve_track_in(&dir, "三度日のオルゴール");
+        assert!(found_stem.is_some(), "expected NFC stem lookup to match NFD file on disk");
+        let found_file = resolve_track_in(&dir, "三度日のオルコ\u{3099}ール.mp3");
         assert!(found_file.is_some(), "expected NFD file lookup to match");
+        let found_sub = resolve_track_in(&dir, "オルゴール");
+        assert!(found_sub.is_some(), "expected unique substring lookup to match");
         assert!(Path::new(&found_stem.unwrap().path).is_file());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
