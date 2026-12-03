@@ -13,12 +13,16 @@
 //! is absent — the catalog simply comes back empty and the UI offers the SD
 //! form alone.
 
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use serde_json::{json, Map, Value};
 use tauri::{AppHandle, Manager};
 
 use crate::settings;
+
+static CATALOG_CACHE: Mutex<Option<(PathBuf, Value)>> = Mutex::new(None);
 
 /// The resolution packs the game ships, largest last.
 pub const PACKS: [&str; 4] = ["no", "z1", "z2", "fa"];
@@ -66,25 +70,22 @@ pub fn allow(app: &AppHandle) {
     }
 }
 
-/// Read one layer's canvas offset and size from its `tEXt` comment block.
+/// Read one layer's canvas offset and size from its `tEXt` comment block using
+/// streaming chunk seeks so we never read megabytes of `IDAT` pixel payloads.
 fn layer(path: &Path) -> Option<(i64, i64, u32, u32)> {
-    let bytes = std::fs::read(path).ok()?;
-    if bytes.len() < 8 || &bytes[0..8] != b"\x89PNG\r\n\x1a\n" {
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut sig = [0u8; 8];
+    file.read_exact(&mut sig).ok()?;
+    if &sig != b"\x89PNG\r\n\x1a\n" {
         return None;
     }
-    let mut cursor = 8usize;
-    while cursor + 8 <= bytes.len() {
-        let length =
-            u32::from_be_bytes([bytes[cursor], bytes[cursor + 1], bytes[cursor + 2], bytes[cursor + 3]])
-                as usize;
-        let kind = &bytes[cursor + 4..cursor + 8];
-        let start = cursor + 8;
-        let end = start.checked_add(length)?;
-        if end + 4 > bytes.len() {
-            return None;
-        }
-        if kind == b"tEXt" {
-            let payload = &bytes[start..end];
+    let mut hdr = [0u8; 8];
+    while file.read_exact(&mut hdr).is_ok() {
+        let length = u32::from_be_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]) as usize;
+        let kind = &hdr[4..8];
+        if kind == b"tEXt" && length <= 4096 {
+            let mut payload = vec![0u8; length];
+            file.read_exact(&mut payload).ok()?;
             if let Some(at) = payload.windows(4).position(|window| window == b"pos,") {
                 let text = String::from_utf8_lossy(&payload[at + 4..]);
                 let mut numbers = text.split(',').filter_map(|part| part.trim().parse::<i64>().ok());
@@ -94,11 +95,14 @@ fn layer(path: &Path) -> Option<(i64, i64, u32, u32)> {
                 let h = numbers.next().unwrap_or(0).max(0) as u32;
                 return Some((x, y, w, h));
             }
+            file.seek(SeekFrom::Current(4)).ok()?;
+            continue;
         }
         if kind == b"IEND" {
             break;
         }
-        cursor = end + 4;
+        let skip = (length as i64).checked_add(4)?;
+        file.seek(SeekFrom::Current(skip)).ok()?;
     }
     None
 }
@@ -170,10 +174,25 @@ pub fn parse_body_meta(name: &str) -> Option<(&'static str, &'static str, &'stat
     Some((group, outfit, action))
 }
 
+/// Clear the cached sprite catalog (e.g. if the user changes `sprite_root`).
+#[allow(dead_code)]
+pub fn invalidate_cache() {
+    if let Ok(mut guard) = CATALOG_CACHE.lock() {
+        *guard = None;
+    }
+}
+
 /// The catalog the UI renders from: per pack, the body and face layers with the
-/// offsets they must be composited at.
+/// offsets they must be composited at. Cached per `root()` directory.
 pub fn catalog() -> Value {
     let root = root();
+    if let Ok(guard) = CATALOG_CACHE.lock() {
+        if let Some((cached_root, cached_val)) = guard.as_ref() {
+            if *cached_root == root {
+                return cached_val.clone();
+            }
+        }
+    }
     let mut packs = Map::new();
     for pack in PACKS {
         let directory = root.join(pack);
@@ -212,11 +231,15 @@ pub fn catalog() -> Value {
         faces.sort_by_key(|value| value["id"].as_str().unwrap_or("").to_string());
         packs.insert(pack.to_string(), json!({ "bodies": bodies, "faces": faces }));
     }
-    json!({
+    let val = json!({
         "root": root.to_string_lossy(),
         "defaultFace": DEFAULT_FACE,
         "packs": packs,
-    })
+    });
+    if let Ok(mut guard) = CATALOG_CACHE.lock() {
+        *guard = Some((root, val.clone()));
+    }
+    val
 }
 
 /// Read one sprite layer PNG as a `data:image/png;base64,...` URL for reliable
@@ -297,5 +320,17 @@ mod tests {
     fn rejects_invalid_pack_or_path_traversal() {
         assert!(layer_data_url("bad", "a__action1__cloth1").is_err());
         assert!(layer_data_url("fa", "../secret").is_err());
+    }
+
+    #[test]
+    fn streaming_layer_reads_text_chunk_and_caches_catalog() {
+        let p = root().join("no").join("a__action1__cloth1.png");
+        let meta = layer(&p).expect("streaming PNG tEXt pos should parse");
+        assert!(meta.2 > 0 && meta.3 > 0);
+        invalidate_cache();
+        let c1 = catalog();
+        let c2 = catalog();
+        assert_eq!(c1, c2);
+        assert!(c1["packs"]["no"]["bodies"].as_array().map(|a| !a.is_empty()).unwrap_or(false));
     }
 }

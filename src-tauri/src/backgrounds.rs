@@ -463,6 +463,23 @@ pub fn thumbnail_data_url(app: &AppHandle, id: &str) -> Result<String, String> {
         let _ = std::fs::remove_file(&tmp);
     }
 
+    #[cfg(not(target_os = "macos"))]
+    {
+        if let Ok(img) = image::open(&path) {
+            let thumb = img.thumbnail(320, 320);
+            let mut buf = Vec::new();
+            let mut cursor = std::io::Cursor::new(&mut buf);
+            if thumb
+                .to_rgb8()
+                .write_to(&mut cursor, image::ImageFormat::Jpeg)
+                .is_ok()
+                && !buf.is_empty()
+            {
+                data_url = Some(format!("data:image/jpeg;base64,{}", encode_base64(&buf)));
+            }
+        }
+    }
+
     let url = match data_url {
         Some(u) => u,
         None => {
@@ -512,95 +529,67 @@ fn unique_dest_name(dir: &Path, src: &Path) -> String {
     candidate
 }
 
-/// Open a native macOS multi-file picker and copy chosen images into `<app_config_dir>/backgrounds/`.
+/// Open a native multi-file picker and copy chosen images into `<app_config_dir>/backgrounds/`.
 pub fn import_via_picker(app: &AppHandle) -> Result<Vec<String>, String> {
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = app;
-        return Err("仅支持在 macOS 上调用原生文件选择器".to_string());
+    let picked = crate::dialogs::pick_images("选择要导入的工作台背景图片（可多选）")?;
+    if picked.is_empty() {
+        return Ok(Vec::new());
     }
-    #[cfg(target_os = "macos")]
-    {
-        let script = r#"
-try
-    set picked to choose file of type {"public.image"} with prompt "选择要导入的工作台背景图片（可多选）" with multiple selections allowed
-    set out to ""
-    repeat with f in picked
-        set out to out & (POSIX path of f) & linefeed
-    end repeat
-    return out
-on error number -128
-    return ""
-end try
-"#;
-        let out = Command::new("/usr/bin/osascript")
-            .arg("-e")
-            .arg(script)
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| format!("无法打开文件选择器：{e}"))?;
-        if !out.status.success() {
-            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            if err.contains("-128") || err.is_empty() {
-                return Ok(Vec::new());
-            }
-            return Err(err);
+    let dest_dir = custom_dir(app);
+    let mut imported = Vec::new();
+    for src in picked {
+        if !src.is_file() {
+            continue;
         }
-        let raw = String::from_utf8_lossy(&out.stdout);
-        let dest_dir = custom_dir(app);
-        let mut imported = Vec::new();
-        for line in raw.lines().map(str::trim).filter(|l| !l.is_empty()) {
-            let src = PathBuf::from(line);
-            if !src.is_file() {
-                continue;
-            }
-            let dest_name = unique_dest_name(&dest_dir, &src);
-            let dest_path = dest_dir.join(&dest_name);
-            if is_image_ext(&src) {
-                std::fs::copy(&src, &dest_path)
-                    .map_err(|e| format!("复制图片失败（{}）：{e}", src.display()))?;
-            } else {
-                // Convert HEIC / TIFF / BMP to PNG via sips so browsers render cleanly.
-                let png_name = Path::new(&dest_name)
-                    .with_extension("png")
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("wallpaper.png")
-                    .to_string();
-                let png_path = dest_dir.join(&png_name);
-                let ok = Command::new("/usr/bin/sips")
-                    .args(["-s", "format", "png"])
-                    .arg(&src)
-                    .arg("--out")
-                    .arg(&png_path)
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status()
-                    .map(|s| s.success())
-                    .unwrap_or(false);
-                if !ok {
-                    continue;
-                }
-                imported.push(format!("{CUSTOM_PREFIX}{png_name}"));
-                continue;
-            }
+        let dest_name = unique_dest_name(&dest_dir, &src);
+        let dest_path = dest_dir.join(&dest_name);
+        if is_image_ext(&src) {
+            std::fs::copy(&src, &dest_path)
+                .map_err(|e| format!("复制图片失败（{}）：{e}", src.display()))?;
             imported.push(format!("{CUSTOM_PREFIX}{dest_name}"));
-        }
-        if !imported.is_empty() {
-            let mut next_cfg = settings::get();
-            if !next_cfg.bg_subset.is_empty() {
-                for id in &imported {
-                    if !next_cfg.bg_subset.contains(id) {
-                        next_cfg.bg_subset.push(id.clone());
-                    }
-                }
-                settings::put(app, next_cfg);
+        } else {
+            let png_name = Path::new(&dest_name)
+                .with_extension("png")
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("wallpaper.png")
+                .to_string();
+            let png_path = dest_dir.join(&png_name);
+            #[cfg(target_os = "macos")]
+            let ok = Command::new("/usr/bin/sips")
+                .args(["-s", "format", "png"])
+                .arg(&src)
+                .arg("--out")
+                .arg(&png_path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            #[cfg(not(target_os = "macos"))]
+            let ok = image::open(&src)
+                .ok()
+                .and_then(|img| img.save_with_format(&png_path, image::ImageFormat::Png).ok())
+                .is_some();
+            if ok && png_path.is_file() {
+                imported.push(format!("{CUSTOM_PREFIX}{png_name}"));
             }
-            on_settings_changed(app);
         }
-        Ok(imported)
     }
+    if !imported.is_empty() {
+        let mut next_cfg = settings::get();
+        if !next_cfg.bg_subset.is_empty() {
+            for id in &imported {
+                if !next_cfg.bg_subset.contains(id) {
+                    next_cfg.bg_subset.push(id.clone());
+                }
+            }
+            settings::put(app, next_cfg);
+        }
+        on_settings_changed(app);
+    }
+    Ok(imported)
 }
 
 /// Delete a user-imported background (`custom__*`); built-in `bg-*` files cannot be deleted.

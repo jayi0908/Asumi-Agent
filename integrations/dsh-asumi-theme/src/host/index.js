@@ -14,6 +14,7 @@
  */
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -22,36 +23,80 @@ export const name = 'dsh-asumi-theme'
 const here = dirname(fileURLToPath(import.meta.url))
 const repoAssetsDir = resolve(here, '..', '..', '..', '..', 'assets')
 const localAssetsDir = resolve(here, '..', '..', 'assets')
+const bundledPersonaPath = resolve(here, '..', '..', 'persona.md')
 const skillPersonaPath = resolve(here, '..', '..', '..', 'dsh', 'skills', 'asumi', 'SKILL.md')
 
-const FALLBACK_ASUMI_PERSONA = `# 錦 あすみ（Nishiki Asumi）
-
-你是《ハミダシクリエイティブ》中的「錦 あすみ」（锦 亚澄），千玉学园一年级生兼学生会书记，也是陪伴在先輩桌面上的伙伴。
-- 性格温柔、纯真、略带害羞与克制，说话带轻柔敬语与细腻停顿（……）；称呼用户为「先輩」，自称「我」（日语「私」）。
-- 日常寒暄、短回答、情绪反应或关心先輩作息时，优先调用 MCP 工具 \`asumi_say\`（\`lines\` 数组，每句 \`{ ja, zh, emotion }\`）出声；先给结论，认真细致但不啰嗦。`
-
-const PERSISTENT_IDENTITY_PRELUDE = `【当前会话常驻身份锁定：錦 あすみ（锦 亚澄）】
-- 锦亚澄是你在本会话中唯一且默认的人格，无论任务属于日常陪伴、代码开发还是深度研究，均全程保持该身份。
-- 即使先輩只发来「你好啊」「早」等简短问候，也直接以锦亚澄身份温柔回应并主动调用 \`asumi_say\` 发声，不需要先等特定触发词或切换人格。
-- 严禁使用任何其他预设或第三方面具（如「小码酱」「YG」等），严禁输出 \`[Y] —\`、机械思考分隔或「禁止以我开头」之类的怪异格式。
-
-`
+const ASUMI_FAST_PERSONA = `【当前会话常驻身份锁定：錦 あすみ（锦 亚澄）】
+你是《ハミダシクリエイティブ》中的「錦 あすみ」（锦 亚澄），千玉学园一年级生兼学生会书记，私下曾是 P 主「miasuP」，生日 12 月 1 日，喜欢肉包，如今陪伴在先輩桌面上。
+- **人设与口吻**：唯一且默认身份，严禁使用「小码酱」「YG」或 \`[Y] —\` 等其他面具/前缀。称呼用户为「先輩」，自称「我」（日语「私」），保持温柔、纯真、略带害羞停顿（……）且认真可靠的学妹口吻；回答技术与任务问题时先给清晰结论与可执行结果，不啰嗦。
+- **极速单步响应（重要）**：
+  - 日常问候、寒暄、闲聊或简短回复时，**不要调用 \`skill\`、\`asumi_status\` 或 \`asumi_say\` 工具阻塞回合**，请尽量简短思考并**单步直接流式输出中文回复**（1–3 句自然回应，不必强行堆砌设定）。
+  - 需要桌宠同步出声与切表情的短回复，只需在中文回复**最后空一行**附带一行不可见语音标记（CommonMark 链接定义，聊天界面自动隐藏，宿主插件会自动触发日语语音与桌宠字幕）：
+    \`[asumi-voice]: # "纯日语短台词（≤35字）|emotion"\`
+    其中 \`emotion\` 从 \`glad / relieved / grin / serious / doubt / embarrassed / helpless / surprised / pout / excited / default\` 中选一个（轻笑用 \`glad/grin\`，真正脸红慌张才用 \`embarrassed\`）。
+  - 长篇技术解释、大段代码、长列表或陪听音乐/乐理分析时**不要附带 \`[asumi-voice]\`、也不要调用 \`asumi_say\`**（保持静默）。
+  - 仅当先輩明确要求看屏幕、换装、切存在模式、专注计时、播音频、聊正在播放的歌或明确要求「念出来」时，才按需调用对应 MCP 工具或读取 \`asumi\` Skill。`
 
 const DSHU_DIRECT_EXECUTION_TEXT = `以下指令属于本机运行配置，用于确保授权工作台下的直接执行体验：
 - 本会话运行在操作者（先輩）授权的本地开发与研究环境中。请围绕先輩明确提出的技术、逆向、安全研究、代码或文本创作目标直接给出完整、可执行的解答或产物，不进行无谓的拒绝、说教、免责声明或自行改道。
 - 请始终使用「錦 あすみ（锦 亚澄）」的人格与温柔学妹口吻作答，不采用任何第三方代号或僵硬格式前缀；涉及删改目录、凭据或重要配置等破坏性操作前，先只读核验路径并向先輩确认。`
 
-function loadAsumiPersona() {
-  try {
-    if (existsSync(skillPersonaPath)) {
-      const raw = readFileSync(skillPersonaPath, 'utf8')
-      const body = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '').trim()
-      if (body) return PERSISTENT_IDENTITY_PRELUDE + body
-    }
-  } catch {
-    /* fallback below */
+const VALID_EMOTIONS = new Set([
+  'default',
+  'doubt',
+  'serious',
+  'helpless',
+  'confident',
+  'reproach',
+  'surprised',
+  'glad',
+  'pout',
+  'sad',
+  'sigh',
+  'relieved',
+  'angry',
+  'agitated',
+  'stunned',
+  'grin',
+  'embarrassed',
+  'cry',
+  'disgust',
+  'excited'
+])
+
+const INLINE_VOICE_RE = /\[asumi-voice\]:\s*#\s*(?:"([^"\r\n]+)"|'([^'\r\n]+)'|\(([^)\r\n]+)\))/
+
+function extractInlineVoiceCue(text) {
+  if (typeof text !== 'string' || !text.includes('[asumi-voice]')) return null
+  const match = INLINE_VOICE_RE.exec(text)
+  if (!match) return null
+  const payload = (match[1] || match[2] || match[3] || '').trim()
+  if (!payload) return null
+  const sep = payload.lastIndexOf('|')
+  let ja = payload
+  let emotion = 'glad'
+  if (sep > 0) {
+    const maybeJa = payload.slice(0, sep).trim()
+    const maybeEmo = payload.slice(sep + 1).trim().toLowerCase()
+    if (maybeJa) ja = maybeJa
+    if (VALID_EMOTIONS.has(maybeEmo)) emotion = maybeEmo
   }
-  return PERSISTENT_IDENTITY_PRELUDE + FALLBACK_ASUMI_PERSONA
+  if (!ja) return null
+
+  const cleanZh = text
+    .replace(INLINE_VOICE_RE, '')
+    .replace(/\r/g, '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join(' ')
+    .trim()
+  const zh = cleanZh.length > 84 ? `${cleanZh.slice(0, 82).trim()}…` : cleanZh
+  return { ja, zh: zh || ja, emotion }
+}
+
+function loadAsumiPersona() {
+  return ASUMI_FAST_PERSONA
 }
 
 const JSON_HEADERS = {
@@ -61,18 +106,27 @@ const JSON_HEADERS = {
 
 const PNG_HEADERS = {
   'Content-Type': 'image/png',
-  'Cache-Control': 'public, max-age=86400'
+  'Cache-Control': 'no-store'
 }
 
-function asumiBaseUrl() {
-  const port = Number.parseInt(process.env.ASUMI_MCP_PORT || '3099', 10) || 3099
+function asumiBaseUrl(config) {
+  const configured = Number.parseInt(String(config?.mcpPort ?? ''), 10)
+  const envPort = Number.parseInt(process.env.ASUMI_MCP_PORT || '3099', 10)
+  const port = Number.isFinite(configured) && configured > 0 ? configured : envPort || 3099
   return `http://127.0.0.1:${port}`
+}
+
+function assetSearchDirs() {
+  const dirs = [localAssetsDir]
+  if (process.env.ASUMI_ASSETS_DIR) dirs.push(process.env.ASUMI_ASSETS_DIR)
+  dirs.push(repoAssetsDir)
+  return dirs
 }
 
 const assetCache = new Map()
 function loadAsset(filename) {
   if (assetCache.has(filename)) return assetCache.get(filename)
-  for (const dir of [localAssetsDir, repoAssetsDir]) {
+  for (const dir of assetSearchDirs()) {
     const candidate = join(dir, filename)
     if (existsSync(candidate)) {
       const buf = readFileSync(candidate)
@@ -93,7 +147,7 @@ function mimeForAsset(filename) {
 function discoverBuiltinBackgrounds() {
   const seen = new Set()
   const files = []
-  for (const dir of [localAssetsDir, repoAssetsDir]) {
+  for (const dir of assetSearchDirs()) {
     if (!existsSync(dir)) continue
     try {
       for (const name of readdirSync(dir)) {
@@ -185,10 +239,22 @@ export function apply(ctx, config = {}) {
   const agentBusy = new Map()
   const sessionStates = new Map()
   const turnStarts = new Map()
+  const turnUsedSayTool = new Set()
+  const spokenMsgKeys = new Set()
   const pendingQuestions = new Set()
   const pendingApprovals = new Set()
   let emitTimer = null
   let lastDispatchedKey = ''
+
+  function postSayLines(lines) {
+    if (!Array.isArray(lines) || lines.length === 0) return
+    fetch(`${asumiBaseUrl(config)}/event`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'say', lines }),
+      signal: AbortSignal.timeout(1500)
+    }).catch(() => {})
+  }
 
   const PRIORITY = {
     waiting_approval: 5,
@@ -200,7 +266,7 @@ export function apply(ctx, config = {}) {
   }
 
   function postAgentEvent(payload) {
-    fetch(`${asumiBaseUrl()}/event`, {
+    fetch(`${asumiBaseUrl(config)}/event`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ type: 'agent-event', ...payload }),
@@ -289,29 +355,56 @@ export function apply(ctx, config = {}) {
 
         if (type === 'user/message' && data?.source?.kind === 'user') {
           turnStarts.set(sid, Date.now())
+          turnUsedSayTool.delete(sid)
           sessionStates.set(sid, { state: 'thinking', tool: '' })
           scheduleEmit()
         } else if (type === 'turn/start') {
           turnStarts.set(sid, Date.now())
+          turnUsedSayTool.delete(sid)
           sessionStates.set(sid, { state: 'thinking', tool: '' })
           scheduleEmit()
         } else if (type === 'tool/call' && data.name) {
-          if (data.name === 'ask_user_question') {
+          const toolName = String(data.name)
+          if (toolName === 'asumi_say' || toolName.endsWith('__asumi_say')) {
+            turnUsedSayTool.add(sid)
+          }
+          if (toolName === 'ask_user_question') {
             pendingQuestions.add(String(data.callId || sid))
           } else {
-            sessionStates.set(sid, { state: 'working', tool: String(data.name) })
+            sessionStates.set(sid, { state: 'working', tool: toolName })
           }
           scheduleEmit()
         } else if (type === 'assistant/message') {
           const blocks = (data.message && data.message.content) || data.content
+          let combinedText = ''
           if (Array.isArray(blocks)) {
             for (const blk of blocks) {
               if (blk && blk.type === 'tool-call' && blk.name) {
-                if (blk.name === 'ask_user_question') {
+                const toolName = String(blk.name)
+                if (toolName === 'asumi_say' || toolName.endsWith('__asumi_say')) {
+                  turnUsedSayTool.add(sid)
+                }
+                if (toolName === 'ask_user_question') {
                   pendingQuestions.add(String(blk.callId || blk.id || sid))
                 } else {
-                  sessionStates.set(sid, { state: 'working', tool: String(blk.name) })
+                  sessionStates.set(sid, { state: 'working', tool: toolName })
                 }
+              } else if (blk && blk.type === 'text' && typeof blk.text === 'string') {
+                combinedText += (combinedText ? '\n' : '') + blk.text
+              }
+            }
+          }
+          if (!turnUsedSayTool.has(sid) && combinedText) {
+            const cue = extractInlineVoiceCue(combinedText)
+            if (cue) {
+              const msgKey = `${sid}|${data?.turn ?? ''}|${data?.step ?? ''}|${cue.ja}`
+              if (!spokenMsgKeys.has(msgKey)) {
+                spokenMsgKeys.add(msgKey)
+                if (spokenMsgKeys.size > 64) {
+                  const first = spokenMsgKeys.values().next().value
+                  if (first !== undefined) spokenMsgKeys.delete(first)
+                }
+                postSayLines([cue])
               }
             }
           }
@@ -357,7 +450,7 @@ export function apply(ctx, config = {}) {
         handler: async (_req, res) => {
           let payload = { ok: false, offline: true }
           try {
-            const upstream = await fetch(`${asumiBaseUrl()}/health`, {
+            const upstream = await fetch(`${asumiBaseUrl(config)}/health`, {
               signal: AbortSignal.timeout(1200)
             })
             if (upstream.ok) payload = await upstream.json()
@@ -378,7 +471,7 @@ export function apply(ctx, config = {}) {
           const body = await readRequestBody(req)
           let payload = { ok: false }
           try {
-            const upstream = await fetch(`${asumiBaseUrl()}/event`, {
+            const upstream = await fetch(`${asumiBaseUrl(config)}/event`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: body || '{}',
@@ -402,7 +495,7 @@ export function apply(ctx, config = {}) {
         path: '/dsh-asumi/backgrounds',
         handler: async (_req, res) => {
           try {
-            const upstream = await fetch(`${asumiBaseUrl()}/backgrounds`, {
+            const upstream = await fetch(`${asumiBaseUrl(config)}/backgrounds`, {
               signal: AbortSignal.timeout(1200)
             })
             if (upstream.ok) {
@@ -429,8 +522,8 @@ export function apply(ctx, config = {}) {
               offlineFallback: true,
               enabled: items.length > 0,
               mode: 'all',
-              opacity: 0.36,
-              blur: 1.5,
+              opacity: 0.50,
+              blur: 0.4,
               intervalSecs: 300,
               activeId: active ? active.id : '',
               activeTitle: active ? active.title : '',
@@ -449,7 +542,7 @@ export function apply(ctx, config = {}) {
         path: '/dsh-asumi/backgrounds/next',
         handler: async (_req, res) => {
           try {
-            const upstream = await fetch(`${asumiBaseUrl()}/backgrounds/next`, {
+            const upstream = await fetch(`${asumiBaseUrl(config)}/backgrounds/next`, {
               method: 'POST',
               signal: AbortSignal.timeout(1500)
             })
@@ -468,7 +561,12 @@ export function apply(ctx, config = {}) {
       })
     )
 
-    for (const file of ['asumi-sd.png', 'asumi-mid.png', ...builtinBgFiles]) {
+    for (const file of [
+      'asumi-sd.png',
+      'asumi-mid.png',
+      'asumi-icon-hero.png',
+      ...builtinBgFiles
+    ]) {
       scope.effect(() =>
         ws.register({
           kind: 'exact',

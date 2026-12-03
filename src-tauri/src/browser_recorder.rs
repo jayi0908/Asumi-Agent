@@ -162,7 +162,57 @@ pub(crate) fn eval_webview_js_string(
     rx.recv_timeout(timeout).ok().flatten()
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+pub(crate) fn eval_webview_js_string(
+    win: &tauri::WebviewWindow,
+    js: &str,
+    timeout: Duration,
+) -> Option<String> {
+    use std::sync::mpsc::sync_channel;
+    use webview2_com::ExecuteScriptCompletedHandler;
+    use windows_core::PCWSTR;
+
+    let (tx, rx) = sync_channel::<Option<String>>(1);
+    let script = js.to_string();
+    let ok = win
+        .with_webview(move |webview| {
+            let Ok(core) = (unsafe { webview.controller().CoreWebView2() }) else {
+                let _ = tx.send(None);
+                return;
+            };
+            let wide: Vec<u16> = script.encode_utf16().chain(std::iter::once(0)).collect();
+            let tx_inner = tx.clone();
+            let handler = ExecuteScriptCompletedHandler::create(Box::new(
+                move |hr, result_json: String| {
+                    if hr.is_err() {
+                        let _ = tx_inner.send(None);
+                        return Ok(());
+                    }
+                    let parsed = serde_json::from_str::<String>(&result_json).ok().or_else(|| {
+                        let t = result_json.trim();
+                        if t.is_empty() || t == "null" {
+                            None
+                        } else {
+                            Some(t.to_string())
+                        }
+                    });
+                    let _ = tx_inner.send(parsed);
+                    Ok(())
+                },
+            ));
+            let res = unsafe { core.ExecuteScript(PCWSTR(wide.as_ptr()), &handler) };
+            if res.is_err() {
+                let _ = tx.send(None);
+            }
+        })
+        .is_ok();
+    if !ok {
+        return None;
+    }
+    rx.recv_timeout(timeout).ok().flatten()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub(crate) fn eval_webview_js_string(
     _win: &tauri::WebviewWindow,
     _js: &str,
@@ -606,7 +656,7 @@ fn build_recorder_init_script(token: &str) -> String {
 
   function shouldRecordUrl(u) {{
     if (!u || typeof u !== 'string') return false;
-    if (u.startsWith('asumirec:') || u.startsWith('asumicmd:') || u.startsWith('data:') || u.startsWith('blob:')) return false;
+    if (u.startsWith('asumirec:') || u.startsWith('asumicmd:') || u.includes('asumirec.localhost') || u.startsWith('data:') || u.startsWith('blob:')) return false;
     if (STATIC_RE.test(u)) return false;
     return true;
   }}
@@ -1484,7 +1534,14 @@ fn synthesize_internal(app: &AppHandle, goal_override: Option<String>) -> Value 
         pull_browser_dom_snapshot(app, &win);
     }
 
-    // 2. Snapshot recorder state
+    // 2. Snapshot recorder state (query WebView URL before locking to avoid
+    // holding RECORDER_STATE across a synchronous main-thread dispatch).
+    let live_win_url = app
+        .get_webview_window(LABEL)
+        .and_then(|win| win.url().ok())
+        .map(|u| u.to_string())
+        .filter(|s| s.starts_with("http://") || s.starts_with("https://"));
+
     let (session_id, goal, current_url, page_title, detected_cas_url, navigations, mut api_calls, dom) = {
         let Ok(mut guard) = RECORDER_STATE.lock() else {
             return json!({ "ok": false, "error": "录制状态不可用" });
@@ -1496,14 +1553,8 @@ fn synthesize_internal(app: &AppHandle, goal_override: Option<String>) -> Value 
             st.goal = g.to_string();
         }
         st.synthesizing = true;
-        // Also refresh current_url from window directly if available
-        if let Some(win) = app.get_webview_window(LABEL) {
-            if let Ok(u) = win.url() {
-                let s = u.to_string();
-                if s.starts_with("http://") || s.starts_with("https://") {
-                    st.current_url = s;
-                }
-            }
+        if let Some(s) = live_win_url {
+            st.current_url = s;
         }
         (
             st.session_id.clone(),

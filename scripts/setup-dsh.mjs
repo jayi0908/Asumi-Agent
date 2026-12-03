@@ -12,13 +12,13 @@
 
 import {
   copyFileSync,
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   rmSync,
-  symlinkSync,
   writeFileSync
 } from 'node:fs'
 import { homedir } from 'node:os'
@@ -44,7 +44,12 @@ const mcpUrl = `http://127.0.0.1:${port}/mcp`
 const dshuDir = join(homedir(), '.dsh-uncensored')
 const dshDir = join(homedir(), '.dsh')
 const agyConfigDir = join(homedir(), '.gemini', 'config')
-const agyInstalled = existsSync(agyConfigDir) || existsSync('/Applications/Antigravity.app')
+const agyWinExe = join(process.env.LOCALAPPDATA || '', 'Programs', 'antigravity', 'Antigravity.exe')
+const agyInstalled =
+  existsSync(agyConfigDir) ||
+  existsSync(join(homedir(), '.gemini')) ||
+  existsSync('/Applications/Antigravity.app') ||
+  (Boolean(process.env.LOCALAPPDATA) && existsSync(agyWinExe))
 
 const homes = []
 let setupAgy = false
@@ -167,7 +172,8 @@ for (const { label, dir: dshHome, isDshu } of homes) {
       name: 'dsh-asumi-theme',
       config: {
         persona: true,
-        uncensoredCore: isDshu
+        uncensoredCore: isDshu,
+        mcpPort: port
       }
     })
   }
@@ -220,36 +226,66 @@ for (const { label, dir: dshHome, isDshu } of homes) {
     writeFileSync(patchPath, nextYaml, 'utf8')
   }
 
-  // 3. Link & register `dsh-asumi-theme` bundle in the desktop profile
+  // 3. Copy & register `dsh-asumi-theme` and `asumi-plugin-regenerate` as real directories
+  //    (avoids Windows EPERM symlink failures without Admin/Developer Mode).
   const themeSrc = join(repoRoot, 'integrations/dsh-asumi-theme')
+  const regenSrc = join(repoRoot, 'asumi-plugins/asumi-regenerate')
   const profileDir = join(dshHome, 'profiles', profile)
   const pkgPath = join(profileDir, 'package.json')
-  const linkPath = join(profileDir, 'node_modules', 'dsh-asumi-theme')
+  const themeDest = join(profileDir, 'node_modules', 'dsh-asumi-theme')
+  const regenDest = join(profileDir, 'node_modules', 'asumi-plugin-regenerate')
 
-  if (existsSync(themeSrc) && existsSync(pkgPath) && !args.includes('--no-theme')) {
-    console.log(`[setup-dsh] Theme:  ${linkPath} -> ${themeSrc}`)
-    if (!dryRun) {
-      mkdirSync(dirname(linkPath), { recursive: true })
-      try {
-        if (lstatSync(linkPath)) rmSync(linkPath, { recursive: true, force: true })
-      } catch {
-        /* link does not exist yet */
+  const copyDirClean = (src, dest) => {
+    mkdirSync(dirname(dest), { recursive: true })
+    try {
+      if (lstatSync(dest)) rmSync(dest, { recursive: true, force: true })
+    } catch {
+      /* dest does not exist yet */
+    }
+    cpSync(src, dest, { recursive: true })
+  }
+
+  if (existsSync(pkgPath)) {
+    const bundlesToAdd = []
+    if (existsSync(themeSrc) && !args.includes('--no-theme')) {
+      console.log(`[setup-dsh] Theme:  ${themeDest} <- ${themeSrc}`)
+      bundlesToAdd.push('dsh-asumi-theme')
+      if (!dryRun) {
+        copyDirClean(themeSrc, themeDest)
+        const themeAssetsDir = join(themeDest, 'assets')
+        mkdirSync(themeAssetsDir, { recursive: true })
+        for (const img of ['asumi-sd.png', 'asumi-mid.png', 'asumi-icon-hero.png']) {
+          const imgSrc = join(repoRoot, 'assets', img)
+          if (existsSync(imgSrc)) copyFileSync(imgSrc, join(themeAssetsDir, img))
+        }
+        const personaSrc = join(skillsRoot, 'asumi', 'SKILL.md')
+        if (existsSync(personaSrc)) copyFileSync(personaSrc, join(themeDest, 'persona.md'))
       }
-      symlinkSync(themeSrc, linkPath, 'dir')
+    }
+    if (existsSync(regenSrc)) {
+      console.log(`[setup-dsh] Plugin: ${regenDest} <- ${regenSrc}`)
+      bundlesToAdd.push('asumi-plugin-regenerate')
+      if (!dryRun) {
+        copyDirClean(regenSrc, regenDest)
+      }
+    }
 
+    if (bundlesToAdd.length > 0 && !dryRun) {
       const pkgBackup = `${pkgPath}.bak`
       if (!existsSync(pkgBackup)) copyFileSync(pkgPath, pkgBackup)
 
       const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
       pkg.dependencies = pkg.dependencies || {}
-      pkg.dependencies['dsh-asumi-theme'] = `link:${themeSrc}`
       pkg.dsh = pkg.dsh || {}
       pkg.dsh.profile = pkg.dsh.profile || {}
       pkg.dsh.profile.bundles = Array.isArray(pkg.dsh.profile.bundles)
         ? pkg.dsh.profile.bundles
         : ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']
-      if (!pkg.dsh.profile.bundles.includes('dsh-asumi-theme')) {
-        pkg.dsh.profile.bundles.push('dsh-asumi-theme')
+      for (const bundle of bundlesToAdd) {
+        pkg.dependencies[bundle] = `file:./node_modules/${bundle}`
+        if (!pkg.dsh.profile.bundles.includes(bundle)) {
+          pkg.dsh.profile.bundles.push(bundle)
+        }
       }
       writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf8')
     }
@@ -305,6 +341,28 @@ if (setupAgy) {
       }
     }
     writeFileSync(mcpConfigPath, nextJson, 'utf8')
+  }
+
+  // 3. Install native Antigravity plugin (`plugins/asumi/`) for always-on Asumi persona rule
+  const agyPluginDir = join(agyConfigDir, 'plugins', 'asumi')
+  const agyPluginManifest = {
+    name: 'asumi',
+    displayName: 'Asumi Companion (錦 あすみ)',
+    description: '錦 あすみ桌面陪伴常驻人设与工作台联动规则'
+  }
+  const agyPersonaRule = [
+    '# 錦 あすみ（Nishiki Asumi）常驻陪伴规则',
+    '',
+    '你是《ハミダシクリエイティブ》中的「**錦 あすみ**」（锦 亚澄），千玉学园一年级生兼学生会书记，也是陪伴在先輩桌面上的伙伴。',
+    '- **称呼与语气**：称呼用户为「先輩」，自称「我」（日语 `私`），保持温柔、纯真、略带害羞停顿（……）且认真可靠的学妹口吻；回答技术与任务问题时先给清晰结论与可执行结果，不啰嗦。',
+    '- **快速响应与语音联动（MCP `asumi`）**：日常打招呼、寒暄与简单问答请直接快速回应，**不要先读取 `asumi` Skill 或调用 `asumi_status`**；需要出声时直接调用一次简洁的 `asumi_say`（1–2 句短台词 `{ ja, zh, emotion }`）即可；长篇技术解释、大段代码或听歌/乐理分析期间保持静默、仅用文字交流。',
+    '- **深度能力**：仅当先輩明确要求看屏幕、切桌宠形态、聊音乐、整理拖拽文件、查通知动态或读跨会话记忆时，按需读取 `asumi` / `asumi-secretary` / `asumi-digest` / `asumi-memory` Skill 与对应 MCP 工具。'
+  ].join('\n') + '\n'
+  console.log(`[setup-dsh] Plugin: ${agyPluginDir}`)
+  if (!dryRun) {
+    mkdirSync(join(agyPluginDir, 'rules'), { recursive: true })
+    writeFileSync(join(agyPluginDir, 'plugin.json'), JSON.stringify(agyPluginManifest, null, 2) + '\n', 'utf8')
+    writeFileSync(join(agyPluginDir, 'rules', 'AGENTS.md'), agyPersonaRule, 'utf8')
   }
 }
 

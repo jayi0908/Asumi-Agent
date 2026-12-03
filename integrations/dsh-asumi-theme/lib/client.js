@@ -61,47 +61,58 @@ window.__ModuleLoader__.load({
 
     const ASUMI_TOKENS = {
       '--dsw-alias-bg-base': {
-        light: 'rgba(246, 249, 255, 0.54)',
-        dark: 'rgba(11, 15, 28, 0.48)'
+        light: 'rgba(244, 248, 255, 0.92)',
+        dark: 'rgba(13, 19, 36, 0.92)'
       },
       '--dsw-alias-bg-layer-1': {
-        light: 'rgba(255, 255, 255, 0.74)',
-        dark: 'rgba(17, 23, 42, 0.66)'
+        light: 'rgba(248, 251, 255, 0.93)',
+        dark: 'rgba(17, 24, 46, 0.92)'
       },
       '--dsw-alias-bg-layer-2': {
-        light: 'rgba(242, 246, 254, 0.82)',
-        dark: 'rgba(24, 32, 58, 0.78)'
+        light: 'rgba(245, 249, 255, 0.94)',
+        dark: 'rgba(19, 27, 52, 0.94)'
       },
       '--dsw-alias-bg-layer-3': {
-        light: 'rgba(232, 239, 252, 0.88)',
-        dark: 'rgba(32, 42, 74, 0.86)'
+        light: 'rgba(236, 242, 254, 0.95)',
+        dark: 'rgba(26, 36, 66, 0.95)'
+      },
+      '--dsw-alias-bg-mask-1': {
+        light: 'rgba(18, 26, 48, 0.36)',
+        dark: 'rgba(6, 9, 20, 0.56)'
+      },
+      '--dsw-mask-blur': {
+        light: 'blur(10px)',
+        dark: 'blur(12px)'
       },
       '--dsw-alias-bg-overlay': { light: '#ffffff', dark: '#1c2442' },
       '--dsw-alias-bg-module-platform': {
-        light: 'rgba(238, 243, 252, 0.78)',
-        dark: 'rgba(20, 28, 52, 0.72)'
+        light: 'rgba(238, 243, 252, 0.86)',
+        dark: 'rgba(22, 31, 58, 0.86)'
       },
       '--dsw-alias-bg-multi-select': { light: '#eef3fc', dark: '#18203a' },
       '--dsw-alias-bg-document-preview': {
-        light: 'rgba(237, 242, 251, 0.88)',
-        dark: 'rgba(15, 20, 40, 0.88)'
+        light: 'rgba(237, 242, 251, 0.93)',
+        dark: 'rgba(15, 20, 40, 0.93)'
       },
       '--dsw-alias-bg-skeleton': {
         light: 'rgba(74, 92, 196, 0.08)',
         dark: 'rgba(138, 180, 248, 0.10)'
       },
       '--dsw-specific-sidebar-fill': {
-        light: 'rgba(230, 239, 254, 0.58)',
-        dark: 'rgba(10, 14, 26, 0.56)'
+        light: 'rgba(232, 240, 254, 0.64)',
+        dark: 'rgba(11, 17, 32, 0.58)'
       },
       '--dsw-specific-selector': { light: '#ebf1fc', dark: '#212b4c' },
       '--dsw-specific-input-major': {
-        light: 'rgba(255, 255, 255, 0.86)',
-        dark: 'rgba(23, 31, 58, 0.82)'
+        light: 'rgba(255, 255, 255, 0.72)',
+        dark: 'rgba(13, 21, 40, 0.62)'
       },
       '--dsw-specific-login-input': { light: '#ffffff', dark: '#151c33' },
       '--dsw-specific-tip': { light: '#ebf1fc', dark: '#212b4c' },
-      '--dsw-specific-bubble': { light: '#e8effc', dark: '#232d50' },
+      '--dsw-specific-bubble': {
+        light: 'rgba(228, 238, 255, 0.80)',
+        dark: 'rgba(30, 44, 78, 0.72)'
+      },
       '--dsw-specific-bubble-highlight': { light: '#dce7fb', dark: '#2d3963' },
       '--dsw-specific-sidebar-nav-item-hover': {
         light: 'rgba(92, 118, 214, 0.10)',
@@ -116,12 +127,16 @@ window.__ModuleLoader__.load({
         dark: '#182442'
       },
       '--dsw-menu-surface-fill': {
-        light: 'rgba(250, 252, 255, 0.88)',
-        dark: 'rgba(21, 28, 54, 0.88)'
+        light: 'rgba(250, 252, 255, 0.94)',
+        dark: 'rgba(18, 25, 48, 0.94)'
+      },
+      '--dsw-specific-menu': {
+        light: 'rgba(250, 252, 255, 0.94)',
+        dark: 'rgba(18, 25, 48, 0.94)'
       },
       '--dsw-menu-backdrop-filter': {
-        light: 'blur(16px) saturate(135%)',
-        dark: 'blur(16px) saturate(135%)'
+        light: 'blur(22px) saturate(150%)',
+        dark: 'blur(22px) saturate(150%)'
       },
       '--dsw-alias-border-l1': {
         light: 'rgba(66, 88, 168, 0.11)',
@@ -214,6 +229,7 @@ window.__ModuleLoader__.load({
   --asumi-ice: #8ab4f8;
   --asumi-glass: rgba(255, 255, 255, 0.82);
   --asumi-glass-border: rgba(74, 92, 196, 0.20);
+  --asumi-center-scrim: rgba(248, 251, 255, 0.20);
   --asumi-text: #182038;
   --asumi-muted: #5a688c;
 }
@@ -225,6 +241,7 @@ html[data-theme="dark"] {
   --asumi-ice: #b8d4f8;
   --asumi-glass: rgba(18, 25, 48, 0.84);
   --asumi-glass-border: rgba(156, 192, 255, 0.22);
+  --asumi-center-scrim: rgba(10, 15, 28, 0.16);
   --asumi-text: #edf3ff;
   --asumi-muted: #9eb0d6;
 }
@@ -309,13 +326,117 @@ html[data-theme="dark"] .asumi-theme-backdrop {
 .asumi-theme-bg-veil {
   position: absolute;
   inset: 0;
-  background: radial-gradient(ellipse 95% 85% at 55% 40%, transparent 10%, rgba(244, 248, 255, 0.32) 100%);
+  background: radial-gradient(ellipse 95% 85% at 55% 40%, transparent 14%, rgba(244, 248, 255, 0.20) 100%);
   pointer-events: none;
 }
 
 body[data-ds-dark-theme] .asumi-theme-bg-veil,
 html[data-theme="dark"] .asumi-theme-bg-veil {
-  background: radial-gradient(ellipse 95% 85% at 55% 40%, rgba(8, 12, 24, 0.10) 0%, rgba(8, 12, 24, 0.44) 100%);
+  background: radial-gradient(ellipse 95% 85% at 55% 40%, rgba(8, 12, 24, 0.03) 0%, rgba(8, 12, 24, 0.24) 100%);
+}
+
+/* ── Lighter Center Pane & Container-Safe Glass (DSH + DSHU) ─────────────
+   IMPORTANT: Never apply \`backdrop-filter\`, \`filter\`, \`transform\`, or \`contain\`
+   directly onto DSH/DSHU layout containers (\`_sidebarCol\`, \`_panel\`, \`[role="dialog"]\`,
+   \`[data-composer-card]\`, \`[data-composer-dock]\`), because Chromium turns them into
+   containing blocks for \`position: fixed\` descendants (clipping Windows's fixed
+   sidebar toggle button or fixed popovers). Always attach blur to childless \`::before\`. */
+[class*="_frame"] {
+  background: transparent !important;
+}
+
+[class*="_centerCol"] {
+  background: var(--asumi-center-scrim) !important;
+}
+
+[class*="_mainPanel"],
+[class*="_root"]:has(> [data-conversation-content]),
+[data-conversation-content],
+[data-conversation-scroll] {
+  background: transparent !important;
+}
+
+/* Floating code previews / undocked panels: crisp frost border (0.92–0.94 fill via tokens) */
+[class*="_preview"],
+[class*="_float"] {
+  border: 1px solid var(--asumi-glass-border) !important;
+}
+
+/* Composer seat stays completely transparent; ONLY the bottom token stats line gets a
+   theme-matched blurred capsule mask via a childless ::before pseudo-element. */
+[data-content-phase="active"] [data-composer-seat],
+[data-phase="active"] [data-composer-seat] {
+  background: transparent !important;
+}
+
+[data-composer-seat] [data-composer-dock]:not(:empty) {
+  position: relative;
+  isolation: isolate;
+  z-index: 1;
+  padding: 3px 14px !important;
+  margin-top: 2px;
+}
+
+[data-composer-seat] [data-composer-dock]:not(:empty)::before {
+  content: "";
+  position: absolute;
+  inset: 1px 0 -1px 0;
+  z-index: -1;
+  border-radius: 999px;
+  pointer-events: none;
+  background: var(--dsw-specific-input-major);
+  border: 1px solid rgba(74, 92, 196, 0.16);
+  backdrop-filter: blur(14px) saturate(135%);
+  -webkit-backdrop-filter: blur(14px) saturate(135%);
+}
+
+body[data-ds-dark-theme] [data-composer-seat] [data-composer-dock]:not(:empty)::before,
+html[data-theme="dark"] [data-composer-seat] [data-composer-dock]:not(:empty)::before {
+  border-color: rgba(138, 180, 248, 0.20);
+}
+
+[data-composer-card] {
+  isolation: isolate;
+  border: 1px solid rgba(74, 92, 196, 0.24) !important;
+  box-shadow: 0 10px 28px rgba(15, 23, 52, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.28) !important;
+}
+
+[data-composer-card]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  backdrop-filter: blur(14px) saturate(135%);
+  -webkit-backdrop-filter: blur(14px) saturate(135%);
+}
+
+body[data-ds-dark-theme] [data-composer-card],
+html[data-theme="dark"] [data-composer-card] {
+  border: 1px solid rgba(138, 180, 248, 0.34) !important;
+  box-shadow: 0 10px 32px rgba(6, 10, 24, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.06) !important;
+}
+
+/* ── Center Hero Headline SD Sticker (replaces default DeepSeek whale icon) ─ */
+[class*="_fishHitbox"] > *,
+[class*="_fishHitbox"] svg {
+  display: none !important;
+}
+
+[class*="_fishHitbox"]::before {
+  content: "";
+  display: block;
+  width: 84px;
+  height: 84px;
+  background: url("/dsh-asumi/assets/asumi-icon-hero.png") center / contain no-repeat;
+  filter: drop-shadow(0 8px 18px rgba(8, 14, 32, 0.40));
+  image-rendering: -webkit-optimize-contrast;
+  transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+[class*="_fishHitbox"]:hover::before {
+  transform: translateY(-4px) rotate(-4deg) scale(1.06);
 }
 
 .asumi-theme-backdrop[data-portrait="off"] .asumi-theme-bg-wrap {
@@ -349,8 +470,8 @@ html[data-theme="dark"] .asumi-theme-bg-veil {
 /* ── Top-Right Companion Control Pill (clear of bottom-right desktop pet) ── */
 .asumi-companion-pill {
   position: fixed;
-  top: 10px;
-  right: 16px;
+  top: var(--asumi-pill-top, 10px);
+  right: var(--asumi-pill-right, 16px);
   z-index: 9500;
   -webkit-app-region: no-drag;
   display: inline-flex;
@@ -367,7 +488,7 @@ html[data-theme="dark"] .asumi-theme-bg-veil {
   font-weight: 500;
   cursor: pointer;
   box-shadow: 0 4px 16px rgba(10, 16, 36, 0.18);
-  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, right 0.16s ease, top 0.16s ease;
   user-select: none;
 }
 
@@ -392,8 +513,8 @@ html[data-theme="dark"] .asumi-theme-bg-veil {
 
 .asumi-companion-panel {
   position: fixed;
-  top: 46px;
-  right: 16px;
+  top: var(--asumi-panel-top, 46px);
+  right: var(--asumi-pill-right, 16px);
   z-index: 9501;
   -webkit-app-region: no-drag;
   width: 272px;
@@ -806,12 +927,15 @@ html[data-theme="dark"] .asumi-theme-bg-veil {
         root.style.opacity = '1'
         root.dataset.aurora = prefs.aurora ? 'on' : 'off'
         root.dataset.portrait = prefs.portrait && bgState.enabled ? 'on' : 'off'
+        const rawOp = typeof bgState.opacity === 'number' ? bgState.opacity : 0.48
+        const liftedOp = Math.min(0.88, rawOp * 1.38)
         const scaledOpacity = Math.max(
           0.08,
-          Math.min(0.95, (bgState.opacity || 0.36) * (prefs.intensity / 0.78))
+          Math.min(0.95, liftedOp * (prefs.intensity / 0.78))
         )
         bgWrap.style.opacity = String(scaledOpacity)
-        bgWrap.style.filter = bgState.blur > 0 ? `blur(${bgState.blur}px)` : 'none'
+        const effBlur = (bgState.blur || 0) * 0.35
+        bgWrap.style.filter = effBlur > 0.15 ? `blur(${effBlur.toFixed(2)}px)` : 'none'
         canvas.style.display = prefs.snow ? 'block' : 'none'
       }
 
@@ -822,7 +946,9 @@ html[data-theme="dark"] .asumi-theme-bg-veil {
           lastTime = now
           return
         }
-        const dt = lastTime ? Math.min(0.05, (now - lastTime) / 1000) : 0.016
+        // Cap snowfall to ~30fps to halve background GPU usage.
+        if (lastTime && now - lastTime < 32) return
+        const dt = lastTime ? Math.min(0.06, (now - lastTime) / 1000) : 0.033
         lastTime = now
 
         ctx2d.clearRect(0, 0, width, height)
@@ -948,6 +1074,79 @@ html[data-theme="dark"] .asumi-theme-bg-veil {
 
       widget.append(avatarWrap, bubble)
       document.body.append(pill, panel, widget)
+
+      // Keep the companion pill cleanly clear of all native buttons on BOTH platforms:
+      // - Windows/Linux: sit in the empty top titlebar strip left of minimize/maximize/close.
+      // - macOS: dynamically sit left of ConversationHeader's top-right utilities/corner
+      //   buttons (旁问 / 更多操作 / 打开侧边栏) and never overlap an open right sidebar.
+      const isMacPlatform = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '')
+      function syncTitlebarOverlayInset() {
+        const rootStyle = document.documentElement.style
+        const hasWinTitlebar = document.documentElement.hasAttribute('data-windows-titlebar')
+        const wco = navigator.windowControlsOverlay
+
+        if (hasWinTitlebar || !isMacPlatform) {
+          if (wco && wco.visible && typeof wco.getTitlebarAreaRect === 'function') {
+            const rect = wco.getTitlebarAreaRect()
+            const rightReserved = Math.max(0, window.innerWidth - (rect.x + rect.width))
+            const pillRight = Math.max(150, Math.round(rightReserved + 12))
+            const pillTop = Math.max(6, Math.round((rect.height - 25) / 2))
+            const panelTop = Math.max(42, Math.round(rect.height + 6))
+            rootStyle.setProperty('--asumi-pill-right', `${pillRight}px`)
+            rootStyle.setProperty('--asumi-pill-top', `${pillTop}px`)
+            rootStyle.setProperty('--asumi-panel-top', `${panelTop}px`)
+            return
+          }
+          rootStyle.setProperty('--asumi-pill-right', '152px')
+          rootStyle.setProperty('--asumi-pill-top', '8px')
+          rootStyle.setProperty('--asumi-panel-top', '44px')
+          return
+        }
+
+        // macOS: measure top-right header controls & rightbar so zero native buttons are covered.
+        let minBlockedLeft = window.innerWidth - 16
+        let pillTop = 10
+
+        const rightbar = document.querySelector('[data-rightbar-col]')
+        if (rightbar) {
+          const rbRect = rightbar.getBoundingClientRect()
+          if (rbRect.width > 8 && rbRect.left > 240) {
+            minBlockedLeft = Math.min(minBlockedLeft, rbRect.left - 12)
+          }
+        }
+
+        const headerRoot =
+          document.querySelector('[class*="_centerCol"] header') || document.querySelector('header')
+        if (headerRoot) {
+          const controls = headerRoot.querySelectorAll(
+            '[class*="_headerUtilities"], [class*="_headerCorner"]'
+          )
+          for (const el of controls) {
+            const r = el.getBoundingClientRect()
+            if (r.width > 2 && r.height > 2 && r.top >= 0 && r.top < 64) {
+              minBlockedLeft = Math.min(minBlockedLeft, r.left - 10)
+              pillTop = Math.max(8, Math.min(20, Math.round(r.top + r.height / 2 - 13)))
+            }
+          }
+        }
+
+        const pillRight = Math.max(16, Math.round(window.innerWidth - minBlockedLeft))
+        rootStyle.setProperty('--asumi-pill-right', `${pillRight}px`)
+        rootStyle.setProperty('--asumi-pill-top', `${pillTop}px`)
+        rootStyle.setProperty('--asumi-panel-top', `${pillTop + 36}px`)
+      }
+      syncTitlebarOverlayInset()
+      window.addEventListener('resize', syncTitlebarOverlayInset)
+      const wcoObj = navigator.windowControlsOverlay
+      if (wcoObj && typeof wcoObj.addEventListener === 'function') {
+        wcoObj.addEventListener('geometrychange', syncTitlebarOverlayInset)
+      }
+      let layoutResizeObs = null
+      if (typeof ResizeObserver === 'function') {
+        layoutResizeObs = new ResizeObserver(() => syncTitlebarOverlayInset())
+        const centerCol = document.querySelector('[class*="_centerCol"]')
+        layoutResizeObs.observe(centerCol || document.body)
+      }
 
       const labelEl = pill.querySelector('.asumi-pill-label')
       const statusEl = panel.querySelector('[data-asumi-status]')
@@ -1090,6 +1289,7 @@ html[data-theme="dark"] .asumi-theme-bg-veil {
       let moodTimer = null
       const checkBusy = () => {
         moodTimer = null
+        syncTitlebarOverlayInset()
         const stopBtn = document.querySelector(
           'button[aria-label*="Stop"], button[aria-label*="停止"], button[title*="停止"], button[title*="Stop"]'
         )
@@ -1117,6 +1317,11 @@ html[data-theme="dark"] .asumi-theme-bg-veil {
         window.clearInterval(pollId)
         if (moodTimer !== null) window.clearTimeout(moodTimer)
         observer.disconnect()
+        if (layoutResizeObs) layoutResizeObs.disconnect()
+        window.removeEventListener('resize', syncTitlebarOverlayInset)
+        if (wcoObj && typeof wcoObj.removeEventListener === 'function') {
+          wcoObj.removeEventListener('geometrychange', syncTitlebarOverlayInset)
+        }
         document.removeEventListener('pointerdown', onDocClick, true)
         pill.remove()
         panel.remove()

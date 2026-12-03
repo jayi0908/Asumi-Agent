@@ -12,9 +12,8 @@
 //! animation, so a peek is a CSS transform rather than a window being moved
 //! frame by frame.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicU8, Ordering};
+use std::sync::{mpsc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tauri::image::Image;
@@ -124,6 +123,65 @@ static GHOST_VISIBLE_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
 #[cfg(target_os = "macos")]
 static MONITOR_INSTALLED: AtomicBool = AtomicBool::new(false);
 
+/// Cached physical top-left origin & scale factor (`scale * 1000`) of the pet
+/// window so `hit_test_loop` never queries Win32/Cocoa window rects 50x/sec.
+static CACHED_WIN_X: AtomicI32 = AtomicI32::new(0);
+static CACHED_WIN_Y: AtomicI32 = AtomicI32::new(0);
+static CACHED_WIN_SCALE_MILLE: AtomicI32 = AtomicI32::new(1000);
+static CACHED_WIN_VALID: AtomicBool = AtomicBool::new(false);
+
+/// True while a fullscreen app/game is frontmost and pet enters 0-FPS low-power mode.
+static LOW_POWER: AtomicBool = AtomicBool::new(false);
+
+/// Cached SD silhouette alpha mask (decoded at most once per process lifetime).
+static SD_MASK_CACHE: OnceLock<Option<Vec<bool>>> = OnceLock::new();
+
+/// Last `(pack, body_id)` decoded for `pet_set_sprite_mask` so expression/resize
+/// updates on the same body never re-read or re-decode the body PNG.
+static LAST_SPRITE_MASK_KEY: Mutex<(String, String)> = Mutex::new((String::new(), String::new()));
+
+/// Refresh cached physical window coordinates & scale factor after move/resize.
+pub fn refresh_cached_geometry(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(LABEL) {
+        if let (Ok(pos), Ok(scale)) = (window.outer_position(), window.scale_factor()) {
+            CACHED_WIN_X.store(pos.x, Ordering::Relaxed);
+            CACHED_WIN_Y.store(pos.y, Ordering::Relaxed);
+            CACHED_WIN_SCALE_MILLE.store((scale * 1000.0).round() as i32, Ordering::Relaxed);
+            CACHED_WIN_VALID.store(true, Ordering::Release);
+        }
+    }
+}
+
+fn cached_pet_geometry(window: &tauri::WebviewWindow) -> Option<(f64, f64, f64)> {
+    if CACHED_WIN_VALID.load(Ordering::Acquire) {
+        let x = CACHED_WIN_X.load(Ordering::Relaxed) as f64;
+        let y = CACHED_WIN_Y.load(Ordering::Relaxed) as f64;
+        let scale = (CACHED_WIN_SCALE_MILLE.load(Ordering::Relaxed) as f64 / 1000.0).max(0.5);
+        return Some((x, y, scale));
+    }
+    let pos = window.outer_position().ok()?;
+    let scale = window.scale_factor().ok()?;
+    CACHED_WIN_X.store(pos.x, Ordering::Relaxed);
+    CACHED_WIN_Y.store(pos.y, Ordering::Relaxed);
+    CACHED_WIN_SCALE_MILLE.store((scale * 1000.0).round() as i32, Ordering::Relaxed);
+    CACHED_WIN_VALID.store(true, Ordering::Release);
+    Some((pos.x as f64, pos.y as f64, scale))
+}
+
+/// Toggle 0-FPS low-power mode on the pet webview (activated automatically
+/// while a fullscreen game/app is in the foreground).
+pub fn set_low_power(app: &AppHandle, active: bool) {
+    if LOW_POWER.swap(active, Ordering::SeqCst) == active {
+        return;
+    }
+    let js = if active {
+        "window.__asumiSetLowPower && window.__asumiSetLowPower(true)"
+    } else {
+        "window.__asumiSetLowPower && window.__asumiSetLowPower(false)"
+    };
+    eval(app, js);
+}
+
 /// Last hover state pushed to the pet page (`body.asumi-hover`), used so the
 /// corner resize grips appear ONLY while the cursor is actually over the pet
 /// window (never getting stuck on WebKit `:hover` when `click_through` toggles).
@@ -136,8 +194,19 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Last applied `ignore_cursor_events` state; reset when preference toggles.
-static LAST_IGNORE: Mutex<Option<bool>> = Mutex::new(None);
+const IGNORE_UNSET: u8 = 0;
+const IGNORE_FALSE: u8 = 1;
+const IGNORE_TRUE: u8 = 2;
+
+/// Last applied `ignore_cursor_events` state (`0 = unset, 1 = false, 2 = true`).
+/// Kept lock-free so `hit_test_loop` and main-thread `WindowEvent::Focused`
+/// can never deadlock each other.
+static LAST_IGNORE: AtomicU8 = AtomicU8::new(IGNORE_UNSET);
+
+fn claim_ignore_transition(state: &AtomicU8, ignore: bool) -> bool {
+    let next = if ignore { IGNORE_TRUE } else { IGNORE_FALSE };
+    state.swap(next, Ordering::SeqCst) != next
+}
 
 /// Pixel-accurate opaque hit-mask (`MASK_W * MASK_H`) for the active pet image.
 /// `true` cells belong to Asumi's visible silhouette; `false` cells are
@@ -216,10 +285,14 @@ pub fn ensure(app: &AppHandle) {
             apply_click_through(app, current.click_through);
             apply_position(app);
             apply_presence(app, &current.presence);
+            refresh_cached_geometry(app);
             // Sampler enforces pixel-accurate silhouette pass-through in normal
             // mode, 100% full click-through (including sprite area) when
             // click-through is enabled, and click-to-fade transparency on global
             // mouse-down events.
+            // On Windows we intentionally avoid `WH_MOUSE_LL` (which would cause
+            // kernel context-switches on every 1000Hz WM_MOUSEMOVE in 3D games)
+            // and use lock-free `GetAsyncKeyState` polling inside `hit_test_loop`.
             let (click_tx, click_rx) = mpsc::sync_channel::<()>(16);
             #[cfg(target_os = "macos")]
             install_macos_mouse_monitors(app, click_tx);
@@ -274,8 +347,13 @@ pub fn apply_position(app: &AppHandle) {
 }
 
 /// The sprite settings plus the layer catalog the page composites from.
+/// Omits the Settings-only `fa` thumbnail pack to keep `window.__ASUMI_INIT` compact.
 fn sprite_config() -> serde_json::Value {
     let current = settings::get();
+    let mut catalog = crate::sprite::catalog();
+    if let Some(packs) = catalog.get_mut("packs").and_then(|v| v.as_object_mut()) {
+        packs.remove("fa");
+    }
     serde_json::json!({
         "form": current.pet_form,
         "pack": current.sprite_pack,
@@ -284,7 +362,7 @@ fn sprite_config() -> serde_json::Value {
         "bodies": current.sprite_bodies,
         "outfitSchedule": current.outfit_schedule,
         "musicHeadphones": current.music_headphones,
-        "catalog": crate::sprite::catalog(),
+        "catalog": catalog,
     })
 }
 
@@ -703,9 +781,7 @@ pub fn apply_click_through(app: &AppHandle, enabled: bool) {
     CLICK_THROUGH.store(enabled, Ordering::SeqCst);
     POINTER_ENGAGED.store(false, Ordering::SeqCst);
     set_click_evade(app, false);
-    if let Ok(mut guard) = LAST_IGNORE.lock() {
-        *guard = None;
-    }
+    LAST_IGNORE.store(IGNORE_UNSET, Ordering::SeqCst);
     if enabled {
         CLICK_THROUGH_ENABLED_AT_MS.store(now_ms(), Ordering::SeqCst);
         LAST_HOVER.store(false, Ordering::SeqCst);
@@ -723,9 +799,7 @@ pub fn apply_click_through(app: &AppHandle, enabled: bool) {
 /// Re-assert click-through state after macOS focus or window-level changes so
 /// AppKit never leaves the transparent pet window swallowing clicks.
 pub fn resync_click_through(app: &AppHandle) {
-    if let Ok(mut guard) = LAST_IGNORE.lock() {
-        *guard = None;
-    }
+    LAST_IGNORE.store(IGNORE_UNSET, Ordering::SeqCst);
     let ignore = if CLICK_THROUGH.load(Ordering::SeqCst) {
         true
     } else {
@@ -737,27 +811,7 @@ pub fn resync_click_through(app: &AppHandle) {
 }
 
 #[cfg(target_os = "macos")]
-fn macos_ns_window_ignores_mouse(window: &tauri::WebviewWindow) -> Option<bool> {
-    use objc2::msg_send;
-    use objc2::runtime::AnyObject;
-    use std::ffi::c_void;
-
-    let ptr = window.ns_window().ok()?;
-    let ns_win = ptr as *mut c_void as *mut AnyObject;
-    if ns_win.is_null() {
-        return None;
-    }
-    let actual: bool = unsafe { msg_send![ns_win, ignoresMouseEvents] };
-    Some(actual)
-}
-
-#[cfg(not(target_os = "macos"))]
-fn macos_ns_window_ignores_mouse(_window: &tauri::WebviewWindow) -> Option<bool> {
-    None
-}
-
-#[cfg(target_os = "macos")]
-fn macos_pressed_mouse_buttons() -> usize {
+fn os_pressed_mouse_buttons() -> usize {
     use objc2::msg_send;
     use objc2::runtime::AnyClass;
 
@@ -767,8 +821,29 @@ fn macos_pressed_mouse_buttons() -> usize {
     unsafe { msg_send![cls, pressedMouseButtons] }
 }
 
-#[cfg(not(target_os = "macos"))]
-fn macos_pressed_mouse_buttons() -> usize {
+#[cfg(target_os = "windows")]
+fn os_pressed_mouse_buttons() -> usize {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
+    };
+
+    let mut mask = 0usize;
+    unsafe {
+        if (GetAsyncKeyState(VK_LBUTTON as i32) as u16 & 0x8000) != 0 {
+            mask |= 1;
+        }
+        if (GetAsyncKeyState(VK_RBUTTON as i32) as u16 & 0x8000) != 0 {
+            mask |= 2;
+        }
+        if (GetAsyncKeyState(VK_MBUTTON as i32) as u16 & 0x8000) != 0 {
+            mask |= 4;
+        }
+    }
+    mask
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn os_pressed_mouse_buttons() -> usize {
     0
 }
 
@@ -848,6 +923,28 @@ fn set_ignore_on_main(app: &AppHandle, ignore: bool) {
                     }
                 }
             }
+            #[cfg(target_os = "windows")]
+            {
+                use windows_sys::Win32::UI::WindowsAndMessaging::{
+                    GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_LAYERED,
+                    WS_EX_TRANSPARENT,
+                };
+
+                if let Ok(hwnd_wrap) = window.hwnd() {
+                    let hwnd = hwnd_wrap.0;
+                    unsafe {
+                        let ex = GetWindowLongPtrW(hwnd as _, GWL_EXSTYLE);
+                        let next = if ignore {
+                            ex | (WS_EX_LAYERED as isize) | (WS_EX_TRANSPARENT as isize)
+                        } else {
+                            ex & !(WS_EX_TRANSPARENT as isize)
+                        };
+                        if next != ex {
+                            SetWindowLongPtrW(hwnd as _, GWL_EXSTYLE, next);
+                        }
+                    }
+                }
+            }
         }
     });
 }
@@ -863,12 +960,26 @@ fn set_ignore_on_main(app: &AppHandle, ignore: bool) {
 fn hit_test_loop(app: AppHandle, click_rx: mpsc::Receiver<()>) {
     let mut prev_buttons: usize = 0;
     let mut last_click_ms: u64 = 0;
+    let mut next_interval = HIT_TEST_INTERVAL;
 
     loop {
-        let monitor_clicked = click_rx.recv_timeout(HIT_TEST_INTERVAL).is_ok();
+        let monitor_clicked = click_rx.recv_timeout(next_interval).is_ok();
         while click_rx.try_recv().is_ok() {}
 
-        let cur_buttons = macos_pressed_mouse_buttons();
+        let mode = presence();
+        if mode == "hidden" {
+            next_interval = Duration::from_millis(400);
+            continue;
+        }
+
+        let fullscreen = crate::companion::is_fullscreen_active();
+        let click_through = CLICK_THROUGH.load(Ordering::SeqCst);
+
+        let cur_buttons = if click_through {
+            os_pressed_mouse_buttons()
+        } else {
+            0
+        };
         let button_rising = prev_buttons == 0 && cur_buttons != 0;
         prev_buttons = cur_buttons;
 
@@ -880,29 +991,16 @@ fn hit_test_loop(app: AppHandle, click_rx: mpsc::Receiver<()>) {
         }
 
         let Some(window) = app.get_webview_window(LABEL) else {
+            next_interval = Duration::from_millis(300);
             continue;
         };
-        let click_through = CLICK_THROUGH.load(Ordering::SeqCst);
-        let ignore = if click_through {
-            true
+        let (ignore, near_window) = if click_through {
+            (true, false)
         } else {
-            !pointer_over_character(&app, &window)
+            let (over, near) = pointer_over_or_near_character(&app, &window);
+            (!over, near)
         };
-        let needs_sync = {
-            let Ok(mut guard) = LAST_IGNORE.lock() else {
-                continue;
-            };
-            let actual_mismatch = macos_ns_window_ignores_mouse(&window)
-                .map(|actual| actual != ignore)
-                .unwrap_or(false);
-            if *guard != Some(ignore) || actual_mismatch {
-                *guard = Some(ignore);
-                true
-            } else {
-                false
-            }
-        };
-        if needs_sync {
+        if claim_ignore_transition(&LAST_IGNORE, ignore) {
             set_ignore_on_main(&app, ignore);
         }
 
@@ -924,7 +1022,6 @@ fn hit_test_loop(app: AppHandle, click_rx: mpsc::Receiver<()>) {
             // Short grace period right after enabling click-through so clicking
             // the menu item itself does not immediately fade Asumi.
             if now.saturating_sub(CLICK_THROUGH_ENABLED_AT_MS.load(Ordering::SeqCst)) >= 180 {
-                let mode = presence();
                 let visually_shown = window.is_visible().unwrap_or(false)
                     && (mode == "always"
                         || (mode == "ghost"
@@ -938,6 +1035,22 @@ fn hit_test_loop(app: AppHandle, click_rx: mpsc::Receiver<()>) {
                 }
             }
         }
+
+        next_interval = if fullscreen {
+            if click_through {
+                Duration::from_millis(55)
+            } else if near_window {
+                Duration::from_millis(40)
+            } else {
+                Duration::from_millis(120)
+            }
+        } else if click_through {
+            Duration::from_millis(45)
+        } else if near_window {
+            Duration::from_millis(30)
+        } else {
+            Duration::from_millis(80)
+        };
     }
 }
 
@@ -1014,13 +1127,13 @@ fn point_hits_mask_or_rect(
 /// click-through mode to decide whether a global click landed on the sprite
 /// area (`立绘区域`) or outside it.
 fn cursor_hits_sprite(app: &AppHandle, window: &tauri::WebviewWindow) -> bool {
-    let (Ok(cursor), Ok(origin), Ok(scale)) =
-        (app.cursor_position(), window.outer_position(), window.scale_factor())
+    let (Ok(cursor), Some((ox, oy, scale))) =
+        (app.cursor_position(), cached_pet_geometry(window))
     else {
         return false;
     };
-    let x = (cursor.x - origin.x as f64) / scale;
-    let y = (cursor.y - origin.y as f64) / scale;
+    let x = (cursor.x - ox) / scale;
+    let y = (cursor.y - oy) / scale;
     let (win_w, win_h) = effective_size();
     let mask_guard = HIT_MASK.lock().ok();
     let mask = mask_guard.as_deref().and_then(|o| o.as_deref());
@@ -1028,26 +1141,25 @@ fn cursor_hits_sprite(app: &AppHandle, window: &tauri::WebviewWindow) -> bool {
     point_hits_mask_or_rect(x, y, win_w, win_h, mask, rect)
 }
 
-/// Whether the pointer is over an opaque pixel of the character (or actively
-/// resizing / traveling to a corner resize grip after engaging the character).
-/// Used only in normal interactive mode (`click_through == false`).
-fn pointer_over_character(app: &AppHandle, window: &tauri::WebviewWindow) -> bool {
+/// Returns `(over_character, near_window)` using cached window bounds.
+fn pointer_over_or_near_character(app: &AppHandle, window: &tauri::WebviewWindow) -> (bool, bool) {
     if RESIZING.load(Ordering::SeqCst) {
-        return true;
+        return (true, true);
     }
-    let (Ok(cursor), Ok(origin), Ok(scale)) =
-        (app.cursor_position(), window.outer_position(), window.scale_factor())
+    let (Ok(cursor), Some((ox, oy, scale))) =
+        (app.cursor_position(), cached_pet_geometry(window))
     else {
         POINTER_ENGAGED.store(false, Ordering::SeqCst);
-        return false;
+        return (false, false);
     };
-    let x = (cursor.x - origin.x as f64) / scale;
-    let y = (cursor.y - origin.y as f64) / scale;
+    let x = (cursor.x - ox) / scale;
+    let y = (cursor.y - oy) / scale;
 
     let (win_w, win_h) = effective_size();
+    let near = x >= -32.0 && y >= -32.0 && x < win_w + 32.0 && y < win_h + 32.0;
     if x < 0.0 || y < 0.0 || x >= win_w || y >= win_h {
         POINTER_ENGAGED.store(false, Ordering::SeqCst);
-        return false;
+        return (false, near);
     }
 
     let mask_guard = HIT_MASK.lock().ok();
@@ -1057,14 +1169,21 @@ fn pointer_over_character(app: &AppHandle, window: &tauri::WebviewWindow) -> boo
 
     if hit {
         POINTER_ENGAGED.store(true, Ordering::SeqCst);
-        return true;
+        return (true, true);
     }
     // Once engaged on Asumi, allow moving to the subtle corner resize grips
     // inside the window without losing hover (unless movement is locked).
     if POINTER_ENGAGED.load(Ordering::SeqCst) && !settings::get().no_move {
-        return true;
+        return (true, true);
     }
-    false
+    (false, true)
+}
+
+/// Whether the pointer is over an opaque pixel of the character (or actively
+/// resizing / traveling to a corner resize grip after engaging the character).
+/// Used only in normal interactive mode (`click_through == false`).
+fn pointer_over_character(app: &AppHandle, window: &tauri::WebviewWindow) -> bool {
+    pointer_over_or_near_character(app, window).0
 }
 
 /// Build an alpha mask for the bundled SD chibi sticker (matching CSS `.asumi`).
@@ -1164,10 +1283,22 @@ fn build_sprite_mask(pack: &str, body_id: &str) -> Option<Vec<bool>> {
 /// Activate the pixel-accurate alpha hit-mask for the SD sticker form.
 #[tauri::command]
 pub fn pet_set_sd_mask() {
-    std::thread::spawn(|| {
-        if let Some(mask) = build_sd_mask() {
+    if let Ok(mut key) = LAST_SPRITE_MASK_KEY.lock() {
+        key.0.clear();
+        key.1.clear();
+    }
+    if let Some(cached) = SD_MASK_CACHE.get() {
+        if let Some(mask) = cached {
             if let Ok(mut guard) = HIT_MASK.lock() {
-                *guard = Some(mask);
+                *guard = Some(mask.clone());
+            }
+        }
+        return;
+    }
+    std::thread::spawn(|| {
+        if let Some(mask) = SD_MASK_CACHE.get_or_init(build_sd_mask) {
+            if let Ok(mut guard) = HIT_MASK.lock() {
+                *guard = Some(mask.clone());
             }
         }
     });
@@ -1176,6 +1307,13 @@ pub fn pet_set_sd_mask() {
 /// Activate the pixel-accurate alpha hit-mask for the active tachie body PNG.
 #[tauri::command]
 pub fn pet_set_sprite_mask(pack: String, body_id: String) {
+    if let Ok(mut key) = LAST_SPRITE_MASK_KEY.lock() {
+        if key.0 == pack && key.1 == body_id {
+            return;
+        }
+        key.0 = pack.clone();
+        key.1 = body_id.clone();
+    }
     std::thread::spawn(move || {
         if let Some(mask) = build_sprite_mask(&pack, &body_id) {
             if let Ok(mut guard) = HIT_MASK.lock() {
@@ -1287,7 +1425,7 @@ pub fn pet_double_click(app: AppHandle) {
     if crate::tts::is_speaking() {
         crate::tts::stop(&app);
     } else {
-        crate::menu::open_dsh();
+        crate::menu::open_dsh(&app);
     }
 }
 
@@ -1458,5 +1596,21 @@ mod tests {
         // Completely outside window
         assert!(!point_hits_mask_or_rect(-5.0, 200.0, 360.0, 420.0, Some(&mask), None));
         assert!(!point_hits_mask_or_rect(400.0, 200.0, 360.0, 420.0, Some(&mask), None));
+    }
+
+    #[test]
+    fn ignore_transition_state_machine_is_lock_free_and_idempotent() {
+        let state = AtomicU8::new(IGNORE_UNSET);
+        // Initial transition from UNSET always triggers sync.
+        assert!(claim_ignore_transition(&state, false));
+        // Repeated identical state does not re-dispatch.
+        assert!(!claim_ignore_transition(&state, false));
+        // Toggling to true triggers sync once.
+        assert!(claim_ignore_transition(&state, true));
+        assert!(!claim_ignore_transition(&state, true));
+        // Resetting to UNSET (as resync_click_through does) forces next tick to re-sync.
+        state.store(IGNORE_UNSET, Ordering::SeqCst);
+        assert!(claim_ignore_transition(&state, true));
+        assert!(!claim_ignore_transition(&state, true));
     }
 }

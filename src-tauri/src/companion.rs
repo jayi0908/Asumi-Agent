@@ -39,10 +39,15 @@ static FOCUS: Mutex<Option<FocusSession>> = Mutex::new(None);
 static FOCUS_SEQ: AtomicU64 = AtomicU64::new(0);
 static FULLSCREEN_ACTIVE: AtomicBool = AtomicBool::new(false);
 
+/// Whether a fullscreen app or game is currently in the foreground.
+pub fn is_fullscreen_active() -> bool {
+    FULLSCREEN_ACTIVE.load(Ordering::Relaxed)
+}
+
 /// Whether Asumi is currently in Quiet Mode (manual toggle or frontmost fullscreen app).
 pub fn is_quiet() -> bool {
     let s = settings::get();
-    s.quiet_mode || (s.auto_quiet_fullscreen && FULLSCREEN_ACTIVE.load(Ordering::Relaxed))
+    s.quiet_mode || (s.auto_quiet_fullscreen && is_fullscreen_active())
 }
 
 /// Toggle manual quiet mode and persist it.
@@ -72,7 +77,51 @@ fn probe_frontmost_fullscreen() -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+fn probe_frontmost_fullscreen() -> bool {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetForegroundWindow, GetWindowRect,
+    };
+
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_null() {
+            return false;
+        }
+        let mut cls_buf = [0u16; 64];
+        let cls_len = GetClassNameW(hwnd, cls_buf.as_mut_ptr(), cls_buf.len() as i32);
+        if cls_len > 0 {
+            let cls = String::from_utf16_lossy(&cls_buf[..cls_len as usize]);
+            if matches!(cls.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd") {
+                return false;
+            }
+        }
+        let mut rect: RECT = std::mem::zeroed();
+        if GetWindowRect(hwnd, &mut rect) == 0 {
+            return false;
+        }
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if monitor.is_null() {
+            return false;
+        }
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(monitor, &mut info) == 0 {
+            return false;
+        }
+        let m = info.rcMonitor;
+        rect.left <= m.left
+            && rect.top <= m.top
+            && rect.right >= m.right
+            && rect.bottom >= m.bottom
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn probe_frontmost_fullscreen() -> bool {
     false
 }
@@ -268,19 +317,33 @@ pub fn spawn_heartbeat(app: AppHandle) {
         let mut last_late_night_day: u64 = 0;
         let mut ticks: u64 = 0;
 
+        #[cfg(target_os = "windows")]
+        let (tick_secs, reminder_mod) = (3u64, 20u64);
+        #[cfg(not(target_os = "windows"))]
+        let (tick_secs, reminder_mod) = (10u64, 6u64);
+
         loop {
-            std::thread::sleep(Duration::from_secs(10));
+            std::thread::sleep(Duration::from_secs(tick_secs));
             ticks += 1;
 
-            // Sample frontmost fullscreen state every 10s when auto-quiet is enabled.
-            if settings::get().auto_quiet_fullscreen {
-                FULLSCREEN_ACTIVE.store(probe_frontmost_fullscreen(), Ordering::Relaxed);
+            // Sample frontmost fullscreen state (fast Win32 rect check every 3s
+            // on Windows so fullscreen games immediately trigger low-power mode;
+            // on macOS poll every 10s when auto-quiet is enabled).
+            #[cfg(target_os = "windows")]
+            let next_fs = probe_frontmost_fullscreen();
+            #[cfg(not(target_os = "windows"))]
+            let next_fs = if settings::get().auto_quiet_fullscreen {
+                probe_frontmost_fullscreen()
             } else {
-                FULLSCREEN_ACTIVE.store(false, Ordering::Relaxed);
+                false
+            };
+
+            if FULLSCREEN_ACTIVE.swap(next_fs, Ordering::Relaxed) != next_fs {
+                pet::set_low_power(&app, next_fs);
             }
 
-            // Run reminder checks once per minute (every 6 ticks).
-            if ticks % 6 != 0 {
+            // Run reminder checks once per minute.
+            if ticks % reminder_mod != 0 {
                 continue;
             }
             if !settings::get().companion_reminders || is_quiet() {

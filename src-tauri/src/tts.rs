@@ -521,8 +521,9 @@ fn ensure_service(settings: &ShellSettings) -> Result<(), String> {
         return Ok(());
     }
     if guard.is_none() {
-        let child = Command::new(&settings.tts_python)
-            .args([
+        let py = crate::paths::resolve_python_bin(&settings.tts_python);
+        let mut cmd = Command::new(&py);
+        cmd.args([
                 "-m",
                 "uvicorn",
                 "asumi_tts.server:app",
@@ -535,9 +536,11 @@ fn ensure_service(settings: &ShellSettings) -> Result<(), String> {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             // The service logs its requests; keep them with the app's output.
-            .stderr(Stdio::inherit())
+            .stderr(Stdio::inherit());
+        crate::paths::apply_gui_safe_env(&mut cmd);
+        let child = cmd
             .spawn()
-            .map_err(|e| format!("could not start {}: {e}", settings.tts_python))?;
+            .map_err(|e| format!("could not start {py}: {e}"))?;
         eprintln!("[asumi] tts: started the voice service (pid {})", child.id());
         *guard = Some(child);
     }
@@ -554,11 +557,29 @@ fn ensure_service(settings: &ShellSettings) -> Result<(), String> {
     Err(format!("voice service did not come up within {START_TIMEOUT:?}"))
 }
 
+/// Fast loopback TCP reachability check so an offline local TTS server fails
+/// in <= 120ms instead of blocking on Windows Winsock's 2s curl SYN timeout.
+fn loopback_port_reachable(base: &str) -> Option<bool> {
+    let parsed = url::Url::parse(base).ok()?;
+    let host = parsed.host_str()?;
+    if host != "127.0.0.1" && !host.eq_ignore_ascii_case("localhost") {
+        return None;
+    }
+    let port = parsed.port_or_known_default()?;
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    Some(std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(120)).is_ok())
+}
+
 /// Whether the service reports itself ready.
 fn healthy(base: &str) -> bool {
-    let status = Command::new("/usr/bin/curl")
+    if loopback_port_reachable(base) == Some(false) {
+        return false;
+    }
+    let status = crate::paths::curl_command()
         .args([
             "-fsS",
+            "--noproxy",
+            "*",
             "--max-time",
             &HEALTH_TIMEOUT.as_secs().to_string(),
             &format!("{}/health", base.trim_end_matches('/')),
@@ -600,9 +621,11 @@ fn synthesize(base: &str, text: &str, length: f64, emotion: &str) -> Result<Vec<
     let body = payload.to_string();
     std::fs::write(&request_path, body).map_err(|e| format!("could not stage the request: {e}"))?;
 
-    let output = Command::new("/usr/bin/curl")
+    let output = crate::paths::curl_command()
         .args([
             "-fsS",
+            "--noproxy",
+            "*",
             "--max-time",
             &SYNTH_TIMEOUT.as_secs().to_string(),
             "-X",
@@ -646,6 +669,7 @@ fn play(generation: u64, audio: &[u8]) -> Result<bool, String> {
     let path = std::env::temp_dir().join(format!("asumi-voice-{}.wav", std::process::id()));
     std::fs::write(&path, audio).map_err(|e| format!("could not write the audio: {e}"))?;
 
+    #[cfg(target_os = "macos")]
     let player = Command::new("/usr/bin/afplay")
         .arg(&path)
         .stdin(Stdio::null())
@@ -654,6 +678,23 @@ fn play(generation: u64, audio: &[u8]) -> Result<bool, String> {
         .spawn()
         .map_err(|e| format!("could not play the audio: {e}"))?;
 
+    #[cfg(target_os = "windows")]
+    let player = crate::paths::powershell_command()
+        .args([
+            "-Command",
+            "(New-Object System.Media.SoundPlayer $env:ASUMI_WAV_PATH).PlaySync()",
+        ])
+        .env("ASUMI_WAV_PATH", &path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("could not play the audio: {e}"))?;
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    return Err("audio playback is not supported on this platform".into());
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     Ok(await_player(generation, player))
 }
 

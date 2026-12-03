@@ -8,8 +8,13 @@
 //! rather than `withGlobalTauri`, so the API is not exposed to the engine's web
 //! client, which is an ordinary web page from the shell's point of view.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
 use serde_json::{json, Value};
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::webview::PageLoadEvent;
+use tauri::window::Color;
+use tauri::{AppHandle, Manager, Theme, WebviewUrl, WebviewWindowBuilder};
 
 use crate::settings::{
     self, ShellSettings, APPEARANCES, CHAT_PROVIDERS, PET_FORMS, PRESENCES, QUICK_CHAT_LAYOUTS,
@@ -23,6 +28,78 @@ pub const LABEL: &str = "settings";
 const WIDTH: f64 = 820.0;
 const HEIGHT: f64 = 600.0;
 
+static SHOW_WHEN_READY: AtomicBool = AtomicBool::new(false);
+static BUILDING: AtomicBool = AtomicBool::new(false);
+
+struct BuildGuard;
+
+impl Drop for BuildGuard {
+    fn drop(&mut self) {
+        BUILDING.store(false, Ordering::SeqCst);
+    }
+}
+
+fn theme_bg_and_mode() -> (Color, Theme) {
+    if settings::get().settings_theme == "light" {
+        (Color(255, 255, 255, 255), Theme::Light)
+    } else {
+        (Color(20, 25, 38, 255), Theme::Dark)
+    }
+}
+
+fn ensure_window(app: &AppHandle, tab: Option<&str>, show_on_ready: bool) {
+    if show_on_ready {
+        SHOW_WHEN_READY.store(true, Ordering::SeqCst);
+    }
+    if app.get_webview_window(LABEL).is_some() {
+        return;
+    }
+    if BUILDING
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    let _build_guard = BuildGuard;
+    if app.get_webview_window(LABEL).is_some() {
+        return;
+    }
+
+    let encoded_tab =
+        serde_json::to_string(&tab.unwrap_or("")).unwrap_or_else(|_| "\"\"".to_string());
+    let init = format!(
+        "window.asumi = {{ invoke: (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args ?? {{}}), convertFileSrc: (path) => window.__TAURI_INTERNALS__.convertFileSrc(path) }}; \
+         window.__ASUMI_INITIAL_TAB = {encoded_tab};"
+    );
+    let (bg_color, win_theme) = theme_bg_and_mode();
+
+    match WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("settings/index.html".into()))
+        .title("设置")
+        .inner_size(WIDTH, HEIGHT)
+        .min_inner_size(700.0, 480.0)
+        .resizable(true)
+        .center()
+        .visible(false)
+        .background_color(bg_color)
+        .theme(Some(win_theme))
+        .initialization_script(&init)
+        .on_page_load(|window, payload| {
+            if matches!(payload.event(), PageLoadEvent::Finished)
+                && SHOW_WHEN_READY.swap(false, Ordering::SeqCst)
+            {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        })
+        .build()
+    {
+        Ok(_win) => {
+            eprintln!("[asumi] settings window ready");
+        }
+        Err(error) => eprintln!("[asumi] settings window failed: {error}"),
+    }
+}
+
 /// Open the settings window, creating it on first use.
 pub fn open(app: &AppHandle) {
     open_tab(app, None);
@@ -30,8 +107,12 @@ pub fn open(app: &AppHandle) {
 
 /// Open the settings window and optionally switch to a specific tab (e.g. `"crawler"`).
 pub fn open_tab(app: &AppHandle, tab: Option<&str>) {
-    let encoded_tab = serde_json::to_string(&tab.unwrap_or("")).unwrap_or_else(|_| "\"\"".to_string());
+    let encoded_tab =
+        serde_json::to_string(&tab.unwrap_or("")).unwrap_or_else(|_| "\"\"".to_string());
     if let Some(window) = app.get_webview_window(LABEL) {
+        SHOW_WHEN_READY.store(false, Ordering::SeqCst);
+        sync(app);
+        let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
         if tab.is_some() {
@@ -42,29 +123,24 @@ pub fn open_tab(app: &AppHandle, tab: Option<&str>) {
         return;
     }
 
-    // The page calls commands through this shim; the invoke entry point is
-    // always present in a Tauri webview even without the global API. The sprite
-    // previews load the layered art through the asset protocol, so the page also
-    // gets `convertFileSrc`.
-    let init = format!(
-        "window.asumi = {{ invoke: (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args ?? {{}}), convertFileSrc: (path) => window.__TAURI_INTERNALS__.convertFileSrc(path) }}; \
-         window.__ASUMI_INITIAL_TAB = {encoded_tab};"
-    );
-
-    // Served from the app's own origin: a file:// page counts as a remote
-    // origin, and the IPC layer refuses custom commands to remote content.
-    match WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("settings/index.html".into()))
-        .title("设置")
-        .inner_size(WIDTH, HEIGHT)
-        .min_inner_size(700.0, 480.0)
-        .resizable(true)
-        .center()
-        .initialization_script(&init)
-        .build()
-    {
-        Ok(_) => eprintln!("[asumi] settings window opened"),
-        Err(error) => eprintln!("[asumi] settings window failed: {error}"),
-    }
+    // Build on a background thread so synchronous main-thread menu callbacks
+    // never re-enter WebviewWindowBuilder::build() on the UI thread.
+    let handle = app.clone();
+    let tab_owned = tab.map(str::to_string);
+    std::thread::spawn(move || {
+        ensure_window(&handle, tab_owned.as_deref(), true);
+        // Safety fallback in case PageLoadEvent::Finished is delayed.
+        std::thread::sleep(Duration::from_millis(380));
+        if SHOW_WHEN_READY.swap(false, Ordering::SeqCst) {
+            let h = handle.clone();
+            let _ = handle.run_on_main_thread(move || {
+                if let Some(win) = h.get_webview_window(LABEL) {
+                    let _ = win.show();
+                    let _ = win.set_focus();
+                }
+            });
+        }
+    });
 }
 
 /// Open the settings window directly on a named tab (used by the Feeds reader window).
@@ -80,6 +156,11 @@ pub fn shell_settings() -> Value {
     // its injected bridge reached the shell.
     eprintln!("[asumi] settings page asked for its configuration");
     let current = settings::get();
+    let harnesses = settings::effective_harnesses(&current);
+    let discovered_harnesses = settings::discovered_harnesses();
+    let resolved_path = settings::resolve_active_harness()
+        .map(|(_, p)| p.to_string_lossy().to_string())
+        .unwrap_or_default();
     json!({
         "settings": current,
         "mcpUrl": mcp::endpoint_url(),
@@ -94,10 +175,78 @@ pub fn shell_settings() -> Value {
             "quickChatLayouts": QUICK_CHAT_LAYOUTS,
             "chatProviders": CHAT_PROVIDERS,
             "providerPresets": crate::providers::catalog_json(),
-            "harnesses": settings::detected_harnesses(),
+            "harnesses": harnesses,
+            "discoveredHarnesses": discovered_harnesses,
+            "resolvedHarnessPath": resolved_path,
             "voices": voice::selectable(),
         },
     })
+}
+
+/// Let the user browse and add a custom workbench application (`.exe` / `.lnk` / `.app`)
+/// to `custom_harnesses` without overwriting previously added workbenches.
+#[tauri::command]
+pub async fn browse_dsh_app(app: AppHandle) -> Result<Value, String> {
+    let picked = tauri::async_runtime::spawn_blocking(|| {
+        crate::dialogs::pick_workbench_app("选择要添加的工作台程序（如 DeepSeek Harness / Antigravity）")
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    let Some(path) = picked else {
+        return Ok(json!({ "ok": true, "cancelled": true }));
+    };
+
+    let raw_stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    let display_name = settings::canonical_harness_name(raw_stem);
+    let path_str = path.to_string_lossy().to_string();
+
+    let mut next = settings::get();
+    if let Some(existing) = next
+        .custom_harnesses
+        .iter_mut()
+        .find(|h| h.name.eq_ignore_ascii_case(&display_name))
+    {
+        existing.name = display_name.clone();
+        existing.path = path_str.clone();
+    } else {
+        next.custom_harnesses.push(settings::DiscoveredHarness {
+            name: display_name.clone(),
+            path: path_str.clone(),
+        });
+    }
+
+    // Set as default primary automatically only when no default is configured yet
+    // or when updating the currently active default's path.
+    if next.dsh_app.trim().is_empty() || next.dsh_app.eq_ignore_ascii_case(&display_name) {
+        next.dsh_app = display_name.clone();
+        next.dsh_app_path = path_str;
+    }
+
+    let saved = settings::put(&app, next);
+    apply_runtime_settings(&app, &saved);
+
+    let harnesses = settings::effective_harnesses(&saved);
+    let discovered_harnesses = settings::discovered_harnesses();
+    let resolved_path = settings::resolve_active_harness()
+        .map(|(_, p)| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+
+    Ok(json!({
+        "ok": true,
+        "cancelled": false,
+        "addedName": display_name,
+        "settings": saved,
+        "harnesses": harnesses,
+        "discoveredHarnesses": discovered_harnesses,
+        "resolvedHarnessPath": resolved_path,
+    }))
+}
+
+/// Launch a specific workbench by display name directly from the Settings UI.
+#[tauri::command]
+pub fn open_harness(app: AppHandle, name: String) {
+    crate::menu::open_harness_by_name(&app, &name);
 }
 
 /// Open the persisted `shell-settings.json` file in the system default editor.
@@ -109,10 +258,7 @@ pub fn open_settings_file(app: AppHandle) {
     if !path.is_file() {
         settings::put(&app, settings::get());
     }
-    #[cfg(target_os = "macos")]
-    {
-        let _ = std::process::Command::new("/usr/bin/open").arg(&path).spawn();
-    }
+    crate::paths::open_path_or_url(&path.to_string_lossy());
 }
 
 /// The layered sprite catalog: packs, bodies, and faces with their canvas
@@ -254,6 +400,10 @@ pub fn apply_runtime_settings(app: &AppHandle, saved: &ShellSettings) {
     hotkeys::reload(app);
     chat::apply_settings(app);
     // Voice settings are read at each utterance, so nothing to apply here.
+    let sync_port = saved.mcp_port;
+    std::thread::spawn(move || {
+        let _ = crate::skills::sync_workbenches(sync_port);
+    });
     tray::refresh(app);
 }
 
@@ -268,8 +418,30 @@ pub fn save_shell_settings(app: AppHandle, mut settings: ShellSettings) -> Value
     settings.pet_x = live.pet_x;
     settings.pet_y = live.pet_y;
 
+    // Keep `dsh_app_path` synced when switching between discovered/custom workbenches or clearing.
+    let chosen_name = settings.dsh_app.trim().to_string();
+    if chosen_name.is_empty() {
+        settings.dsh_app_path.clear();
+    } else {
+        if let Some(hit) = settings::effective_harnesses(&settings)
+            .into_iter()
+            .find(|h| h.name.eq_ignore_ascii_case(&chosen_name))
+        {
+            settings.dsh_app = hit.name;
+            settings.dsh_app_path = hit.path;
+        }
+    }
+
     let saved = settings::put(&app, settings);
     apply_runtime_settings(&app, &saved);
 
-    json!({ "settings": saved })
+    let resolved_path = settings::resolve_active_harness()
+        .map(|(_, p)| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+    json!({
+        "settings": saved,
+        "harnesses": settings::effective_harnesses(&saved),
+        "discoveredHarnesses": settings::discovered_harnesses(),
+        "resolvedHarnessPath": resolved_path,
+    })
 }

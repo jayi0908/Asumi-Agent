@@ -17,6 +17,7 @@ pub mod chat;
 pub mod commands;
 pub mod companion;
 pub mod crawler;
+pub mod dialogs;
 pub mod feeds_win;
 pub mod file_inspect;
 pub mod hotkeys;
@@ -41,6 +42,17 @@ use tauri::{DragDropEvent, Manager, RunEvent, WindowEvent};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Apply lightweight WebView2 browser flags once before Tauri creates the
+    // shared WebView2 environment so all windows inherit identical options
+    // (avoiding ERROR_INVALID_STATE) while cutting renderer/utility RAM.
+    #[cfg(target_os = "windows")]
+    if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
+        std::env::set_var(
+            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+            "--renderer-process-limit=2 --disable-features=msSmartScreenProtection,Translate,BackForwardCache,MediaRouter,OptimizationHints,AudioServiceOutOfProcess --gpu-rasterization-msaa-sample-count=0 --js-flags=--max-old-space-size=64",
+        );
+    }
+
     tauri::Builder::default()
         .register_uri_scheme_protocol("asumirec", |ctx, req| {
             browser_recorder::handle_uri_scheme_request(ctx.app_handle(), ctx.webview_label(), req)
@@ -52,6 +64,8 @@ pub fn run() {
             prefs::save_shell_settings,
             prefs::open_settings_file,
             prefs::open_settings_tab,
+            prefs::browse_dsh_app,
+            prefs::open_harness,
             prefs::sprite_catalog,
             prefs::sprite_layer_data_url,
             prefs::theme_backgrounds,
@@ -73,6 +87,8 @@ pub fn run() {
             companion::focus_begin,
             companion::focus_cancel,
             commands::shortcut_catalog,
+            skills::workbench_integration_status,
+            skills::sync_workbench_integrations,
             chat::chat_bootstrap,
             chat::chat_hide,
             chat::chat_start_drag,
@@ -141,19 +157,33 @@ pub fn run() {
             crawler::init(&handle);
             notify::init(&handle);
 
+            // Sync Asumi's theme/regenerate plugins, Skills, MCP config, and persistent
+            // persona into detected workbenches (DSHU / DSH / Antigravity) automatically.
+            let sync_port = settings::get().mcp_port;
+            std::thread::spawn(move || {
+                let _ = skills::sync_workbenches(sync_port);
+            });
+
             // Allow webviews to read the user's layered sprite art directory.
             sprite::allow(&handle);
 
             // Create the transparent pet window, keep the tray icon synced with
             // system theme changes, and accept drag-and-drop files for Asumi.
+            // Quick Chat, Settings, and Feeds are created lazily on first open
+            // and destroyed on close/idle to keep baseline RAM minimal.
             pet::ensure(&handle);
-            chat::ensure_window(&handle);
             if let Some(pet_window) = handle.get_webview_window(pet::LABEL) {
                 let event_handle = handle.clone();
                 pet_window.on_window_event(move |event| match event {
                     WindowEvent::ThemeChanged(_) => tray::refresh_icon(&event_handle),
                     WindowEvent::Focused(_) => pet::resync_click_through(&event_handle),
-                    WindowEvent::Moved(_) => chat::sync_beside_pet(&event_handle),
+                    WindowEvent::Moved(_) => {
+                        pet::refresh_cached_geometry(&event_handle);
+                        chat::sync_beside_pet(&event_handle);
+                    }
+                    WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                        pet::refresh_cached_geometry(&event_handle);
+                    }
                     WindowEvent::DragDrop(DragDropEvent::Enter { .. }) => {
                         pet::set_emotion(&event_handle, "surprised");
                     }
@@ -199,10 +229,16 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("error while running Asumi Agent")
-        .run(|_app, event| {
-            if let RunEvent::Exit = event {
+        .run(|_app, event| match event {
+            RunEvent::ExitRequested { code, api, .. } if code.is_none() => {
+                // Keep the background tray companion running when auxiliary windows close.
+                api.prevent_exit();
+            }
+            RunEvent::Exit => {
+                menu::APP_EXITING.store(true, std::sync::atomic::Ordering::SeqCst);
                 audio::shutdown();
                 tts::shutdown();
             }
+            _ => {}
         });
 }

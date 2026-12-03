@@ -24,8 +24,12 @@ use tauri::{AppHandle, LogicalPosition, Manager, Wry};
 use crate::settings::{self, APPEARANCES, PET_FORMS, PRESENCES};
 use crate::{audio, companion, crawler, feeds_win, pet, prefs, tray};
 
-/// Open or focus the external DeepSeek Harness desktop app.
+/// Open or focus the default primary external agent workbench app.
 pub const ITEM_OPEN_DSH: &str = "asumi.open-dsh";
+/// Open Settings directly on the General workbench configuration tab.
+pub const ITEM_MANAGE_HARNESSES: &str = "asumi.harness.manage";
+/// Menu ID prefix for launching a specific workbench by display name.
+pub const PREFIX_OPEN_HARNESS: &str = "asumi.open-harness.";
 /// Open the standalone「通知动态」crawled notification reader window.
 pub const ITEM_OPEN_FEEDS: &str = "asumi.open-feeds";
 /// Trigger an immediate crawl across all enabled crawler targets.
@@ -42,6 +46,10 @@ pub const ITEM_SETTINGS: &str = "asumi.settings";
 pub const ITEM_REFRESH_SPRITE: &str = "asumi.refresh-sprite";
 /// Quit the application.
 pub const ITEM_QUIT: &str = "asumi.quit";
+
+/// Set to `true` when the user explicitly quits the app so hidden-on-close
+/// windows (`settings`, `feeds`) allow shutdown cleanly.
+pub static APP_EXITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Toggle force-speak (speaks even long replies, replacing `/asumi`).
 pub const ITEM_FORCE_SPEAK: &str = "asumi.force-speak";
 /// Toggle manual Quiet Mode (mutes voice and proactive reminders).
@@ -125,7 +133,11 @@ pub fn form_label(form: &str) -> &'static str {
 /// so a command has exactly one implementation.
 pub fn dispatch(app: &AppHandle, id: &str) {
     if id == ITEM_OPEN_DSH {
-        open_dsh();
+        open_dsh(app);
+    } else if id == ITEM_MANAGE_HARNESSES {
+        prefs::open_tab(app, Some("general"));
+    } else if let Some(target_name) = id.strip_prefix(PREFIX_OPEN_HARNESS) {
+        open_harness_by_name(app, target_name);
     } else if id == ITEM_OPEN_FEEDS {
         feeds_win::open(app, None);
     } else if id == ITEM_CRAWL_ALL {
@@ -197,6 +209,7 @@ pub fn dispatch(app: &AppHandle, id: &str) {
     } else if id == ITEM_SETTINGS {
         prefs::open(app);
     } else if id == ITEM_QUIT {
+        APP_EXITING.store(true, std::sync::atomic::Ordering::SeqCst);
         app.exit(0);
     } else if let Some(mode) = id.strip_prefix("asumi.presence.") {
         pet::set_presence(app, mode);
@@ -235,33 +248,137 @@ pub fn dispatch(app: &AppHandle, id: &str) {
     }
 }
 
-/// Launch or focus the configured (or auto-detected) Harness desktop app.
-pub fn open_dsh() {
-    let current = settings::get();
-    let configured = current.dsh_app.clone();
-    let app_name = if settings::harness_installed(&configured) {
-        configured
-    } else {
-        settings::detected_harnesses()
-            .into_iter()
-            .next()
-            .unwrap_or(configured)
-    };
+fn launch_harness_target(app_name: &str, app_path: &Path, current: &settings::ShellSettings) {
+    let _ = crate::skills::sync_workbenches(current.mcp_port);
     #[cfg(target_os = "macos")]
     {
-        if app_name == "Antigravity" && current.agy_inject_proxy {
+        if app_name.eq_ignore_ascii_case("Antigravity") && current.agy_inject_proxy {
             let proxy_port = current.agy_proxy_port.clone();
-            std::thread::spawn(move || launch_antigravity_with_proxy(&proxy_port));
+            let preferred = app_path.to_path_buf();
+            std::thread::spawn(move || launch_antigravity_with_proxy(Some(preferred), &proxy_port));
             return;
         }
-        if let Err(error) = Command::new("/usr/bin/open").arg("-a").arg(&app_name).spawn() {
+        let mut cmd = Command::new("/usr/bin/open");
+        if app_path.exists() {
+            cmd.arg(app_path);
+        } else {
+            cmd.arg("-a").arg(app_name);
+        }
+        if let Err(error) = cmd.spawn() {
             eprintln!("[asumi] could not open {app_name}: {error}");
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
     {
-        eprintln!("[asumi] open_dsh ({app_name}) is only implemented for macOS");
+        if app_name.eq_ignore_ascii_case("Antigravity") && current.agy_inject_proxy {
+            let port = current.agy_proxy_port.clone();
+            let exe = app_path.to_path_buf();
+            std::thread::spawn(move || launch_antigravity_with_proxy_windows(&exe, &port));
+            return;
+        }
+        let mut cmd = Command::new(app_path);
+        if let Some(parent) = app_path.parent() {
+            if parent.is_dir() {
+                cmd.current_dir(parent);
+            }
+        }
+        cmd.env("NO_PROXY", "127.0.0.1,localhost,::1")
+            .env("no_proxy", "127.0.0.1,localhost,::1");
+        if let Err(error) = cmd.spawn() {
+            eprintln!("[asumi] could not launch {}: {error}", app_path.display());
+        }
     }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = (current, app_name, app_path);
+        eprintln!("[asumi] launch_harness_target is only implemented for macOS and Windows");
+    }
+}
+
+/// Launch or focus the configured default primary Harness desktop app.
+/// When no default workbench is configured yet, opens Settings on the General tab.
+pub fn open_dsh(app: &AppHandle) {
+    let current = settings::get();
+    let Some((app_name, app_path)) = settings::resolve_active_harness() else {
+        eprintln!("[asumi] no configured default workbench found; opening Settings");
+        prefs::open_tab(app, Some("general"));
+        return;
+    };
+    launch_harness_target(&app_name, &app_path, &current);
+}
+
+/// Launch or focus a specific workbench by display name from the「打开工作台」menu or Settings.
+pub fn open_harness_by_name(app: &AppHandle, name: &str) {
+    let current = settings::get();
+    let Some((app_name, app_path)) = settings::resolve_harness_by_name(name) else {
+        eprintln!("[asumi] workbench `{name}` not found; opening Settings");
+        prefs::open_tab(app, Some("general"));
+        return;
+    };
+    launch_harness_target(&app_name, &app_path, &current);
+}
+
+#[cfg(target_os = "windows")]
+fn launch_antigravity_with_proxy_windows(exe: &std::path::Path, configured_port: &str) {
+    if !exe.is_file() {
+        eprintln!("[asumi] Antigravity.exe not found at {}", exe.display());
+        return;
+    }
+    let mut http_proxy: Option<String> = None;
+    let raw_port = configured_port.trim();
+    if let Ok(port) = raw_port.parse::<u16>() {
+        if port > 0
+            && TcpStream::connect_timeout(
+                &SocketAddr::from(([127, 0, 0, 1], port)),
+                Duration::from_millis(200),
+            )
+            .is_ok()
+        {
+            http_proxy = Some(format!("http://127.0.0.1:{port}"));
+        }
+    }
+    if http_proxy.is_none() {
+        // Read Windows user proxy from HKCU Internet Settings if enabled.
+        let ps = r#"
+$p = Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction SilentlyContinue
+if ($p -and $p.ProxyEnable -eq 1 -and $p.ProxyServer) { Write-Output $p.ProxyServer }
+"#;
+        if let Ok(out) = crate::paths::powershell_command()
+            .args(["-Command", ps])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+        {
+            let server = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !server.is_empty() {
+                let normalized = if server.contains("://") {
+                    server
+                } else {
+                    format!("http://{server}")
+                };
+                http_proxy = Some(normalized);
+            }
+        }
+    }
+    let mut cmd = Command::new(exe);
+    if let Some(parent) = exe.parent() {
+        if parent.is_dir() {
+            cmd.current_dir(parent);
+        }
+    }
+    if let Some(ref p) = http_proxy {
+        cmd.env("HTTP_PROXY", p)
+            .env("HTTPS_PROXY", p)
+            .env("NO_PROXY", "127.0.0.1,localhost,::1")
+            .env("no_proxy", "127.0.0.1,localhost,::1")
+            .arg(format!("--proxy-server={p}"))
+            .arg("--proxy-bypass-list=127.0.0.1;localhost;<local>");
+    } else {
+        cmd.env("NO_PROXY", "127.0.0.1,localhost,::1")
+            .env("no_proxy", "127.0.0.1,localhost,::1");
+    }
+    let _ = cmd.spawn();
 }
 
 #[cfg(target_os = "macos")]
@@ -292,7 +409,16 @@ fn is_executable_file(path: &Path) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn find_antigravity_exe() -> Option<PathBuf> {
+fn find_antigravity_exe(preferred: Option<&Path>) -> Option<PathBuf> {
+    if let Some(p) = preferred {
+        if is_executable_file(p) {
+            return Some(p.to_path_buf());
+        }
+        let inner = p.join("Contents/MacOS/Antigravity");
+        if is_executable_file(&inner) {
+            return Some(inner);
+        }
+    }
     if let Ok(ag_app) = std::env::var("AG_APP") {
         let raw = ag_app.trim();
         if !raw.is_empty() {
@@ -429,7 +555,7 @@ fn is_loopback_host(host: &str) -> bool {
 /// Port of `antigravity-proxy-macos.command`: injects scoped local proxy env vars
 /// only into Antigravity and its child processes without changing global macOS proxy settings.
 #[cfg(target_os = "macos")]
-fn launch_antigravity_with_proxy(configured_port: &str) {
+fn launch_antigravity_with_proxy(preferred_path: Option<PathBuf>, configured_port: &str) {
     // If Antigravity is already running, focus it cleanly instead of failing.
     let running = Command::new("/usr/bin/pgrep")
         .args(["-x", "Antigravity"])
@@ -440,13 +566,21 @@ fn launch_antigravity_with_proxy(configured_port: &str) {
         .map(|s| s.success())
         .unwrap_or(false);
     if running {
-        let _ = Command::new("/usr/bin/open")
-            .args(["-a", "Antigravity"])
-            .spawn();
+        let mut focus_cmd = Command::new("/usr/bin/open");
+        if let Some(ref p) = preferred_path {
+            if p.exists() {
+                focus_cmd.arg(p);
+            } else {
+                focus_cmd.args(["-a", "Antigravity"]);
+            }
+        } else {
+            focus_cmd.args(["-a", "Antigravity"]);
+        }
+        let _ = focus_cmd.spawn();
         return;
     }
 
-    let Some(ag_exe) = find_antigravity_exe() else {
+    let Some(ag_exe) = find_antigravity_exe(preferred_path.as_deref()) else {
         notify_agy_error("未找到 Antigravity.app，请确认已安装到 /Applications 或 ~/Applications。");
         return;
     };
@@ -593,6 +727,47 @@ fn launch_antigravity_with_proxy(configured_port: &str) {
             notify_agy_error(&format!("启动 Antigravity 失败：{error}"));
         }
     }
+}
+
+/// Build the「打开工作台」submenu listing all discovered and user-added workbenches.
+/// The configured default primary workbench is placed first and tagged with「（默认）」.
+pub fn workbenches_submenu(app: &AppHandle) -> tauri::Result<Submenu<Wry>> {
+    let current = settings::get();
+    let mut harnesses = settings::effective_harnesses(&current);
+    let active = settings::effective_harness_label();
+    if !active.is_empty() {
+        harnesses.sort_by_key(|h| !h.name.eq_ignore_ascii_case(&active));
+    }
+
+    let mut builder = SubmenuBuilder::new(app, "打开工作台");
+    if harnesses.is_empty() {
+        let empty = MenuItemBuilder::with_id("asumi.harness.empty", "（未检测到工作台）")
+            .enabled(false)
+            .build(app)?;
+        builder = builder.item(&empty);
+    } else {
+        for h in &harnesses {
+            let label = if !active.is_empty() && h.name.eq_ignore_ascii_case(&active) {
+                format!("{}（默认）", h.name)
+            } else {
+                h.name.clone()
+            };
+            let item =
+                MenuItemBuilder::with_id(format!("{PREFIX_OPEN_HARNESS}{}", h.name), label)
+                    .build(app)?;
+            builder = builder.item(&item);
+        }
+    }
+    let manage_label = if harnesses.is_empty() {
+        "添加工作台…"
+    } else {
+        "管理工作台…"
+    };
+    let manage = MenuItemBuilder::with_id(ITEM_MANAGE_HARNESSES, manage_label).build(app)?;
+    builder
+        .item(&PredefinedMenuItem::separator(app)?)
+        .item(&manage)
+        .build()
 }
 
 /// Build the「通知动态」item with live unread count, shared by tray and pet context menu.
@@ -852,8 +1027,7 @@ fn popup(window: tauri::Window, x: f64, y: f64) -> tauri::Result<()> {
     let look_region = MenuItemBuilder::with_id(ITEM_LOOK_REGION, "框选截图提问…").build(app)?;
     let open_feeds = open_feeds_item(app)?;
     let crawl_all = MenuItemBuilder::with_id(ITEM_CRAWL_ALL, "立即检查新通知").build(app)?;
-    let app_label = format!("打开 {}", settings::get().dsh_app);
-    let chat = MenuItemBuilder::with_id(ITEM_OPEN_DSH, app_label).build(app)?;
+    let workbenches = workbenches_submenu(app)?;
     let force_speak = force_speak_item(app)?;
     let presence = presence_submenu(app)?;
     let appearance = appearance_submenu(app)?;
@@ -875,7 +1049,7 @@ fn popup(window: tauri::Window, x: f64, y: f64) -> tauri::Result<()> {
         .item(&open_feeds)
         .item(&crawl_all)
         .item(&separator()?)
-        .item(&chat)
+        .item(&workbenches)
         .item(&force_speak)
         .item(&separator()?)
         .item(&differential)

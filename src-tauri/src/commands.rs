@@ -135,18 +135,51 @@ fn run_script(path: &str) -> Result<CommandOutput, String> {
     #[cfg(not(unix))]
     let executable = true;
 
-    let mut command = if executable {
-        Command::new(file)
-    } else {
-        // Not executable (a plain `.sh` the user pointed at): run it with the
-        // system shell rather than failing on the permission bit.
-        let mut shell = Command::new("/bin/sh");
-        shell.arg(file);
-        shell
+    let ext = file
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let mut command = {
+        #[cfg(target_os = "windows")]
+        {
+            match ext.as_str() {
+                "ps1" => {
+                    let mut ps = crate::paths::powershell_command();
+                    ps.args(["-ExecutionPolicy", "Bypass", "-File"]).arg(file);
+                    ps
+                }
+                "bat" | "cmd" => {
+                    let mut c = Command::new("cmd.exe");
+                    c.arg("/C").arg(file);
+                    c
+                }
+                "py" => {
+                    let mut c = Command::new(crate::paths::resolve_python_bin(""));
+                    c.arg(file);
+                    c
+                }
+                _ => Command::new(file),
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = ext;
+            if executable {
+                Command::new(file)
+            } else {
+                // Not executable (a plain `.sh` the user pointed at): run it with the
+                // system shell rather than failing on the permission bit.
+                let mut shell = Command::new("/bin/sh");
+                shell.arg(file);
+                shell
+            }
+        }
     };
     if let Some(directory) = directory {
         command.current_dir(directory);
     }
+    crate::paths::apply_gui_safe_env(&mut command);
     run_process(command)
 }
 

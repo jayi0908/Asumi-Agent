@@ -1263,20 +1263,30 @@
       <main class="content">
         <!-- 1. 通用 -->
         <section class="tab-panel active" data-panel="general">
-          <div class="setting-row">
-            <div class="row-info">
-              <div class="row-title">触发的工作台</div>
-              <div class="row-desc">左键点击托盘图标或双击桌宠时唤起的应用</div>
+          <div class="setting-row block">
+            <div class="section-head">
+              <div class="section-head-top">
+                <div class="row-title">默认优先工作台</div>
+                <div class="row-control">
+                  <select id="dshApp" class="w-md"></select>
+                  <button id="browseDshAppBtn" type="button" class="btn" title="浏览并添加工作台程序（支持添加多个不同位置的工作台）" style="padding:0 10px;display:inline-flex;align-items:center;gap:5px">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+                    </svg>
+                    <span>添加…</span>
+                  </button>
+                </div>
+              </div>
+              <div class="section-head-desc">双击桌宠、左键点击托盘图标或快捷对话转交时默认唤起；右键「打开工作台」子菜单可随时选择任意已添加的工作台</div>
+              <div id="dshAppPathHint" class="crawler-url" style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;opacity:0.85"></div>
             </div>
-            <div class="row-control">
-              <select id="dshApp" class="w-md"></select>
-            </div>
+            <div id="harnessList" class="list"></div>
           </div>
 
           <div class="setting-row">
             <div class="row-info">
               <div class="row-title">Antigravity 启动注入代理</div>
-              <div class="row-desc">仅向 Antigravity 及子进程注入本地代理环境变量（不改系统全局代理，自动探测 scutil 与常用端口）</div>
+              <div class="row-desc">仅向 Antigravity 及子进程注入本地代理环境变量（不改系统全局代理，自动探测系统代理与常用端口）</div>
             </div>
             <div class="row-control">
               <label class="switch"><input id="agyInjectProxy" type="checkbox" /><span class="track"></span></label>
@@ -1334,7 +1344,7 @@
           <div class="setting-row">
             <div class="row-info">
               <div class="row-title">拖拽文件后自动复制整理指令</div>
-              <div class="row-desc">将文件拖到桌宠上后自动复制提示词，到工作台 ⌘V 即可整理</div>
+              <div class="row-desc">将文件拖到桌宠上后自动复制提示词，到工作台粘贴即可整理</div>
             </div>
             <div class="row-control">
               <label class="switch"><input id="inboxAutoCopy" type="checkbox" /><span class="track"></span></label>
@@ -1959,6 +1969,19 @@
           <div class="setting-row block">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
               <div class="row-info">
+                <div class="row-title">工作台插件、人设与 MCP 集成</div>
+                <div class="row-desc">自动将冬雪主题插件、重生成插件、MCP 桥、Skills 与「錦 あすみ」常驻人设同步到 DSHU / DSH / Antigravity（同步后重启工作台生效）</div>
+              </div>
+              <div class="row-control">
+                <button id="syncWorkbenchBtn" type="button" class="btn btn-accent">立即同步</button>
+              </div>
+            </div>
+            <div class="list" id="workbenchSyncStatus"></div>
+          </div>
+
+          <div class="setting-row block">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
+              <div class="row-info">
                 <div class="row-title">已安装的 Skills</div>
                 <div class="row-desc">扫描 <code>~/.dsh-uncensored/skills</code>、<code>~/.dsh/skills</code>、<code>~/.gemini/config/skills</code> 与 <code>~/.agents/skills</code></div>
               </div>
@@ -2482,23 +2505,174 @@
 
         // General
         const dshSelect = document.getElementById('dshApp')
+        const dshPathHint = document.getElementById('dshAppPathHint')
+        const harnessListEl = document.getElementById('harnessList')
         dshSelect.replaceChildren()
-        const harnesses = (options.harnesses && options.harnesses.length > 0)
-          ? options.harnesses
-          : ['DeepSeek Harness Uncensored', 'DeepSeek Harness', 'Antigravity']
-        for (const name of harnesses) {
+        const discoveredList = Array.isArray(options.discoveredHarnesses)
+          ? options.discoveredHarnesses
+          : Array.isArray(options.harnesses)
+            ? options.harnesses
+            : []
+        const customList = Array.isArray(state.customHarnesses) ? state.customHarnesses : []
+        const mergedMap = new Map()
+        for (const raw of discoveredList) {
+          const item = typeof raw === 'string' ? { name: raw, path: '' } : raw
+          if (!item || !item.name) continue
+          mergedMap.set(item.name.toLowerCase(), {
+            name: item.name,
+            path: item.path || '',
+            isDiscovered: true,
+            isCustom: false
+          })
+        }
+        for (const raw of customList) {
+          if (!raw || !raw.name || !raw.path) continue
+          const key = raw.name.toLowerCase()
+          const prev = mergedMap.get(key)
+          mergedMap.set(key, {
+            name: prev ? prev.name : raw.name,
+            path: raw.path,
+            isDiscovered: !!(prev && prev.isDiscovered),
+            isCustom: true
+          })
+        }
+        const harnesses = Array.from(mergedMap.values())
+        if (harnesses.length === 0) {
+          const emptyOpt = document.createElement('option')
+          emptyOpt.value = ''
+          emptyOpt.textContent = '未检测到工作台（请点击右侧「添加…」指定）'
+          dshSelect.append(emptyOpt)
+        } else {
+          const emptyOpt = document.createElement('option')
+          emptyOpt.value = ''
+          emptyOpt.textContent = '不设默认（留空）'
+          dshSelect.append(emptyOpt)
+          for (const h of harnesses) {
+            const opt = document.createElement('option')
+            opt.value = h.name
+            opt.textContent = h.name
+            if (h.path) opt.title = h.path
+            dshSelect.append(opt)
+          }
+        }
+        const activeName = state.dshApp || ''
+        if (activeName && !harnesses.some((h) => h.name === activeName)) {
           const opt = document.createElement('option')
-          opt.value = name
-          opt.textContent = name
+          opt.value = activeName
+          opt.textContent = `${activeName}（未检测到）`
           dshSelect.append(opt)
         }
-        if (state.dshApp && !harnesses.includes(state.dshApp)) {
-          const opt = document.createElement('option')
-          opt.value = state.dshApp
-          opt.textContent = `${state.dshApp}（未检测到）`
-          dshSelect.append(opt)
+        dshSelect.value = activeName
+        if (dshPathHint) {
+          const matched = harnesses.find((h) => h.name === activeName)
+          const resolved = (matched && matched.path) || (activeName ? options.resolvedHarnessPath || state.dshAppPath || '' : '')
+          dshPathHint.title = resolved || ''
+          if (resolved) {
+            dshPathHint.textContent = `当前默认路径：${resolved}`
+          } else if (harnesses.length > 0) {
+            dshPathHint.textContent = '当前未指定默认优先工作台（双击桌宠将打开本设置页，仍可在右键菜单中逐个打开）'
+          } else {
+            dshPathHint.textContent = '未检测到已安装工作台，可点击右侧「添加…」手动指定程序位置'
+          }
         }
-        dshSelect.value = state.dshApp || harnesses[0]
+        if (harnessListEl) {
+          harnessListEl.replaceChildren()
+          if (harnesses.length === 0) {
+            const emptyRow = document.createElement('div')
+            emptyRow.className = 'list-item'
+            const meta = document.createElement('div')
+            meta.className = 'meta'
+            const sec = document.createElement('div')
+            sec.className = 'secondary'
+            sec.textContent = '尚未检测到已安装的工作台，点击右上角「添加…」可手动添加任意盘符下的工作台程序（支持添加多个）'
+            meta.append(sec)
+            emptyRow.append(meta)
+            harnessListEl.append(emptyRow)
+          } else {
+            const ordered = [...harnesses].sort((a, b) => {
+              const aDef = activeName && a.name.toLowerCase() === activeName.toLowerCase()
+              const bDef = activeName && b.name.toLowerCase() === activeName.toLowerCase()
+              return (bDef ? 1 : 0) - (aDef ? 1 : 0)
+            })
+            for (const h of ordered) {
+              const isDefault = !!activeName && h.name.toLowerCase() === activeName.toLowerCase()
+              const row = document.createElement('div')
+              row.className = 'list-item'
+
+              const meta = document.createElement('div')
+              meta.className = 'meta'
+              const primary = document.createElement('div')
+              primary.className = 'primary'
+              primary.textContent = h.name
+              if (isDefault) {
+                const defTag = document.createElement('span')
+                defTag.className = 'tag'
+                defTag.style.background = 'var(--accent-soft)'
+                defTag.style.color = 'var(--accent)'
+                defTag.textContent = '默认优先'
+                primary.append(defTag)
+              }
+              const srcTag = document.createElement('span')
+              srcTag.className = 'tag'
+              srcTag.textContent = h.isCustom ? '手动添加' : '自动扫描'
+              primary.append(srcTag)
+
+              const secondary = document.createElement('div')
+              secondary.className = 'secondary'
+              secondary.style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, monospace'
+              secondary.textContent = h.path || '未解析路径'
+              secondary.title = h.path || ''
+              meta.append(primary, secondary)
+
+              const actions = document.createElement('div')
+              actions.style.cssText = 'display:flex;align-items:center;gap:6px;flex-shrink:0'
+              if (!isDefault) {
+                const setDefBtn = document.createElement('button')
+                setDefBtn.type = 'button'
+                setDefBtn.className = 'btn'
+                setDefBtn.style.cssText = 'height:25px;padding:0 8px;font-size:11.5px'
+                setDefBtn.textContent = '设为默认'
+                setDefBtn.addEventListener('click', () => {
+                  update({ dshApp: h.name, dshAppPath: h.path })
+                })
+                actions.append(setDefBtn)
+              }
+              const openBtn = document.createElement('button')
+              openBtn.type = 'button'
+              openBtn.className = 'btn'
+              openBtn.style.cssText = 'height:25px;padding:0 8px;font-size:11.5px'
+              openBtn.textContent = '打开'
+              openBtn.addEventListener('click', () => {
+                invoke('open_harness', { name: h.name })
+              })
+              actions.append(openBtn)
+
+              if (h.isCustom) {
+                const removeBtn = document.createElement('button')
+                removeBtn.type = 'button'
+                removeBtn.className = 'btn btn-danger'
+                removeBtn.style.cssText = 'height:25px;padding:0 8px;font-size:11.5px'
+                removeBtn.textContent = '移除'
+                removeBtn.addEventListener('click', () => {
+                  const nextCustom = customList.filter(
+                    (c) => !(c && c.name && c.name.toLowerCase() === h.name.toLowerCase())
+                  )
+                  const patch = { customHarnesses: nextCustom }
+                  if (isDefault && !h.isDiscovered) {
+                    const remaining = harnesses.find((item) => item.name.toLowerCase() !== h.name.toLowerCase())
+                    patch.dshApp = remaining ? remaining.name : ''
+                    patch.dshAppPath = remaining ? remaining.path : ''
+                  }
+                  update(patch)
+                })
+                actions.append(removeBtn)
+              }
+
+              row.append(meta, actions)
+              harnessListEl.append(row)
+            }
+          }
+        }
 
         document.getElementById('agyInjectProxy').checked = !!state.agyInjectProxy
         document.getElementById('agyProxyPortGroup').classList.toggle('hidden', !state.agyInjectProxy)
@@ -3900,6 +4074,51 @@
           .catch(() => {})
       }
 
+      function renderWorkbenchIntegrationStatus(res) {
+        const container = document.getElementById('workbenchSyncStatus')
+        if (!container) return
+        container.replaceChildren()
+        const targets = (res && res.targets) || []
+        if (targets.length === 0) {
+          container.innerHTML = '<p class="empty">暂未检测到 DSHU / DSH / Antigravity 配置目录，请先启动一次工作台</p>'
+          return
+        }
+        for (const t of targets) {
+          const item = document.createElement('div')
+          item.className = 'list-item'
+          const meta = document.createElement('div')
+          meta.className = 'meta'
+          const title = document.createElement('div')
+          title.className = 'primary'
+          title.textContent = t.target
+          const badges = [
+            ['主题', t.themeOk],
+            ['人设', t.personaOk],
+            ['MCP', t.mcpOk],
+            ['Skills', t.skillsOk]
+          ]
+          for (const [label, ok] of badges) {
+            const tag = document.createElement('span')
+            tag.className = 'tag'
+            tag.textContent = ok ? `${label} ✓` : `${label} 未同步`
+            if (!ok) tag.style.opacity = '0.65'
+            title.append(tag)
+          }
+          const sub = document.createElement('div')
+          sub.className = 'secondary'
+          sub.textContent = t.home || ''
+          meta.append(title, sub)
+          item.append(meta)
+          container.append(item)
+        }
+      }
+
+      function refreshWorkbenchStatus() {
+        invoke('workbench_integration_status')
+          .then(renderWorkbenchIntegrationStatus)
+          .catch(() => {})
+      }
+
       function refreshSkills() {
         invoke('skills_catalog')
           .then((res) => {
@@ -3955,6 +4174,11 @@
         state = { ...state, ...patch }
         invoke('save_shell_settings', { settings: state }).then((res) => {
           state = res.settings
+          if (options) {
+            if (Array.isArray(res.harnesses)) options.harnesses = res.harnesses
+            if (Array.isArray(res.discoveredHarnesses)) options.discoveredHarnesses = res.discoveredHarnesses
+            if (typeof res.resolvedHarnessPath === 'string') options.resolvedHarnessPath = res.resolvedHarnessPath
+          }
           render()
           if ('spriteRoot' in patch) refreshCatalog(true)
           else if ('spritePack' in patch) refreshCatalog(false)
@@ -3962,6 +4186,23 @@
           showToast('已保存')
         })
       }
+
+      document.getElementById('browseDshAppBtn').addEventListener('click', async () => {
+        try {
+          const res = await invoke('browse_dsh_app')
+          if (!res || res.cancelled) return
+          if (res.settings) state = res.settings
+          if (options) {
+            if (Array.isArray(res.harnesses)) options.harnesses = res.harnesses
+            if (Array.isArray(res.discoveredHarnesses)) options.discoveredHarnesses = res.discoveredHarnesses
+            if (typeof res.resolvedHarnessPath === 'string') options.resolvedHarnessPath = res.resolvedHarnessPath
+          }
+          render()
+          showToast(res.addedName ? `已添加工作台：${res.addedName}` : '已添加工作台')
+        } catch (err) {
+          showToast(String(err || '添加工作台失败'))
+        }
+      })
 
       // Theme preview cards
       document.querySelectorAll('#themeGrid .theme-tile').forEach((tile) => {
@@ -4192,6 +4433,23 @@
       document.getElementById('refreshAudio').addEventListener('click', refreshAudio)
       document.getElementById('stopAudio').addEventListener('click', () => invoke('audio_stop'))
       document.getElementById('refreshShortcuts').addEventListener('click', refreshShortcuts)
+      document.getElementById('syncWorkbenchBtn').addEventListener('click', (e) => {
+        const btn = e.currentTarget
+        btn.disabled = true
+        btn.textContent = '同步中…'
+        invoke('sync_workbench_integrations')
+          .then((res) => {
+            if (res && res.status) renderWorkbenchIntegrationStatus(res.status)
+            else refreshWorkbenchStatus()
+            refreshSkills()
+            showToast(res && res.ok ? '已同步插件、Skills 与人设（请重启工作台生效）' : '部分工作台同步异常，请查看状态')
+          })
+          .catch((err) => showToast(`同步失败：${err}`))
+          .finally(() => {
+            btn.disabled = false
+            btn.textContent = '立即同步'
+          })
+      })
       document.getElementById('refreshSkills').addEventListener('click', refreshSkills)
       document.getElementById('openSkillsDir').addEventListener('click', () => invoke('open_skills_dir'))
 
@@ -4660,7 +4918,8 @@
         refreshBackgrounds()
         refreshShortcuts()
         refreshAudio()
-        refreshSkills()
+        refreshWorkbenchStatus()
+      refreshSkills()
         refreshFocus()
         refreshCrawler()
         refreshBackupStatus()

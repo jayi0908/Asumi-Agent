@@ -57,7 +57,6 @@
         transition:
           opacity 0.32s cubic-bezier(0.22, 1, 0.36, 1),
           transform 0.44s cubic-bezier(0.22, 0.9, 0.3, 1.16);
-        will-change: opacity, transform;
       }
 
       /* ── presence × appearance ─────────────────────────────────────────
@@ -254,12 +253,18 @@
       }
 
       /* 立绘直接画进 canvas（不导出图片），所以跨源加载的图层也不会因
-         canvas 被污染而出错；画面已在脚本里按「盖满窗口、只取上半」算好。 */
+         canvas 被污染而出错；画面已在脚本里按「盖满窗口、只取上半」算好。
+         空闲时保持 0 FPS 静止以节省 GPU/DWM 合成开销，仅在悬停或说话时轻呼吸。 */
       .tachie {
         width: 100%;
         height: 100%;
         display: block;
         transform-origin: bottom center;
+        animation: none;
+      }
+
+      body.asumi-hover .tachie,
+      body.asumi-speaking .tachie {
         animation: breathe 4.6s ease-in-out infinite;
       }
 
@@ -278,9 +283,20 @@
         max-height: 81%;
         object-fit: contain;
         object-position: bottom;
-        animation: float 3.4s ease-in-out infinite;
-        filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.28));
+        animation: none;
         transition: transform 0.25s ease;
+      }
+
+      body.asumi-hover .asumi,
+      body.asumi-speaking .asumi {
+        animation: float 3.4s ease-in-out infinite;
+      }
+
+      /* 全屏游戏/应用在前台时彻底暂停一切动画与过渡，实现 0 FPS 零 DWM 脏帧提交。 */
+      body.asumi-low-power .asumi,
+      body.asumi-low-power .tachie {
+        animation: none !important;
+        transition: none !important;
       }
 
       /* 等比缩放四角手柄：默认完全隐藏且不拦截鼠标，仅当光标位于桌宠窗口内时浮现。 */
@@ -352,7 +368,6 @@
       }
       body[data-state="shy"] .asumi {
         transform: translateY(2px) scale(0.99);
-        filter: drop-shadow(0 6px 14px rgba(255, 150, 180, 0.35));
       }
       body[data-state="thinking"] .asumi {
         animation-duration: 5s;
@@ -616,6 +631,7 @@
         }
         stopStreams()
         document.body.classList.remove('asumi-active')
+        document.body.classList.remove('asumi-speaking')
         document.body.classList.remove('asumi-click-evade')
         caption.classList.remove('show')
         window.__asumiRestoreEmotion()
@@ -689,6 +705,7 @@
           savedBeforeSpeech = { emotion, blush: preferBlush }
         }
         if (presence === 'ghost') document.body.classList.add('asumi-active')
+        document.body.classList.add('asumi-speaking')
         caption.classList.add('show')
         scheduleHide(SAFETY_MS)
       }
@@ -949,7 +966,25 @@
         return pool[Math.floor(Math.random() * pool.length)]
       }
 
+      const MAX_IMAGE_CACHE = 6
       const imageCache = new Map()
+
+      function putImageCache(key, image) {
+        if (imageCache.has(key)) {
+          imageCache.delete(key)
+        }
+        imageCache.set(key, image)
+        while (imageCache.size > MAX_IMAGE_CACHE) {
+          const oldestKey = imageCache.keys().next().value
+          const oldestImg = imageCache.get(oldestKey)
+          imageCache.delete(oldestKey)
+          if (oldestImg && oldestImg !== image) {
+            try {
+              oldestImg.src = ''
+            } catch (_e) {}
+          }
+        }
+      }
 
       function pickFace(pack, body) {
         const base = EMOTIONS[emotion] ? EMOTIONS[emotion].face : '0004'
@@ -975,15 +1010,10 @@
       }
 
       function loadImage(url) {
-        const cached = imageCache.get(url)
-        if (cached) return Promise.resolve(cached)
         return new Promise((resolve, reject) => {
           const image = new Image()
-          image.onload = () => {
-            if (imageCache.size > 120) imageCache.clear()
-            imageCache.set(url, image)
-            resolve(image)
-          }
+          image.decoding = 'async'
+          image.onload = () => resolve(image)
           image.onerror = reject
           image.src = url
         })
@@ -993,10 +1023,15 @@
         const root = String((sprite.catalog && sprite.catalog.root) || '').replace(/\/+$/, '')
         const cacheKey = `${root}::${sprite.pack}::${name}`
         const cached = imageCache.get(cacheKey)
-        if (cached) return cached
+        if (cached) {
+          // Refresh LRU recency
+          imageCache.delete(cacheKey)
+          imageCache.set(cacheKey, cached)
+          return cached
+        }
         try {
           const image = await loadImage(layerUrl(name))
-          imageCache.set(cacheKey, image)
+          putImageCache(cacheKey, image)
           return image
         } catch (_err) {
           if (window.asumi && window.asumi.invoke) {
@@ -1005,33 +1040,29 @@
               id: name
             })
             const image = await loadImage(dataUrl)
-            imageCache.set(cacheKey, image)
+            putImageCache(cacheKey, image)
             return image
           }
           throw _err
         }
       }
 
-      // 把身体与表情按 pos 叠好，再按「盖满窗口、只取上半身」画进 canvas。
-      // 图层来自 asset://（与应用不同源），所以只绘制、不导出像素。
+      // 直接把身体与表情按 pos 变换后绘制到可见 canvas（零临时大尺寸离屏 canvas 分配），
+      // 按「盖满窗口、只取上半身」裁剪呈现，显著降低内存与 GC 抖动。
       async function drawBust(canvas, pack, body, face) {
         const rects = face ? [body, face] : [body]
         const minX = Math.min(...rects.map((rect) => rect.x))
         const minY = Math.min(...rects.map((rect) => rect.y))
         const maxX = Math.max(...rects.map((rect) => rect.x + rect.w))
         const maxY = Math.max(...rects.map((rect) => rect.y + rect.h))
-        const full = document.createElement('canvas')
-        full.width = Math.max(1, maxX - minX)
-        full.height = Math.max(1, maxY - minY)
-        const fullContext = full.getContext('2d')
-        const bodyImage = await loadLayerImage(body.id)
-        fullContext.drawImage(bodyImage, body.x - minX, body.y - minY, body.w, body.h)
-        if (face) {
-          const faceImage = await loadLayerImage(face.id)
-          fullContext.drawImage(faceImage, face.x - minX, face.y - minY, face.w, face.h)
-        }
+        const fullW = Math.max(1, maxX - minX)
+        const fullH = Math.max(1, maxY - minY)
 
-        const ratio = window.devicePixelRatio || 1
+        const bodyImage = await loadLayerImage(body.id)
+        const faceImage = face ? await loadLayerImage(face.id) : null
+
+        const maxDpr = document.body.classList.contains('asumi-low-power') ? 1.25 : 2
+        const ratio = Math.min(window.devicePixelRatio || 1, maxDpr)
         const width = canvas.clientWidth || 360
         const height = canvas.clientHeight || 420
         canvas.width = Math.max(1, Math.round(width * ratio))
@@ -1040,21 +1071,26 @@
         context.clearRect(0, 0, canvas.width, canvas.height)
         context.imageSmoothingQuality = 'high'
 
-        const cropHeight = Math.max(1, Math.round(full.height / 2))
-        const scale = Math.max(canvas.width / full.width, canvas.height / cropHeight)
-        const drawWidth = full.width * scale
-        const drawHeight = cropHeight * scale
+        const cropHeight = Math.max(1, Math.round(fullH / 2))
+        const scale = Math.max(canvas.width / fullW, canvas.height / cropHeight)
+        const offsetX = (canvas.width - fullW * scale) / 2
+
         context.drawImage(
-          full,
-          0,
-          0,
-          full.width,
-          cropHeight,
-          (canvas.width - drawWidth) / 2,
-          0,
-          drawWidth,
-          drawHeight
+          bodyImage,
+          offsetX + (body.x - minX) * scale,
+          (body.y - minY) * scale,
+          body.w * scale,
+          body.h * scale
         )
+        if (face && faceImage) {
+          context.drawImage(
+            faceImage,
+            offsetX + (face.x - minX) * scale,
+            (face.y - minY) * scale,
+            face.w * scale,
+            face.h * scale
+          )
+        }
       }
 
       // 把角色在窗口里的矩形（逻辑像素）报给壳侧。开启「点击穿透」时，壳侧
@@ -1252,6 +1288,9 @@
       }
       window.__asumiSetClickEvade = (evade) => {
         document.body.classList.toggle('asumi-click-evade', Boolean(evade))
+      }
+      window.__asumiSetLowPower = (low) => {
+        document.body.classList.toggle('asumi-low-power', Boolean(low))
       }
       document.addEventListener('mouseleave', () => {
         if (!resizeState) document.body.classList.remove('asumi-hover')

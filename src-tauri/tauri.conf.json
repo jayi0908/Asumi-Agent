@@ -34,8 +34,14 @@
       "../assets/z2": "assets/z2",
       "../assets/fa": "assets/fa",
       "../assets/bg-*.png": "assets",
+      "../assets/asumi-icon-hero.png": "assets/asumi-icon-hero.png",
+      "../assets/asumi-sd.png": "assets/asumi-sd.png",
+      "../assets/asumi-mid.png": "assets/asumi-mid.png",
       "../scripts/analyze_music.py": "scripts/analyze_music.py",
-      "../integrations/crawler-components": "integrations/crawler-components"
+      "../integrations/crawler-components": "integrations/crawler-components",
+      "../integrations/dsh/skills": "integrations/dsh/skills",
+      "../integrations/dsh-asumi-theme": "integrations/dsh-asumi-theme",
+      "../asumi-plugins/asumi-regenerate": "asumi-plugins/asumi-regenerate"
     },
     "macOS": {
       "entitlements": "entitlements.plist",

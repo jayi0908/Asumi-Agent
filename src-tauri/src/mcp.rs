@@ -1446,7 +1446,74 @@ pub fn frontmost_context() -> Option<String> {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+fn windows_frontmost_app_and_title() -> Option<(String, String)> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
+    };
+
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_null() {
+            return None;
+        }
+        let mut title_buf = [0u16; 512];
+        let title_len = GetWindowTextW(hwnd, title_buf.as_mut_ptr(), title_buf.len() as i32);
+        let win_title = if title_len > 0 {
+            String::from_utf16_lossy(&title_buf[..title_len as usize])
+                .trim()
+                .to_string()
+        } else {
+            String::new()
+        };
+
+        let mut pid: u32 = 0;
+        let _ = GetWindowThreadProcessId(hwnd, &mut pid);
+        let mut app_name = String::new();
+        if pid != 0 {
+            let proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if !proc.is_null() {
+                let mut path_buf = [0u16; 1024];
+                let mut len = path_buf.len() as u32;
+                if QueryFullProcessImageNameW(proc, 0, path_buf.as_mut_ptr(), &mut len) != 0
+                    && len > 0
+                {
+                    let full = String::from_utf16_lossy(&path_buf[..len as usize]);
+                    if let Some(stem) = std::path::Path::new(&full)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                    {
+                        app_name = stem.to_string();
+                    }
+                }
+                let _ = CloseHandle(proc);
+            }
+        }
+        if app_name.is_empty() && win_title.is_empty() {
+            return None;
+        }
+        if app_name.is_empty() {
+            app_name = "Windows".to_string();
+        }
+        Some((app_name, win_title))
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub fn frontmost_context() -> Option<String> {
+    let (app_name, win_title) = windows_frontmost_app_and_title()?;
+    if win_title.is_empty() {
+        Some(app_name)
+    } else {
+        Some(format!("{app_name} · {win_title}"))
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn frontmost_context() -> Option<String> {
     None
 }
@@ -1620,9 +1687,26 @@ fn tool_context() -> Value {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
 fn tool_context() -> Value {
-    text_result("asumi_context 仅支持 macOS。", true)
+    match windows_frontmost_app_and_title() {
+        Some((app_name, win_title)) => {
+            if win_title.is_empty() {
+                text_result(&format!("先輩当前前台应用：{app_name}"), false)
+            } else {
+                text_result(
+                    &format!("先輩当前前台应用：{app_name}（窗口：{win_title}）"),
+                    false,
+                )
+            }
+        }
+        None => text_result("当前未能检测到前台活动窗口。", true),
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn tool_context() -> Value {
+    text_result("asumi_context 暂不支持当前平台。", true)
 }
 
 fn tool_focus(app: &AppHandle, args: &Value) -> Value {
@@ -1802,9 +1886,126 @@ fn capture_screen_png(args: &Value) -> Result<(Vec<u8>, u32, u32), String> {
     Ok((bytes, width, height))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+pub(crate) fn windows_capture_screen_to_png(
+    out_path: &std::path::Path,
+    region: Option<&str>,
+    interactive: bool,
+) -> Result<(), String> {
+    use std::process::Stdio;
+
+    if interactive {
+        use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
+
+        let before = unsafe { GetClipboardSequenceNumber() };
+        let _ = Command::new("explorer.exe")
+            .arg("ms-screenclip:")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(25);
+        let mut changed = false;
+        while std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            if unsafe { GetClipboardSequenceNumber() } != before {
+                changed = true;
+                break;
+            }
+        }
+        if !changed {
+            return Err("cancelled".to_string());
+        }
+        let dump_script = r#"
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+$img = [System.Windows.Forms.Clipboard]::GetImage()
+if ($null -eq $img) { exit 2 }
+$img.Save($env:ASUMI_SHOT_OUT, [System.Drawing.Imaging.ImageFormat]::Png)
+$img.Dispose()
+"#;
+        let status = crate::paths::powershell_command()
+            .args(["-Sta", "-Command", dump_script])
+            .env("ASUMI_SHOT_OUT", out_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map_err(|e| format!("无法读取剪贴板截图：{e}"))?;
+        if !status.success() || !out_path.is_file() {
+            return Err("cancelled".to_string());
+        }
+        return Ok(());
+    }
+
+    let script = r#"
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class AsumiDpi {
+    [DllImport("user32.dll")]
+    public static extern bool SetProcessDPIAware();
+}
+"@
+[void][AsumiDpi]::SetProcessDPIAware()
+$bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+$x = $bounds.X; $y = $bounds.Y; $w = $bounds.Width; $h = $bounds.Height
+if ($env:ASUMI_SHOT_REGION) {
+    $parts = $env:ASUMI_SHOT_REGION.Split(',')
+    if ($parts.Length -eq 4) {
+        $x = [int]$parts[0]; $y = [int]$parts[1]; $w = [int]$parts[2]; $h = [int]$parts[3]
+    }
+}
+if ($w -le 0 -or $h -le 0) { exit 1 }
+$bmp = New-Object System.Drawing.Bitmap($w, $h)
+$gfx = [System.Drawing.Graphics]::FromImage($bmp)
+$gfx.CopyFromScreen($x, $y, 0, 0, $bmp.Size)
+$bmp.Save($env:ASUMI_SHOT_OUT, [System.Drawing.Imaging.ImageFormat]::Png)
+$gfx.Dispose()
+$bmp.Dispose()
+"#;
+    let mut cmd = crate::paths::powershell_command();
+    cmd.args(["-Command", script])
+        .env("ASUMI_SHOT_OUT", out_path)
+        .env("ASUMI_SHOT_REGION", region.unwrap_or(""))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let output = cmd
+        .output()
+        .map_err(|e| format!("无法执行 Windows 截屏：{e}"))?;
+    if !output.status.success() || !out_path.is_file() {
+        let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if err.is_empty() {
+            "Windows 截屏失败".to_string()
+        } else {
+            format!("Windows 截屏失败：{err}")
+        });
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn capture_screen_png(args: &Value) -> Result<(Vec<u8>, u32, u32), String> {
+    let seq = SCREENSHOT_SEQ.fetch_add(1, Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("asumi-shot-{}-{seq}.png", std::process::id()));
+    let region = args.get("region").and_then(|v| v.as_str());
+    windows_capture_screen_to_png(&path, region, false)?;
+    let bytes = std::fs::read(&path).map_err(|e| format!("could not read screenshot: {e}"))?;
+    let _ = std::fs::remove_file(&path);
+    if bytes.len() < 24 {
+        return Err("screen capture produced an empty image".into());
+    }
+    let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+    let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+    Ok((bytes, width, height))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn capture_screen_png(_args: &Value) -> Result<(Vec<u8>, u32, u32), String> {
-    Err("screen capture is only implemented for macOS".into())
+    Err("screen capture is only implemented for macOS and Windows".into())
 }
 
 /// Encode bytes as canonical RFC 4648 base64 (no whitespace).

@@ -57,12 +57,37 @@ pub fn default_voice_all() -> String {
 /// The voice names this machine has, cached for the process lifetime.
 fn installed_voices() -> &'static HashSet<String> {
     static VOICES: std::sync::OnceLock<HashSet<String>> = std::sync::OnceLock::new();
-    VOICES.get_or_init(|| match Command::new("/usr/bin/say").arg("-v").arg("?").output() {
-        Ok(output) => String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .filter_map(|line| line.split_whitespace().next().map(str::to_string))
-            .collect(),
-        Err(_) => HashSet::new(),
+    VOICES.get_or_init(|| {
+        #[cfg(target_os = "macos")]
+        {
+            match Command::new("/usr/bin/say").arg("-v").arg("?").output() {
+                Ok(output) => String::from_utf8_lossy(&output.stdout)
+                    .lines()
+                    .filter_map(|line| line.split_whitespace().next().map(str::to_string))
+                    .collect(),
+                Err(_) => HashSet::new(),
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let script = r#"[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).GetInstalledVoices() | ForEach-Object { $_.VoiceInfo.Name }"#;
+            match crate::paths::powershell_command()
+                .args(["-Command", script])
+                .output()
+            {
+                Ok(output) if output.status.success() => String::from_utf8_lossy(&output.stdout)
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .map(str::to_string)
+                    .collect(),
+                _ => HashSet::new(),
+            }
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            HashSet::new()
+        }
     })
 }
 
@@ -98,7 +123,37 @@ pub fn speak(text: &str) -> Option<Child> {
             }
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        let voice = voice_for(text);
+        let script = r#"
+Add-Type -AssemblyName System.Speech
+$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+if ($env:ASUMI_SPEAK_VOICE) {
+    try { $s.SelectVoice($env:ASUMI_SPEAK_VOICE) } catch {}
+}
+$s.Speak($env:ASUMI_SPEAK_TEXT)
+"#;
+        let mut cmd = crate::paths::powershell_command();
+        cmd.args(["-Command", script])
+            .env("ASUMI_SPEAK_TEXT", text)
+            .env(
+                "ASUMI_SPEAK_VOICE",
+                if installed_voices().contains(&voice) {
+                    voice.as_str()
+                } else {
+                    ""
+                },
+            );
+        match cmd.spawn() {
+            Ok(child) => Some(child),
+            Err(error) => {
+                eprintln!("[asumi] Windows SAPI tts failed: {error}");
+                None
+            }
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         println!("[asumi] speak: {text}");
         None

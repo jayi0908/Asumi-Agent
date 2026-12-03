@@ -14,7 +14,6 @@ use std::collections::{BTreeMap, HashSet};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
@@ -347,18 +346,11 @@ pub fn run_all_sync(app: &AppHandle) -> Vec<CrawlRunReport> {
 // ─────────────────────────────────────────────────────────────────────────────
 
 fn current_local_date_hhmm() -> (String, String) {
-    let out = Command::new("/bin/date")
-        .arg("+%Y-%m-%d %H:%M")
-        .output()
-        .ok()
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .unwrap_or_default();
-    let trimmed = out.trim();
-    if let Some((d, hm)) = trimmed.split_once(' ') {
-        (d.to_string(), hm.to_string())
-    } else {
-        (String::new(), String::new())
-    }
+    let now = chrono::Local::now();
+    (
+        now.format("%Y-%m-%d").to_string(),
+        now.format("%H:%M").to_string(),
+    )
 }
 
 fn is_schedule_due(
@@ -1141,10 +1133,7 @@ if __name__ == "__main__":
         let _ = std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o755));
     }
 
-    #[cfg(target_os = "macos")]
-    {
-        let _ = Command::new("/usr/bin/open").arg(&dir).spawn();
-    }
+    crate::paths::open_path_or_url(&dir.to_string_lossy());
 
     Ok(json!({
         "ok": true,
@@ -1156,10 +1145,7 @@ if __name__ == "__main__":
 #[tauri::command]
 pub fn crawler_open_components_dir(app: AppHandle) {
     let dir = primary_components_dir(&app);
-    #[cfg(target_os = "macos")]
-    {
-        let _ = Command::new("/usr/bin/open").arg(&dir).spawn();
-    }
+    crate::paths::open_path_or_url(&dir.to_string_lossy());
 }
 
 #[tauri::command]

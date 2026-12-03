@@ -47,29 +47,7 @@ fn cache_path(app: &AppHandle) -> PathBuf {
 }
 
 fn resolve_python() -> String {
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Some(h) = crate::paths::home_dir() {
-        candidates.push(h.join("miniconda3/envs/sbv2/bin/python"));
-        candidates.push(h.join("anaconda3/envs/sbv2/bin/python"));
-    }
-    let tts_py = settings::get().tts_python.trim().to_string();
-    if !tts_py.is_empty() {
-        candidates.push(crate::paths::expand_tilde(&tts_py));
-    }
-    if let Some(h) = crate::paths::home_dir() {
-        candidates.push(h.join("miniconda3/envs/research/bin/python"));
-        candidates.push(h.join("miniconda3/bin/python"));
-    }
-    candidates.push(PathBuf::from("/opt/homebrew/bin/python3"));
-    candidates.push(PathBuf::from("/usr/local/bin/python3"));
-    candidates.push(PathBuf::from("/usr/bin/python3"));
-
-    for path in candidates {
-        if path.is_file() {
-            return path.to_string_lossy().to_string();
-        }
-    }
-    "python3".to_string()
+    crate::paths::resolve_python_bin(&settings::get().tts_python)
 }
 
 fn parse_gemini_key_from_credentials_yaml(content: &str) -> Option<String> {
@@ -392,13 +370,30 @@ fn is_analyzable_audio_file(path: &Path) -> bool {
 }
 
 fn resolve_ffmpeg() -> Option<PathBuf> {
-    for cand in ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"] {
-        let p = PathBuf::from(cand);
-        if p.is_file() {
-            return Some(p);
+    #[cfg(target_os = "windows")]
+    {
+        for cand in [
+            r"D:\ffmpeg\bin\ffmpeg.exe",
+            r"C:\ffmpeg\bin\ffmpeg.exe",
+            r"C:\ProgramData\chocolatey\bin\ffmpeg.exe",
+        ] {
+            let p = PathBuf::from(cand);
+            if p.is_file() {
+                return Some(p);
+            }
         }
+        Some(PathBuf::from("ffmpeg.exe"))
     }
-    Some(PathBuf::from("ffmpeg"))
+    #[cfg(not(target_os = "windows"))]
+    {
+        for cand in ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"] {
+            let p = PathBuf::from(cand);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+        Some(PathBuf::from("ffmpeg"))
+    }
 }
 
 /// Encode a compact mono 16kHz 48kbps MP3 highlight clip (~350–550 KB) for direct
@@ -501,6 +496,7 @@ pub fn brief_now_playing_hint() -> String {
     String::new()
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn format_stream_track(
     app: &AppHandle,
     player_label: &str,
@@ -2189,19 +2185,21 @@ records:
         let nfd_file = dir.join("ハ\u{3099}ケモノ - テスト歌手.lrcx");
         std::fs::write(&nfd_file, "[00:05.00] テスト歌詞\n").unwrap();
 
-        // `/` escaped to `:` as Dynamic Lyrics does on macOS
-        let colon_file = dir.join("A:B Song - Artist:One.lrcx");
-        std::fs::write(&colon_file, "[00:08.00] Colon Lyric\n").unwrap();
-
         let dirs = vec![(dir.clone(), "dynamic-lyrics", 30)];
 
         let found_nfd = find_local_lrc_in_dirs("バケモノ", "テスト歌手", "", &dirs);
         assert!(found_nfd.is_some());
         assert_eq!(found_nfd.unwrap().0, nfd_file);
 
-        let found_colon = find_local_lrc_in_dirs("A/B Song", "Artist/One", "", &dirs);
-        assert!(found_colon.is_some());
-        assert_eq!(found_colon.unwrap().0, colon_file);
+        // `/` escaped to `:` as Dynamic Lyrics does on macOS (NTFS forbids `:` in filenames)
+        #[cfg(not(windows))]
+        {
+            let colon_file = dir.join("A:B Song - Artist:One.lrcx");
+            std::fs::write(&colon_file, "[00:08.00] Colon Lyric\n").unwrap();
+            let found_colon = find_local_lrc_in_dirs("A/B Song", "Artist/One", "", &dirs);
+            assert!(found_colon.is_some());
+            assert_eq!(found_colon.unwrap().0, colon_file);
+        }
 
         let _ = std::fs::remove_dir_all(&dir);
     }

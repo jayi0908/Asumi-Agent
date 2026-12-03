@@ -5,7 +5,7 @@
 //! any user-provided file or directory.
 
 use std::collections::{BTreeMap, HashSet};
-use std::io::Write;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -211,7 +211,57 @@ pub fn vision_ocr_image(path: &Path) -> Option<String> {
     })
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+pub fn vision_ocr_image(path: &Path) -> Option<String> {
+    // Windows 10/11 built-in WinRT OCR (`Windows.Media.Ocr.OcrEngine`) via PowerShell.
+    let script = r#"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+try {
+    Add-Type -AssemblyName System.Runtime.WindowsRuntime
+    $null = [Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime]
+    $null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType=WindowsRuntime]
+    $null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime]
+    $asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+        $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+    })[0]
+    function Await($op, $resType) {
+        $task = $asTaskGeneric.MakeGenericMethod($resType).Invoke($null, @($op))
+        $task.Wait() | Out-Null
+        return $task.Result
+    }
+    $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+    if ($null -eq $engine) { exit 0 }
+    $file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($env:ASUMI_OCR_PATH)) ([Windows.Storage.StorageFile])
+    $stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+    $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+    $bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+    $result = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+    if ($result -and $result.Lines) {
+        ($result.Lines | ForEach-Object { $_.Text }) -join "`n"
+    }
+} catch {}
+"#;
+    let out = crate::paths::powershell_command()
+        .args(["-Command", script])
+        .env("ASUMI_OCR_PATH", path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if text.is_empty() {
+        None
+    } else {
+        let (bounded, _) = truncate_chars(&text, 8_000);
+        Some(bounded)
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn vision_ocr_image(_path: &Path) -> Option<String> {
     None
 }
@@ -299,13 +349,126 @@ fn extract_pdf(path: &Path) -> Option<(usize, String, bool)> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn extract_pdf(_path: &Path) -> Option<(usize, String, bool)> {
-    None
+fn extract_pdf(path: &Path) -> Option<(usize, String, bool)> {
+    // Best-effort Poppler/TeX Live `pdftotext` when installed on PATH.
+    let mut cmd = Command::new("pdftotext");
+    cmd.args(["-enc", "UTF-8"])
+        .arg(path)
+        .arg("-")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    crate::paths::hide_console_window(&mut cmd);
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let raw = String::from_utf8_lossy(&out.stdout);
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let pages = raw.matches('\u{000C}').count().max(1);
+    Some((pages, trimmed.replace('\u{000C}', "\n\n"), false))
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Office / Rich Document / Archive / Media / Text Extractors
 // ─────────────────────────────────────────────────────────────────────────────
+
+fn parse_docx_or_odt_xml(xml: &str) -> String {
+    let mut reader = Reader::from_str(xml);
+    let mut lines: Vec<String> = Vec::new();
+    let mut current_para = String::new();
+    let mut in_text = false;
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) => {
+                let name = String::from_utf8_lossy(e.local_name().as_ref()).to_ascii_lowercase();
+                if name == "t" || name == "span" {
+                    in_text = true;
+                } else if name == "p" || name == "h" {
+                    current_para.clear();
+                    // ODT `<text:p>` can hold direct text nodes without `<t>` wrapper.
+                    in_text = true;
+                }
+            }
+            Ok(Event::Text(t)) => {
+                if in_text {
+                    if let Ok(s) = t.xml_content() {
+                        current_para.push_str(&s);
+                    } else {
+                        current_para.push_str(&String::from_utf8_lossy(t.as_ref()));
+                    }
+                }
+            }
+            Ok(Event::End(e)) => {
+                let name = String::from_utf8_lossy(e.local_name().as_ref()).to_ascii_lowercase();
+                if name == "t" {
+                    in_text = false;
+                } else if name == "p" || name == "h" {
+                    let trimmed = current_para.trim();
+                    if !trimmed.is_empty() {
+                        lines.push(trimmed.to_string());
+                    }
+                    current_para.clear();
+                    in_text = false;
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    lines.join("\n")
+}
+
+fn read_zip_entry_string(archive: &mut zip::ZipArchive<std::fs::File>, name: &str) -> Option<String> {
+    let mut file = archive.by_name(name).ok()?;
+    let mut buf = String::new();
+    file.read_to_string(&mut buf).ok()?;
+    Some(buf)
+}
+
+fn extract_rich_doc_pure_rust(path: &Path) -> Option<String> {
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "docx" => {
+            let file = std::fs::File::open(path).ok()?;
+            let mut archive = zip::ZipArchive::new(file).ok()?;
+            let xml = read_zip_entry_string(&mut archive, "word/document.xml")?;
+            let text = parse_docx_or_odt_xml(&xml);
+            if text.trim().is_empty() { None } else { Some(text) }
+        }
+        "odt" => {
+            let file = std::fs::File::open(path).ok()?;
+            let mut archive = zip::ZipArchive::new(file).ok()?;
+            let xml = read_zip_entry_string(&mut archive, "content.xml")?;
+            let text = parse_docx_or_odt_xml(&xml);
+            if text.trim().is_empty() { None } else { Some(text) }
+        }
+        "html" | "htm" => {
+            let raw = read_text_with_charset_fallback(path, MAX_RAW_TEXT_BYTES)?;
+            let doc = dom_query::Document::from(raw);
+            let text = doc.text().to_string();
+            let cleaned: Vec<&str> = text
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .collect();
+            if cleaned.is_empty() {
+                None
+            } else {
+                Some(cleaned.join("\n"))
+            }
+        }
+        _ => None,
+    }
+}
 
 #[cfg(target_os = "macos")]
 fn extract_via_textutil(path: &Path) -> Option<String> {
@@ -316,21 +479,21 @@ fn extract_via_textutil(path: &Path) -> Option<String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
+        .ok();
+    if let Some(out) = out {
+        if out.status.success() {
+            let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !text.is_empty() {
+                return Some(text);
+            }
+        }
     }
-    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if text.is_empty() {
-        None
-    } else {
-        Some(text)
-    }
+    extract_rich_doc_pure_rust(path)
 }
 
 #[cfg(not(target_os = "macos"))]
-fn extract_via_textutil(_path: &Path) -> Option<String> {
-    None
+fn extract_via_textutil(path: &Path) -> Option<String> {
+    extract_rich_doc_pure_rust(path)
 }
 
 fn parse_pptx_slide_xml(xml: &str) -> String {
@@ -378,27 +541,21 @@ fn parse_pptx_slide_xml(xml: &str) -> String {
 }
 
 fn extract_pptx(path: &Path) -> Option<(usize, String)> {
-    let list_out = Command::new("/usr/bin/unzip")
-        .arg("-Z1")
-        .arg(path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    if !list_out.status.success() {
-        return None;
+    let file = std::fs::File::open(path).ok()?;
+    let mut archive = zip::ZipArchive::new(file).ok()?;
+    let mut slides: Vec<(u32, String)> = Vec::new();
+    for i in 0..archive.len() {
+        if let Ok(entry) = archive.by_index(i) {
+            let name = entry.name().trim();
+            if let Some(rest) = name.strip_prefix("ppt/slides/slide") {
+                if let Some(num_str) = rest.strip_suffix(".xml") {
+                    if let Ok(num) = num_str.parse::<u32>() {
+                        slides.push((num, name.to_string()));
+                    }
+                }
+            }
+        }
     }
-    let mut slides: Vec<(u32, String)> = String::from_utf8_lossy(&list_out.stdout)
-        .lines()
-        .filter_map(|line| {
-            let trimmed = line.trim();
-            let rest = trimmed.strip_prefix("ppt/slides/slide")?;
-            let num_str = rest.strip_suffix(".xml")?;
-            let num = num_str.parse::<u32>().ok()?;
-            Some((num, trimmed.to_string()))
-        })
-        .collect();
     if slides.is_empty() {
         return None;
     }
@@ -406,21 +563,10 @@ fn extract_pptx(path: &Path) -> Option<(usize, String)> {
     let total = slides.len();
     let mut out = String::new();
     for (num, entry) in slides.into_iter().take(MAX_PPTX_SLIDES) {
-        let Ok(slide_out) = Command::new("/usr/bin/unzip")
-            .args(["-p"])
-            .arg(path)
-            .arg(&entry)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .output()
-        else {
+        let Some(xml) = read_zip_entry_string(&mut archive, &entry) else {
             continue;
         };
-        if !slide_out.status.success() {
-            continue;
-        }
-        let text = parse_pptx_slide_xml(&String::from_utf8_lossy(&slide_out.stdout));
+        let text = parse_pptx_slide_xml(&xml);
         if !text.is_empty() {
             out.push_str(&format!("[幻灯片 {num}]\n{text}\n\n"));
             if out.chars().count() >= MAX_EXTRACTED_CHARS {
@@ -554,66 +700,37 @@ fn parse_xlsx_sheet_xml(xml: &str, shared: &[String], max_rows: usize) -> Vec<Ve
 }
 
 fn extract_xlsx(path: &Path) -> Option<(usize, String)> {
-    let list_out = Command::new("/usr/bin/unzip")
-        .arg("-Z1")
-        .arg(path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    if !list_out.status.success() {
-        return None;
+    let file = std::fs::File::open(path).ok()?;
+    let mut archive = zip::ZipArchive::new(file).ok()?;
+    let mut sheets: Vec<(u32, String)> = Vec::new();
+    for i in 0..archive.len() {
+        if let Ok(entry) = archive.by_index(i) {
+            let name = entry.name().trim();
+            if let Some(rest) = name.strip_prefix("xl/worksheets/sheet") {
+                if let Some(num_str) = rest.strip_suffix(".xml") {
+                    if let Ok(num) = num_str.parse::<u32>() {
+                        sheets.push((num, name.to_string()));
+                    }
+                }
+            }
+        }
     }
-    let mut sheets: Vec<(u32, String)> = String::from_utf8_lossy(&list_out.stdout)
-        .lines()
-        .filter_map(|line| {
-            let trimmed = line.trim();
-            let rest = trimmed.strip_prefix("xl/worksheets/sheet")?;
-            let num = rest.strip_suffix(".xml")?.parse::<u32>().ok()?;
-            Some((num, trimmed.to_string()))
-        })
-        .collect();
     if sheets.is_empty() {
         return None;
     }
     sheets.sort_by_key(|(n, _)| *n);
 
-    let shared = Command::new("/usr/bin/unzip")
-        .args(["-p"])
-        .arg(path)
-        .arg("xl/sharedStrings.xml")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| parse_xlsx_shared_strings(&String::from_utf8_lossy(&o.stdout)))
+    let shared = read_zip_entry_string(&mut archive, "xl/sharedStrings.xml")
+        .map(|xml| parse_xlsx_shared_strings(&xml))
         .unwrap_or_default();
 
     let total = sheets.len();
     let mut out = String::new();
     for (num, entry) in sheets.into_iter().take(MAX_XLSX_SHEETS) {
-        let Ok(sheet_out) = Command::new("/usr/bin/unzip")
-            .args(["-p"])
-            .arg(path)
-            .arg(&entry)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .output()
-        else {
+        let Some(xml) = read_zip_entry_string(&mut archive, &entry) else {
             continue;
         };
-        if !sheet_out.status.success() {
-            continue;
-        }
-        let rows = parse_xlsx_sheet_xml(
-            &String::from_utf8_lossy(&sheet_out.stdout),
-            &shared,
-            MAX_XLSX_ROWS,
-        );
+        let rows = parse_xlsx_sheet_xml(&xml, &shared, MAX_XLSX_ROWS);
         if !rows.is_empty() {
             out.push_str(&format!("[工作表 {num}（展示前 {} 行）]\n", rows.len()));
             for row in rows {
@@ -628,20 +745,17 @@ fn extract_xlsx(path: &Path) -> Option<(usize, String)> {
 
 fn extract_archive_listing(path: &Path, ext: &str) -> Option<(usize, String, Vec<String>)> {
     let raw_list = if ext == "zip" {
-        let out = Command::new("/usr/bin/unzip")
-            .arg("-Z1")
-            .arg(path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
+        let file = std::fs::File::open(path).ok()?;
+        let mut archive = zip::ZipArchive::new(file).ok()?;
+        let mut names = Vec::with_capacity(archive.len());
+        for i in 0..archive.len() {
+            if let Ok(entry) = archive.by_index(i) {
+                names.push(entry.name().to_string());
+            }
         }
-        String::from_utf8_lossy(&out.stdout).to_string()
+        names.join("\n")
     } else {
-        let out = Command::new("/usr/bin/tar")
+        let out = crate::paths::tar_command()
             .arg("-tf")
             .arg(path)
             .stdin(Stdio::null())
@@ -765,27 +879,10 @@ fn read_text_with_charset_fallback(path: &Path, max_bytes: usize) -> Option<Stri
     if slice.contains(&0) {
         return None;
     }
-    #[cfg(target_os = "macos")]
-    {
-        if let Ok(mut child) = Command::new("/usr/bin/iconv")
-            .args(["-f", "GB18030", "-t", "UTF-8//IGNORE"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-        {
-            if let Some(mut stdin) = child.stdin.take() {
-                let _ = stdin.write_all(slice);
-            }
-            if let Ok(out) = child.wait_with_output() {
-                if out.status.success() {
-                    let s = String::from_utf8_lossy(&out.stdout).to_string();
-                    if !s.trim().is_empty() {
-                        return Some(s);
-                    }
-                }
-            }
-        }
+    let (decoded, _, _) = encoding_rs::GB18030.decode(slice);
+    let s = decoded.into_owned();
+    if !s.trim().is_empty() {
+        return Some(s);
     }
     None
 }
@@ -866,6 +963,35 @@ fn prepare_image_payload(path: &Path, ext: &str) -> (String, String, Option<(u32
 
 #[cfg(not(target_os = "macos"))]
 fn prepare_image_payload(path: &Path, ext: &str) -> (String, String, Option<(u32, u32)>) {
+    let mut dims: Option<(u32, u32)> = None;
+    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    if let Ok(img) = image::open(path) {
+        dims = Some((img.width(), img.height()));
+        let needs_convert =
+            matches!(ext, "tiff" | "tif" | "bmp") || size > 1_500_000 || img.width() > 1568 || img.height() > 1568;
+        if needs_convert {
+            let resized = if img.width() > 1440 || img.height() > 1440 {
+                img.thumbnail(1440, 1440)
+            } else {
+                img
+            };
+            let mut buf = Vec::new();
+            let mut cursor = std::io::Cursor::new(&mut buf);
+            if resized
+                .to_rgb8()
+                .write_to(&mut cursor, image::ImageFormat::Jpeg)
+                .is_ok()
+                && !buf.is_empty()
+            {
+                return (
+                    "image/jpeg".to_string(),
+                    format!("data:image/jpeg;base64,{}", encode_base64(&buf)),
+                    dims,
+                );
+            }
+        }
+    }
+
     if let Ok(bytes) = std::fs::read(path) {
         if bytes.len() <= 4 * 1024 * 1024 {
             let mime = match ext {
@@ -877,11 +1003,11 @@ fn prepare_image_payload(path: &Path, ext: &str) -> (String, String, Option<(u32
             return (
                 mime.to_string(),
                 format!("data:{mime};base64,{}", encode_base64(&bytes)),
-                None,
+                dims,
             );
         }
     }
-    (String::new(), String::new(), None)
+    (String::new(), String::new(), dims)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

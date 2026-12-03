@@ -64,8 +64,9 @@ pub fn cg_to_cocoa_y(primary_screen_h: f64, cg_y: f64, cg_h: f64) -> f64 {
 }
 
 /// Create the hidden, borderless, transparent `agy-backdrop` window if it does
-/// not already exist.
-#[cfg(target_os = "macos")]
+/// not already exist. Must be called from a background thread (or setup) on
+/// Windows so `WebviewWindowBuilder::build()` never re-enters WebView2's UI loop.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn ensure_window(app: &AppHandle) {
     if app.get_webview_window(LABEL).is_some() {
         return;
@@ -87,14 +88,19 @@ pub fn ensure_window(app: &AppHandle) {
 
     if let Ok(win) = builder.build() {
         let _ = win.set_ignore_cursor_events(true);
-        configure_ns_window(&win);
+        let h = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(w) = h.get_webview_window(LABEL) {
+                configure_platform_window(&w);
+            }
+        });
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn ensure_window(_app: &AppHandle) {}
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn compact_payload_json(app: &AppHandle) -> Option<String> {
     let snap = backgrounds::snapshot(app);
     serde_json::to_string(&serde_json::json!({
@@ -106,14 +112,14 @@ fn compact_payload_json(app: &AppHandle) -> Option<String> {
     .ok()
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn clear_last_pushed() {
     if let Ok(mut guard) = LAST_PUSHED_JSON.lock() {
         guard.clear();
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn push_snapshot_inner(app: &AppHandle, force: bool) {
     let Some(win) = app.get_webview_window(LABEL) else {
         return;
@@ -134,17 +140,17 @@ fn push_snapshot_inner(app: &AppHandle, force: bool) {
 }
 
 /// Push the latest background wallpaper snapshot to the backdrop WebView.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn push_snapshot(app: &AppHandle) {
     push_snapshot_inner(app, true);
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn push_snapshot(_app: &AppHandle) {}
 
 /// Start the background tracker thread that keeps `agy-backdrop` aligned with
 /// Antigravity's uncovered working window.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn spawn(app: AppHandle) {
     std::thread::spawn(move || {
         let mut visible = false;
@@ -154,8 +160,10 @@ pub fn spawn(app: AppHandle) {
 
         loop {
             let cfg = settings::get();
+            let fullscreen = crate::companion::is_fullscreen_active();
             let enabled = cfg.bg_enabled
                 && cfg.agy_bg_overlay
+                && !fullscreen
                 && !SUPPRESS_FOR_CAPTURE.load(Ordering::Relaxed);
 
             let target = if enabled {
@@ -179,12 +187,21 @@ pub fn spawn(app: AppHandle) {
                     };
 
                     if !visible || bounds_changed || window_missing {
+                        if window_missing {
+                            // Build on this background thread so Windows WebView2 never
+                            // re-enters its message pump inside `run_on_main_thread`.
+                            ensure_window(&app);
+                        }
                         let app_handle = app.clone();
                         let was_visible = visible;
                         let _ = app.run_on_main_thread(move || {
-                            ensure_window(&app_handle);
                             if let Some(win) = app_handle.get_webview_window(LABEL) {
-                                apply_bounds_and_show(&win, bounds, was_visible && !window_missing);
+                                apply_bounds_and_show(
+                                    &app_handle,
+                                    &win,
+                                    bounds,
+                                    was_visible && !window_missing,
+                                );
                                 if !was_visible || window_missing {
                                     let _ = win.eval(
                                         "window.__asumiPendingVisible = true; if (window.__asumiSetBackdropVisible) window.__asumiSetBackdropVisible(true);",
@@ -226,11 +243,16 @@ pub fn spawn(app: AppHandle) {
                         hidden_since = Some(Instant::now());
                     }
 
+                    let teardown_after = if fullscreen {
+                        Duration::from_secs(3)
+                    } else {
+                        Duration::from_secs(10)
+                    };
                     let should_teardown = app.get_webview_window(LABEL).is_some()
                         && (!cfg.bg_enabled
                             || !cfg.agy_bg_overlay
                             || hidden_since
-                                .map(|t| t.elapsed() >= Duration::from_secs(45))
+                                .map(|t| t.elapsed() >= teardown_after)
                                 .unwrap_or(false));
                     if should_teardown {
                         clear_last_pushed();
@@ -243,14 +265,18 @@ pub fn spawn(app: AppHandle) {
                         });
                     }
 
-                    std::thread::sleep(Duration::from_millis(300));
+                    std::thread::sleep(Duration::from_millis(if fullscreen || !enabled {
+                        800
+                    } else {
+                        400
+                    }));
                 }
             }
         }
     });
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn spawn(_app: AppHandle) {}
 
 #[cfg(target_os = "macos")]
@@ -408,7 +434,7 @@ mod macos {
         None
     }
 
-    pub fn configure_ns_window(win: &WebviewWindow) {
+    pub fn configure_platform_window(win: &WebviewWindow) {
         let Ok(ptr) = win.ns_window() else {
             return;
         };
@@ -430,6 +456,7 @@ mod macos {
     }
 
     pub fn apply_bounds_and_show(
+        _app: &tauri::AppHandle,
         win: &WebviewWindow,
         cg_bounds: (f64, f64, f64, f64),
         was_visible: bool,
@@ -479,7 +506,248 @@ mod macos {
 }
 
 #[cfg(target_os = "macos")]
-use macos::{apply_bounds_and_show, configure_ns_window, find_uncovered_antigravity_bounds, hide_non_activating};
+use macos::{
+    apply_bounds_and_show, configure_platform_window, find_uncovered_antigravity_bounds,
+    hide_non_activating,
+};
+
+#[cfg(target_os = "windows")]
+mod windows {
+    use std::ffi::c_void;
+    use std::path::Path;
+
+    use tauri::{AppHandle, Manager, WebviewWindow};
+    use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
+    use windows_sys::Win32::Graphics::Dwm::{
+        DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
+    };
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsIconic,
+        IsWindowVisible, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST,
+        SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+        WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        WS_EX_TRANSPARENT,
+    };
+
+    use super::rects_intersect;
+
+    struct EnumState {
+        self_pid: u32,
+        front_rects: Vec<(f64, f64, f64, f64)>,
+        found: Option<(f64, f64, f64, f64)>,
+    }
+
+    fn exe_name_for_pid(pid: u32) -> Option<String> {
+        if pid == 0 {
+            return None;
+        }
+        unsafe {
+            let proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if proc.is_null() {
+                return None;
+            }
+            let mut buf = [0u16; 1024];
+            let mut len = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(proc, 0, buf.as_mut_ptr(), &mut len) != 0;
+            CloseHandle(proc);
+            if !ok || len == 0 {
+                return None;
+            }
+            let full = String::from_utf16_lossy(&buf[..len as usize]);
+            Path::new(&full)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .map(|s| s.to_string())
+        }
+    }
+
+    fn window_frame_rect(hwnd: HWND) -> Option<(f64, f64, f64, f64)> {
+        unsafe {
+            let mut rect: RECT = std::mem::zeroed();
+            let hr = DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+                (&mut rect as *mut RECT).cast::<c_void>(),
+                std::mem::size_of::<RECT>() as u32,
+            );
+            if hr != 0 && GetWindowRect(hwnd, &mut rect) == 0 {
+                return None;
+            }
+            let w = (rect.right - rect.left) as f64;
+            let h = (rect.bottom - rect.top) as f64;
+            if w < 120.0 || h < 80.0 {
+                return None;
+            }
+            Some((rect.left as f64, rect.top as f64, w, h))
+        }
+    }
+
+    unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> i32 {
+        let state = &mut *(lparam as *mut EnumState);
+        if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+            return 1;
+        }
+        let mut cloaked: u32 = 0;
+        let hr = DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED as u32,
+            (&mut cloaked as *mut u32).cast::<c_void>(),
+            std::mem::size_of::<u32>() as u32,
+        );
+        if hr == 0 && cloaked != 0 {
+            return 1;
+        }
+
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let is_click_through_or_tool = (ex & (WS_EX_TRANSPARENT as isize)) != 0
+            || (ex & (WS_EX_TOOLWINDOW as isize)) != 0;
+        if is_click_through_or_tool {
+            return 1;
+        }
+
+        let mut pid: u32 = 0;
+        let _ = GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == state.self_pid {
+            return 1;
+        }
+
+        let Some(rect) = window_frame_rect(hwnd) else {
+            return 1;
+        };
+
+        let exe = exe_name_for_pid(pid).unwrap_or_default();
+        if exe.eq_ignore_ascii_case("Antigravity.exe") {
+            if rect.2 < 320.0 || rect.3 < 240.0 {
+                return 1;
+            }
+            let occluded = state
+                .front_rects
+                .iter()
+                .any(|front| rects_intersect(*front, rect, 4.0));
+            if !occluded {
+                state.found = Some(rect);
+            }
+            return 0;
+        }
+
+        state.front_rects.push(rect);
+        1
+    }
+
+    pub fn find_uncovered_antigravity_bounds() -> Option<(f64, f64, f64, f64)> {
+        let mut state = EnumState {
+            self_pid: std::process::id(),
+            front_rects: Vec::new(),
+            found: None,
+        };
+        unsafe {
+            let _ = EnumWindows(Some(enum_proc), (&mut state as *mut EnumState) as LPARAM);
+        }
+        state.found
+    }
+
+    pub fn configure_platform_window(win: &WebviewWindow) {
+        let Ok(hwnd_wrap) = win.hwnd() else {
+            return;
+        };
+        let hwnd = hwnd_wrap.0 as HWND;
+        unsafe {
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let next = (ex
+                | (WS_EX_LAYERED as isize)
+                | (WS_EX_TRANSPARENT as isize)
+                | (WS_EX_TOOLWINDOW as isize)
+                | (WS_EX_NOACTIVATE as isize))
+                & !(WS_EX_APPWINDOW as isize);
+            if next != ex {
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+            }
+        }
+    }
+
+    fn topmost_hwnd(app: &AppHandle, label: &str) -> Option<HWND> {
+        let win = app.get_webview_window(label)?;
+        if !win.is_visible().unwrap_or(false) {
+            return None;
+        }
+        let hwnd = win.hwnd().ok()?.0 as HWND;
+        let ex = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
+        if (ex & (WS_EX_TOPMOST as isize)) != 0 {
+            Some(hwnd)
+        } else {
+            None
+        }
+    }
+
+    pub fn apply_bounds_and_show(
+        app: &AppHandle,
+        win: &WebviewWindow,
+        bounds: (f64, f64, f64, f64),
+        was_visible: bool,
+    ) {
+        configure_platform_window(win);
+        let Ok(hwnd_wrap) = win.hwnd() else {
+            return;
+        };
+        let hwnd = hwnd_wrap.0 as HWND;
+        // Keep `agy-backdrop` below our own topmost Pet / Quick Chat windows
+        // while staying above Antigravity's normal-band working window.
+        let insert_after = topmost_hwnd(app, crate::pet::LABEL)
+            .or_else(|| topmost_hwnd(app, crate::chat::LABEL))
+            .unwrap_or(HWND_TOPMOST);
+        let flags = SWP_NOACTIVATE | if was_visible { 0 } else { SWP_SHOWWINDOW };
+        unsafe {
+            // Ensure the backdrop itself enters the topmost band first when newly shown.
+            if !was_visible && insert_after != HWND_TOPMOST {
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    bounds.0.round() as i32,
+                    bounds.1.round() as i32,
+                    bounds.2.round() as i32,
+                    bounds.3.round() as i32,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+            }
+            let _ = SetWindowPos(
+                hwnd,
+                insert_after,
+                bounds.0.round() as i32,
+                bounds.1.round() as i32,
+                bounds.2.round() as i32,
+                bounds.3.round() as i32,
+                flags,
+            );
+        }
+    }
+
+    pub fn hide_non_activating(win: &WebviewWindow) {
+        let Ok(hwnd_wrap) = win.hwnd() else {
+            return;
+        };
+        let hwnd = hwnd_wrap.0 as HWND;
+        unsafe {
+            let _ = SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+use windows::{
+    apply_bounds_and_show, configure_platform_window, find_uncovered_antigravity_bounds,
+    hide_non_activating,
+};
 
 #[cfg(test)]
 mod tests {

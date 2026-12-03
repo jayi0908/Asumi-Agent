@@ -320,7 +320,101 @@ fn play_worker(generation: u64, path: &Path, volume: f32, looping: bool) {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+fn play_worker(generation: u64, path: &Path, volume: f32, looping: bool) {
+    let script = r#"
+Add-Type -AssemblyName PresentationCore
+$player = New-Object System.Windows.Media.MediaPlayer
+$uri = [Uri]::new($env:ASUMI_AUDIO_PATH)
+$player.Open($uri)
+$player.Volume = [Math]::Max(0.0, [Math]::Min(1.0, [double]$env:ASUMI_AUDIO_VOL))
+$timeout = [DateTime]::UtcNow.AddSeconds(5)
+while (-not $player.NaturalDuration.HasTimeSpan -and [DateTime]::UtcNow -lt $timeout) {
+    Start-Sleep -Milliseconds 40
+}
+$player.Play()
+if ($player.NaturalDuration.HasTimeSpan) {
+    $dur = $player.NaturalDuration.TimeSpan.TotalMilliseconds
+    $elapsed = 0
+    while ($elapsed -lt $dur + 200) {
+        Start-Sleep -Milliseconds 120
+        $elapsed += 120
+        if ($player.Position.TotalMilliseconds -ge $dur - 60) { break }
+    }
+} else {
+    Start-Sleep -Seconds 3
+}
+$player.Stop()
+$player.Close()
+"#;
+    loop {
+        if PLAY_SEQ.load(Ordering::SeqCst) != generation {
+            return;
+        }
+        let child = crate::paths::powershell_command()
+            .args(["-Sta", "-Command", script])
+            .env("ASUMI_AUDIO_PATH", path)
+            .env("ASUMI_AUDIO_VOL", format!("{:.2}", volume.clamp(0.0, 1.0)))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        let Ok(child) = child else {
+            eprintln!("[asumi] Windows MediaPlayer failed to start for {}", path.display());
+            return;
+        };
+
+        if let Ok(mut guard) = PLAYER.lock() {
+            if PLAY_SEQ.load(Ordering::SeqCst) != generation {
+                let mut stale = child;
+                let _ = stale.kill();
+                let _ = stale.wait();
+                return;
+            }
+            *guard = Some((generation, child));
+        }
+
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            if PLAY_SEQ.load(Ordering::SeqCst) != generation {
+                return;
+            }
+            let finished = {
+                let Ok(mut guard) = PLAYER.lock() else {
+                    return;
+                };
+                match guard.as_mut() {
+                    Some((g, child)) if *g == generation => match child.try_wait() {
+                        Ok(Some(_)) => {
+                            *guard = None;
+                            true
+                        }
+                        Ok(None) => false,
+                        Err(_) => {
+                            *guard = None;
+                            true
+                        }
+                    },
+                    _ => return,
+                }
+            };
+            if finished {
+                break;
+            }
+        }
+
+        if !looping {
+            if let Ok(mut guard) = ACTIVE.lock() {
+                if guard.as_ref().map(|a| a.generation) == Some(generation) {
+                    *guard = None;
+                }
+            }
+            return;
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn play_worker(_generation: u64, path: &Path, _volume: f32, _looping: bool) {
     eprintln!("[asumi] audio playback not implemented on this platform: {}", path.display());
 }

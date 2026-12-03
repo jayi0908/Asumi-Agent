@@ -210,10 +210,59 @@ jobs:
           tauriScript: pnpm tauri
           args: --target x86_64-apple-darwin --config src-tauri/tauri.bundle.conf.json
 
+  build-windows:
+    name: Build Windows
+    runs-on: windows-latest
+    needs: prepare
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.TAG }}
+
+      - name: Install Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          run_install: false
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+          shared-key: windows
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Windows x86_64 and upload to draft release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CARGO_INCREMENTAL: 0
+        with:
+          tagName: ${{ needs.prepare.outputs.TAG }}
+          releaseName: Asumi Agent ${{ needs.prepare.outputs.TAG }}
+          releaseBody: ${{ needs.prepare.outputs.RELEASE_BODY }}
+          releaseDraft: true
+          prerelease: ${{ needs.prepare.outputs.IS_PRERELEASE == 'true' }}
+          includeRelease: true
+          tauriScript: pnpm tauri
+          args: --target x86_64-pc-windows-msvc
+
   finalize-release:
     name: Finalize Release
     runs-on: ubuntu-latest
-    needs: [prepare, build-macos]
+    needs: [prepare, build-macos, build-windows]
     permissions:
       contents: write
     steps:

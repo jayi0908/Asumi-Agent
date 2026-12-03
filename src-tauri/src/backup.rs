@@ -11,7 +11,7 @@
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -175,7 +175,7 @@ pub fn create_backup_archive(app: &AppHandle, out_tar_gz: &Path) -> Result<Value
         let _ = std::fs::create_dir_all(parent);
     }
 
-    let out = Command::new("/usr/bin/tar")
+    let out = crate::paths::tar_command()
         .arg("-czf")
         .arg(out_tar_gz)
         .arg("-C")
@@ -215,9 +215,11 @@ fn validate_tar_listing(verbose_listing: &str) -> Result<(), String> {
             return Err("备份包包含不安全的符号链接或硬链接，已拒绝恢复。".to_string());
         }
         if let Some(path_part) = trimmed.split_whitespace().last() {
-            let clean = path_part.trim_start_matches("./");
+            let clean = path_part.trim_start_matches("./").trim_start_matches(".\\");
             if path_part.starts_with('/')
-                || clean.split('/').any(|seg| seg == "..")
+                || path_part.starts_with('\\')
+                || path_part.contains(':')
+                || clean.split(['/', '\\']).any(|seg| seg == "..")
             {
                 return Err(format!("备份包包含非法路径 `{path_part}`，已拒绝恢复。"));
             }
@@ -236,7 +238,7 @@ pub fn restore_backup_archive(app: &AppHandle, archive_path: &Path) -> Result<Va
         return Err(format!("备份文件不存在：{}", archive_path.display()));
     }
 
-    let list_out = Command::new("/usr/bin/tar")
+    let list_out = crate::paths::tar_command()
         .arg("-tvzf")
         .arg(archive_path)
         .stdin(Stdio::null())
@@ -252,7 +254,7 @@ pub fn restore_backup_archive(app: &AppHandle, archive_path: &Path) -> Result<Va
     let stage = next_temp_path("restore-stage");
     std::fs::create_dir_all(&stage).map_err(|e| format!("创建临时解压目录失败：{e}"))?;
 
-    let extract_out = Command::new("/usr/bin/tar")
+    let extract_out = crate::paths::tar_command()
         .arg("-xzf")
         .arg(archive_path)
         .arg("-C")
@@ -437,7 +439,7 @@ fn webdav_request(
     let out_body = next_temp_path("dav-body");
     let timeout_str = timeout_secs.to_string();
 
-    let mut cmd = Command::new("/usr/bin/curl");
+    let mut cmd = crate::paths::curl_command();
     cmd.args([
         "-sS",
         "--max-time",
@@ -880,74 +882,45 @@ pub async fn backup_webdav_delete(file_name: String) -> Result<Value, String> {
 
 #[tauri::command]
 pub async fn backup_export_local(app: AppHandle) -> Result<Value, String> {
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = app;
-        return Err("本地文件保存弹窗目前仅支持 macOS".to_string());
-    }
-    #[cfg(target_os = "macos")]
-    {
-        tauri::async_runtime::spawn_blocking(move || {
-            let default_name = format!("{BACKUP_PREFIX}{}{BACKUP_EXT}", Local::now().format("%Y%m%d-%H%M%S"));
-            let script = format!(
-                r#"POSIX path of (choose file name with prompt "导出 Asumi 备份包" default name "{default_name}")"#
-            );
-            let out = Command::new("/usr/bin/osascript")
-                .args(["-e", &script])
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .output()
-                .map_err(|e| format!("无法打开保存窗口：{e}"))?;
-            if !out.status.success() {
-                return Ok(json!({ "ok": false, "cancelled": true }));
-            }
-            let raw_path = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if raw_path.is_empty() {
-                return Ok(json!({ "ok": false, "cancelled": true }));
-            }
-            let dest = if raw_path.ends_with(".tar.gz") || raw_path.ends_with(".tgz") {
-                PathBuf::from(raw_path)
-            } else {
-                PathBuf::from(format!("{raw_path}.tar.gz"))
-            };
-            create_backup_archive(&app, &dest)
-        })
-        .await
-        .map_err(|e| e.to_string())?
-    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let default_name = format!(
+            "{BACKUP_PREFIX}{}{BACKUP_EXT}",
+            Local::now().format("%Y%m%d-%H%M%S")
+        );
+        let Some(picked) = crate::dialogs::pick_save_file(
+            "导出 Asumi 备份包",
+            &default_name,
+            "Asumi 备份包 (*.tar.gz;*.tgz)|*.tar.gz;*.tgz|所有文件 (*.*)|*.*",
+        )?
+        else {
+            return Ok(json!({ "ok": false, "cancelled": true }));
+        };
+        let raw_path = picked.to_string_lossy().to_string();
+        let dest = if raw_path.ends_with(".tar.gz") || raw_path.ends_with(".tgz") {
+            picked
+        } else {
+            PathBuf::from(format!("{raw_path}.tar.gz"))
+        };
+        create_backup_archive(&app, &dest)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub async fn backup_import_local(app: AppHandle) -> Result<Value, String> {
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = app;
-        return Err("本地文件选择弹窗目前仅支持 macOS".to_string());
-    }
-    #[cfg(target_os = "macos")]
-    {
-        tauri::async_runtime::spawn_blocking(move || {
-            let script = r#"POSIX path of (choose file with prompt "选择要恢复的 Asumi 备份包（.tar.gz）")"#;
-            let out = Command::new("/usr/bin/osascript")
-                .args(["-e", script])
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .output()
-                .map_err(|e| format!("无法打开文件选择窗口：{e}"))?;
-            if !out.status.success() {
-                return Ok(json!({ "ok": false, "cancelled": true }));
-            }
-            let raw_path = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if raw_path.is_empty() {
-                return Ok(json!({ "ok": false, "cancelled": true }));
-            }
-            restore_backup_archive(&app, Path::new(&raw_path))
-        })
-        .await
-        .map_err(|e| e.to_string())?
-    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(picked) = crate::dialogs::pick_open_file(
+            "选择要恢复的 Asumi 备份包（.tar.gz）",
+            "Asumi 备份包 (*.tar.gz;*.tgz)|*.tar.gz;*.tgz|所有文件 (*.*)|*.*",
+        )?
+        else {
+            return Ok(json!({ "ok": false, "cancelled": true }));
+        };
+        restore_backup_archive(&app, &picked)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Lightweight background timer that periodically uploads a WebDAV backup when

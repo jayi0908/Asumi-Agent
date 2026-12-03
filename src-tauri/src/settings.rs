@@ -51,27 +51,534 @@ pub const KNOWN_HARNESSES: [&str; 3] = [
     "Antigravity",
 ];
 
-/// Check whether a macOS `.app` bundle with `name` exists in `/Applications` or `~/Applications`.
-pub fn harness_installed(name: &str) -> bool {
-    let bundle = format!("{name}.app");
-    if PathBuf::from("/Applications").join(&bundle).exists() {
-        return true;
-    }
-    if let Ok(home) = std::env::var("HOME") {
-        if PathBuf::from(home).join("Applications").join(&bundle).exists() {
-            return true;
-        }
-    }
-    false
+/// One discovered (or user-selected) external agent workbench application.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscoveredHarness {
+    pub name: String,
+    pub path: String,
 }
 
-/// Scan `/Applications` (and `~/Applications`) for installed supported Harnesses.
-pub fn detected_harnesses() -> Vec<String> {
-    KNOWN_HARNESSES
+static HARNESS_CACHE: Mutex<Option<Vec<DiscoveredHarness>>> = Mutex::new(None);
+
+/// Pure-Rust parser for Windows `.lnk` (`[MS-SHLLINK]`) files extracting the
+/// local target path from `LinkInfo` (preferring UTF-16LE `LocalBasePathOffsetUnicode`).
+pub fn parse_lnk_target_path(bytes: &[u8]) -> Option<PathBuf> {
+    // ShellLinkHeader is 76 bytes (0x4C) starting with header size 0x0000004C.
+    if bytes.len() < 76 {
+        return None;
+    }
+    let header_size = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    if header_size != 0x4C {
+        return None;
+    }
+    let link_flags = u32::from_le_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+    let has_id_list = (link_flags & 0x01) != 0;
+    let has_link_info = (link_flags & 0x02) != 0;
+    if !has_link_info {
+        return None;
+    }
+
+    let mut pos = 76usize;
+    if has_id_list {
+        if pos + 2 > bytes.len() {
+            return None;
+        }
+        let id_list_size = u16::from_le_bytes([bytes[pos], bytes[pos + 1]]) as usize;
+        pos = pos.checked_add(2 + id_list_size)?;
+    }
+
+    // LinkInfo header is at least 28 bytes.
+    if pos + 28 > bytes.len() {
+        return None;
+    }
+    let link_info_size =
+        u32::from_le_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]) as usize;
+    let link_info_header_size =
+        u32::from_le_bytes([bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]])
+            as usize;
+    let link_info_flags =
+        u32::from_le_bytes([bytes[pos + 8], bytes[pos + 9], bytes[pos + 10], bytes[pos + 11]]);
+    let info_end = pos.saturating_add(link_info_size).min(bytes.len());
+    if (link_info_flags & 0x01) == 0 {
+        return None;
+    }
+
+    // Prefer Unicode path when LinkInfoHeaderSize >= 0x24 (36 bytes).
+    if link_info_header_size >= 0x24 && pos + 32 <= info_end {
+        let uni_off = u32::from_le_bytes([
+            bytes[pos + 28],
+            bytes[pos + 29],
+            bytes[pos + 30],
+            bytes[pos + 31],
+        ]) as usize;
+        if uni_off > 0 && pos + uni_off + 2 <= info_end {
+            let mut u16s = Vec::new();
+            let mut cur = pos + uni_off;
+            while cur + 1 < info_end {
+                let code = u16::from_le_bytes([bytes[cur], bytes[cur + 1]]);
+                if code == 0 {
+                    break;
+                }
+                u16s.push(code);
+                cur += 2;
+            }
+            if !u16s.is_empty() {
+                let s = String::from_utf16_lossy(&u16s).trim().to_string();
+                if !s.is_empty() {
+                    return Some(PathBuf::from(s));
+                }
+            }
+        }
+    }
+
+    // Fallback: ANSI/GBK LocalBasePathOffset at +16.
+    let ansi_off = u32::from_le_bytes([
+        bytes[pos + 16],
+        bytes[pos + 17],
+        bytes[pos + 18],
+        bytes[pos + 19],
+    ]) as usize;
+    if ansi_off > 0 && pos + ansi_off < info_end {
+        let slice = &bytes[pos + ansi_off..info_end];
+        let nul = slice.iter().position(|&b| b == 0).unwrap_or(slice.len());
+        let raw = &slice[..nul];
+        let text = match std::str::from_utf8(raw) {
+            Ok(s) => s.trim().to_string(),
+            Err(_) => encoding_rs::GB18030.decode(raw).0.trim().to_string(),
+        };
+        if !text.is_empty() {
+            return Some(PathBuf::from(text));
+        }
+    }
+    None
+}
+
+/// Resolve a Windows `.lnk` shortcut (or directory containing a single workbench `.exe`)
+/// to its actual launchable executable path.
+#[cfg(target_os = "windows")]
+pub fn resolve_windows_shortcut_or_path(path: &std::path::Path) -> Option<PathBuf> {
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if ext == "lnk" && path.is_file() {
+        if let Ok(bytes) = std::fs::read(path) {
+            if let Some(target) = parse_lnk_target_path(&bytes) {
+                if target.is_file() {
+                    return Some(target);
+                }
+            }
+        }
+        // Fallback via WScript.Shell when `.lnk` omits LinkInfo.
+        let script = r#"[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $sh = New-Object -ComObject WScript.Shell; $s = $sh.CreateShortcut($env:ASUMI_LNK_PATH); if ($s.TargetPath) { Write-Output $s.TargetPath }"#;
+        if let Ok(out) = crate::paths::powershell_command()
+            .args(["-Command", script])
+            .env("ASUMI_LNK_PATH", path)
+            .output()
+        {
+            if out.status.success() {
+                let raw = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !raw.is_empty() {
+                    let target = PathBuf::from(raw);
+                    if target.is_file() {
+                        return Some(target);
+                    }
+                }
+            }
+        }
+        return Some(path.to_path_buf());
+    }
+    if path.is_file() {
+        return Some(path.to_path_buf());
+    }
+    if path.is_dir() {
+        // If user pointed at an install folder, find its primary `.exe`.
+        let dir_name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let mut fallback = None;
+        if let Ok(entries) = std::fs::read_dir(path) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if !p.is_file() {
+                    continue;
+                }
+                let e = p
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if e != "exe" {
+                    continue;
+                }
+                let stem = p
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if stem.contains("unins") || stem.contains("update") || stem.contains("setup") {
+                    continue;
+                }
+                if !dir_name.is_empty() && stem.contains(&dir_name) {
+                    return Some(p);
+                }
+                if fallback.is_none() {
+                    fallback = Some(p);
+                }
+            }
+        }
+        return fallback;
+    }
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn collect_start_menu_lnk_files(dir: &std::path::Path, depth: usize, out: &mut Vec<PathBuf>) {
+    if depth == 0 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            collect_start_menu_lnk_files(&p, depth - 1, out);
+        } else if p
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|e| e.eq_ignore_ascii_case("lnk"))
+            .unwrap_or(false)
+        {
+            out.push(p);
+        }
+    }
+}
+
+fn match_known_harness_name(stem: &str) -> Option<&'static str> {
+    let lower = stem.trim().to_ascii_lowercase();
+    if lower.is_empty() || lower.contains("uninstall") || lower.contains("卸载") {
+        return None;
+    }
+    for &known in &KNOWN_HARNESSES {
+        let kl = known.to_ascii_lowercase();
+        if lower == kl || lower == kl.replace(' ', "") || lower == kl.replace(' ', "-") {
+            return Some(known);
+        }
+    }
+    None
+}
+
+/// Normalize a user-picked executable / `.app` stem into a canonical known
+/// workbench name when recognized, or keep the trimmed stem as-is.
+pub fn canonical_harness_name(stem: &str) -> String {
+    let trimmed = stem.trim();
+    if let Some(known) = match_known_harness_name(trimmed) {
+        return known.to_string();
+    }
+    if trimmed.is_empty() {
+        "自定义工作台".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn find_windows_harness_in_dirs(name: &str) -> Option<PathBuf> {
+    let compact = name.replace(' ', "");
+    let slug = name.to_ascii_lowercase().replace(' ', "-");
+    let mut dirs = Vec::new();
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        let base = PathBuf::from(&local).join("Programs");
+        dirs.push(base.join(name));
+        dirs.push(base.join(&compact));
+        dirs.push(base.join(&slug));
+        dirs.push(PathBuf::from(&local).join(name));
+    }
+    for env_key in ["ProgramFiles", "ProgramFiles(x86)"] {
+        if let Ok(pf) = std::env::var(env_key) {
+            dirs.push(PathBuf::from(&pf).join(name));
+            dirs.push(PathBuf::from(&pf).join(&compact));
+        }
+    }
+    // Check common root install folders across mounted drives (e.g. D:\DSHU, D:\Antigravity).
+    for letter in b'C'..=b'Z' {
+        let root = PathBuf::from(format!("{}:\\", letter as char));
+        if !root.is_dir() {
+            continue;
+        }
+        dirs.push(root.join(name));
+        dirs.push(root.join(&compact));
+        if name == "DeepSeek Harness Uncensored" {
+            dirs.push(root.join("DSHU"));
+        } else if name == "DeepSeek Harness" {
+            dirs.push(root.join("DSH"));
+        }
+    }
+    for dir in dirs {
+        for exe_name in [
+            format!("{name}.exe"),
+            format!("{compact}.exe"),
+            format!("{slug}.exe"),
+        ] {
+            let candidate = dir.join(&exe_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn scan_windows_harnesses() -> Vec<DiscoveredHarness> {
+    let mut found: Vec<DiscoveredHarness> = Vec::new();
+    let mut seen_names = std::collections::HashSet::new();
+
+    // 1. Start Menu Programs (Windows' equivalent of macOS `/Applications` + `~/Applications`).
+    let mut lnks = Vec::new();
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        let user_sm = PathBuf::from(appdata).join(r"Microsoft\Windows\Start Menu\Programs");
+        collect_start_menu_lnk_files(&user_sm, 3, &mut lnks);
+    }
+    if let Ok(progdata) = std::env::var("ProgramData") {
+        let sys_sm = PathBuf::from(progdata).join(r"Microsoft\Windows\Start Menu\Programs");
+        collect_start_menu_lnk_files(&sys_sm, 3, &mut lnks);
+    }
+    for lnk in lnks {
+        let stem = lnk.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        if let Some(known) = match_known_harness_name(stem) {
+            if !seen_names.contains(known) {
+                if let Some(target) = resolve_windows_shortcut_or_path(&lnk) {
+                    if target.is_file() {
+                        seen_names.insert(known.to_string());
+                        found.push(DiscoveredHarness {
+                            name: known.to_string(),
+                            path: target.to_string_lossy().to_string(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Standard Program Files / LocalAppData\Programs / drive-root directories for any remaining known harnesses.
+    for &known in &KNOWN_HARNESSES {
+        if seen_names.contains(known) {
+            continue;
+        }
+        if let Some(exe) = find_windows_harness_in_dirs(known) {
+            seen_names.insert(known.to_string());
+            found.push(DiscoveredHarness {
+                name: known.to_string(),
+                path: exe.to_string_lossy().to_string(),
+            });
+        }
+    }
+
+    // Order by KNOWN_HARNESSES priority.
+    found.sort_by_key(|h| {
+        KNOWN_HARNESSES
+            .iter()
+            .position(|&k| k == h.name)
+            .unwrap_or(usize::MAX)
+    });
+    found
+}
+
+/// Locate an installed Windows `.exe` for a known external Harness desktop app.
+#[cfg(target_os = "windows")]
+pub fn find_windows_harness_exe(name: &str) -> Option<PathBuf> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(hit) = discovered_harnesses()
+        .into_iter()
+        .find(|h| h.name.eq_ignore_ascii_case(trimmed))
+    {
+        let p = PathBuf::from(&hit.path);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    find_windows_harness_in_dirs(trimmed)
+}
+
+/// Scan OS application locations (macOS `/Applications` & `~/Applications`;
+/// Windows Start Menu shortcuts + standard program folders across drives) for
+/// installed supported Harnesses. Cached in memory for snappy Settings opens.
+pub fn discovered_harnesses() -> Vec<DiscoveredHarness> {
+    if let Ok(guard) = HARNESS_CACHE.lock() {
+        if let Some(cached) = guard.as_ref() {
+            return cached.clone();
+        }
+    }
+    let result = {
+        #[cfg(target_os = "macos")]
+        {
+            let mut out = Vec::new();
+            for &name in &KNOWN_HARNESSES {
+                let bundle = format!("{name}.app");
+                let sys = PathBuf::from("/Applications").join(&bundle);
+                if sys.exists() {
+                    out.push(DiscoveredHarness {
+                        name: name.to_string(),
+                        path: sys.to_string_lossy().to_string(),
+                    });
+                    continue;
+                }
+                if let Some(home) = crate::paths::home_dir() {
+                    let usr = home.join("Applications").join(&bundle);
+                    if usr.exists() {
+                        out.push(DiscoveredHarness {
+                            name: name.to_string(),
+                            path: usr.to_string_lossy().to_string(),
+                        });
+                    }
+                }
+            }
+            out
+        }
+        #[cfg(target_os = "windows")]
+        {
+            scan_windows_harnesses()
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            Vec::new()
+        }
+    };
+    if let Ok(mut guard) = HARNESS_CACHE.lock() {
+        *guard = Some(result.clone());
+    }
+    result
+}
+
+/// Clear the cached harness scan so the next lookup re-scans disk.
+pub fn refresh_harness_cache() {
+    if let Ok(mut guard) = HARNESS_CACHE.lock() {
+        *guard = None;
+    }
+}
+
+/// Check whether an external Harness desktop app with `name` is installed.
+pub fn harness_installed(name: &str) -> bool {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    discovered_harnesses()
         .iter()
-        .filter(|name| harness_installed(name))
-        .map(|name| (*name).to_string())
-        .collect()
+        .any(|h| h.name.eq_ignore_ascii_case(trimmed))
+}
+
+/// Names of auto-discovered Harnesses on this machine.
+pub fn detected_harnesses() -> Vec<String> {
+    discovered_harnesses().into_iter().map(|h| h.name).collect()
+}
+
+fn merge_harnesses(
+    discovered: Vec<DiscoveredHarness>,
+    custom: &[DiscoveredHarness],
+    legacy_name: &str,
+    legacy_path: &str,
+) -> Vec<DiscoveredHarness> {
+    let mut list = discovered;
+    let mut upsert = |raw_name: &str, raw_path: &str| {
+        let path = raw_path.trim();
+        if path.is_empty() {
+            return;
+        }
+        let p = PathBuf::from(path);
+        if !p.exists() {
+            return;
+        }
+        let label = if !raw_name.trim().is_empty() {
+            canonical_harness_name(raw_name)
+        } else {
+            let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            canonical_harness_name(stem)
+        };
+        if let Some(existing) = list.iter_mut().find(|h| h.name.eq_ignore_ascii_case(&label)) {
+            existing.path = path.to_string();
+        } else if !list.iter().any(|h| h.path.eq_ignore_ascii_case(path)) {
+            list.push(DiscoveredHarness {
+                name: label,
+                path: path.to_string(),
+            });
+        }
+    };
+
+    for entry in custom {
+        upsert(&entry.name, &entry.path);
+    }
+    if !legacy_path.trim().is_empty() {
+        upsert(legacy_name, legacy_path);
+    }
+    list
+}
+
+/// Auto-discovered Harnesses merged with all valid user-browsed `custom_harnesses`
+/// (and any legacy `dsh_app_path`).
+pub fn effective_harnesses(current: &ShellSettings) -> Vec<DiscoveredHarness> {
+    merge_harnesses(
+        discovered_harnesses(),
+        &current.custom_harnesses,
+        &current.dsh_app,
+        &current.dsh_app_path,
+    )
+}
+
+/// Resolve any available workbench `(display_name, launch_path)` by name (case-insensitive).
+pub fn resolve_harness_by_name(name: &str) -> Option<(String, PathBuf)> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let current = get();
+    if let Some(hit) = effective_harnesses(&current)
+        .into_iter()
+        .find(|h| h.name.eq_ignore_ascii_case(trimmed))
+    {
+        return Some((hit.name, PathBuf::from(hit.path)));
+    }
+    None
+}
+
+/// Resolve the currently configured default primary workbench `(display_name, launch_path)`.
+/// Returns `None` when no default primary workbench is selected (`dsh_app` is empty).
+pub fn resolve_active_harness() -> Option<(String, PathBuf)> {
+    let current = get();
+    let name = current.dsh_app.trim();
+    if name.is_empty() {
+        return None;
+    }
+    if let Some(hit) = effective_harnesses(&current)
+        .into_iter()
+        .find(|h| h.name.eq_ignore_ascii_case(name))
+    {
+        return Some((hit.name, PathBuf::from(hit.path)));
+    }
+    let custom = current.dsh_app_path.trim();
+    if !custom.is_empty() {
+        let p = PathBuf::from(custom);
+        if p.exists() {
+            return Some((name.to_string(), p));
+        }
+    }
+    None
+}
+
+/// Short display label of the active workbench, or empty string when unconfigured.
+pub fn effective_harness_label() -> String {
+    resolve_active_harness()
+        .map(|(name, _)| name)
+        .unwrap_or_default()
 }
 
 const FILE: &str = "shell-settings.json";
@@ -152,8 +659,12 @@ pub struct ShellSettings {
     pub mcp_port: u16,
     /// When true, `asumi_say` speaks even long replies (replaces `/asumi`).
     pub force_speak: bool,
-    /// External agent app opened from the tray / pet context menu.
+    /// Default primary external agent app opened by double-click / tray left-click / handoff.
     pub dsh_app: String,
+    /// Resolved executable / `.app` path of the default primary workbench.
+    pub dsh_app_path: String,
+    /// Additional user-browsed workbench applications (persisted across restarts).
+    pub custom_harnesses: Vec<DiscoveredHarness>,
     /// Directory containing ambient/character audio files. Empty means `<repo>/assets/audio`.
     pub audio_dir: String,
     /// Default playback volume for `audio.rs` (0.05..=2.0).
@@ -252,10 +763,11 @@ pub struct ShellSettings {
 
 impl Default for ShellSettings {
     fn default() -> Self {
-        let default_harness = detected_harnesses()
-            .into_iter()
-            .next()
-            .unwrap_or_else(|| "DeepSeek Harness Uncensored".to_string());
+        let first_discovered = discovered_harnesses().into_iter().next();
+        let (default_harness, default_harness_path) = match first_discovered {
+            Some(h) => (h.name, h.path),
+            None => (String::new(), String::new()),
+        };
         Self {
             appearance: "fade".to_string(),
             presence: "always".to_string(),
@@ -286,6 +798,8 @@ impl Default for ShellSettings {
             mcp_port: crate::mcp::DEFAULT_PORT,
             force_speak: false,
             dsh_app: default_harness,
+            dsh_app_path: default_harness_path,
+            custom_harnesses: Vec::new(),
             audio_dir: String::new(),
             audio_volume: 0.8,
             feeds: Vec::new(),
@@ -365,16 +879,85 @@ impl ShellSettings {
         if self.mcp_port == 0 {
             self.mcp_port = crate::mcp::DEFAULT_PORT;
         }
-        // If the saved Harness app is empty or no longer installed, switch to an installed one.
-        let installed = detected_harnesses();
-        if self.dsh_app.trim().is_empty()
-            || (!installed.is_empty() && !harness_installed(self.dsh_app.trim()))
-        {
-            if let Some(first) = installed.into_iter().next() {
-                self.dsh_app = first;
-            } else if self.dsh_app.trim().is_empty() {
-                self.dsh_app = "DeepSeek Harness Uncensored".to_string();
+        // Sanitize persisted custom workbenches (drop missing paths, deduplicate by name).
+        let mut clean_custom: Vec<DiscoveredHarness> = Vec::new();
+        for entry in std::mem::take(&mut self.custom_harnesses) {
+            let path = entry.path.trim().to_string();
+            if path.is_empty() || !PathBuf::from(&path).exists() {
+                continue;
             }
+            let name = if !entry.name.trim().is_empty() {
+                canonical_harness_name(&entry.name)
+            } else {
+                let stem = PathBuf::from(&path)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_string();
+                canonical_harness_name(&stem)
+            };
+            if let Some(existing) = clean_custom
+                .iter_mut()
+                .find(|h| h.name.eq_ignore_ascii_case(&name))
+            {
+                existing.path = path;
+            } else {
+                clean_custom.push(DiscoveredHarness { name, path });
+            }
+        }
+        self.custom_harnesses = clean_custom;
+
+        // Migrate any valid legacy `dsh_app_path` into `custom_harnesses` so switching
+        // the default primary workbench never loses a user-browsed executable.
+        self.dsh_app = self.dsh_app.trim().to_string();
+        self.dsh_app_path = self.dsh_app_path.trim().to_string();
+        let installed = discovered_harnesses();
+        if !self.dsh_app_path.is_empty() && PathBuf::from(&self.dsh_app_path).exists() {
+            let mig_name = if !self.dsh_app.is_empty() {
+                canonical_harness_name(&self.dsh_app)
+            } else {
+                let stem = PathBuf::from(&self.dsh_app_path)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_string();
+                canonical_harness_name(&stem)
+            };
+            let matches_discovered = installed.iter().any(|h| {
+                h.name.eq_ignore_ascii_case(&mig_name)
+                    && h.path.eq_ignore_ascii_case(&self.dsh_app_path)
+            });
+            let already_custom = self
+                .custom_harnesses
+                .iter()
+                .any(|h| h.name.eq_ignore_ascii_case(&mig_name));
+            if !matches_discovered && !already_custom {
+                self.custom_harnesses.push(DiscoveredHarness {
+                    name: mig_name,
+                    path: self.dsh_app_path.clone(),
+                });
+            }
+        }
+
+        // Normalize default primary workbench (`dsh_app` / `dsh_app_path`):
+        // - Explicitly empty `dsh_app` stays empty ("不设默认").
+        // - Non-empty `dsh_app` resolves against merged discovered + custom workbenches,
+        //   falling back to the first available workbench if the previous one was uninstalled.
+        let available = merge_harnesses(installed, &self.custom_harnesses, "", "");
+        if self.dsh_app.is_empty() {
+            self.dsh_app_path.clear();
+        } else if let Some(matched) = available
+            .iter()
+            .find(|h| h.name.eq_ignore_ascii_case(&self.dsh_app))
+        {
+            self.dsh_app = matched.name.clone();
+            self.dsh_app_path = matched.path.clone();
+        } else if let Some(first) = available.into_iter().next() {
+            self.dsh_app = first.name;
+            self.dsh_app_path = first.path;
+        } else {
+            self.dsh_app.clear();
+            self.dsh_app_path.clear();
         }
         self.audio_volume = self.audio_volume.clamp(0.05, 2.0);
         self.caption_bg_opacity = self.caption_bg_opacity.clamp(0.0, 1.0);
@@ -505,4 +1088,139 @@ pub fn put(app: &AppHandle, next: ShellSettings) -> ShellSettings {
         }
     }
     next
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_windows_lnk_unicode_and_ansi_target_paths() {
+        // Minimal valid [MS-SHLLINK] with HasLinkInfo (0x02) + LinkInfoHeaderSize=0x24
+        // + VolumeIDAndLocalBasePath (0x01) + UTF-16LE LocalBasePathOffsetUnicode.
+        let mut buf = vec![0u8; 76];
+        buf[0..4].copy_from_slice(&0x4Cu32.to_le_bytes());
+        buf[20..24].copy_from_slice(&0x02u32.to_le_bytes()); // HasLinkInfo
+
+        let target = r"D:\DSHU\DeepSeek Harness Uncensored.exe";
+        let ansi = format!("{target}\0").into_bytes();
+        let uni: Vec<u8> = target
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .flat_map(|u| u.to_le_bytes())
+            .collect();
+
+        let header_size: u32 = 36;
+        let ansi_off = header_size;
+        let uni_off = ansi_off + ansi.len() as u32;
+        let info_size = uni_off + uni.len() as u32;
+
+        let mut info = vec![0u8; header_size as usize];
+        info[0..4].copy_from_slice(&info_size.to_le_bytes());
+        info[4..8].copy_from_slice(&header_size.to_le_bytes());
+        info[8..12].copy_from_slice(&0x01u32.to_le_bytes()); // VolumeIDAndLocalBasePath
+        info[16..20].copy_from_slice(&ansi_off.to_le_bytes());
+        info[28..32].copy_from_slice(&uni_off.to_le_bytes());
+
+        buf.extend_from_slice(&info);
+        buf.extend_from_slice(&ansi);
+        buf.extend_from_slice(&uni);
+
+        let parsed = parse_lnk_target_path(&buf).expect("should parse .lnk target");
+        assert_eq!(parsed, PathBuf::from(target));
+    }
+
+    #[test]
+    fn canonicalizes_known_and_custom_harness_names() {
+        assert_eq!(canonical_harness_name("antigravity"), "Antigravity");
+        assert_eq!(
+            canonical_harness_name("deepseek-harness-uncensored"),
+            "DeepSeek Harness Uncensored"
+        );
+        assert_eq!(canonical_harness_name("DeepSeekHarness"), "DeepSeek Harness");
+        assert_eq!(canonical_harness_name("Cursor"), "Cursor");
+        assert_eq!(canonical_harness_name("   "), "自定义工作台");
+    }
+
+    #[test]
+    fn merges_and_migrates_custom_harnesses_without_losing_entries() {
+        let dir = std::env::temp_dir().join(format!(
+            "asumi-harness-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let p1 = dir.join("CustomA.app");
+        let p2 = dir.join("CustomB.app");
+        let _ = std::fs::write(&p1, b"a");
+        let _ = std::fs::write(&p2, b"b");
+        let p1_s = p1.to_string_lossy().to_string();
+        let p2_s = p2.to_string_lossy().to_string();
+
+        // 1. merge_harnesses preserves multiple custom entries and deduplicates by name.
+        let merged = merge_harnesses(
+            vec![DiscoveredHarness {
+                name: "CustomA".to_string(),
+                path: p1_s.clone(),
+            }],
+            &[
+                DiscoveredHarness {
+                    name: "CustomA".to_string(),
+                    path: p2_s.clone(),
+                },
+                DiscoveredHarness {
+                    name: "CustomB".to_string(),
+                    path: p2_s.clone(),
+                },
+            ],
+            "",
+            "",
+        );
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].name, "CustomA");
+        assert_eq!(merged[0].path, p2_s);
+
+        let merged_distinct = merge_harnesses(
+            Vec::new(),
+            &[
+                DiscoveredHarness {
+                    name: "CustomA".to_string(),
+                    path: p1_s.clone(),
+                },
+                DiscoveredHarness {
+                    name: "CustomB".to_string(),
+                    path: p2_s.clone(),
+                },
+            ],
+            "",
+            "",
+        );
+        assert_eq!(merged_distinct.len(), 2);
+
+        // 2. normalized() migrates legacy `dsh_app_path` into `custom_harnesses`.
+        let mut legacy = ShellSettings::default();
+        legacy.dsh_app = "CustomA".to_string();
+        legacy.dsh_app_path = p1_s.clone();
+        legacy.custom_harnesses.clear();
+        let norm = legacy.normalized();
+        assert_eq!(norm.dsh_app, "CustomA");
+        assert_eq!(norm.dsh_app_path, p1_s);
+        assert!(norm
+            .custom_harnesses
+            .iter()
+            .any(|h| h.name == "CustomA" && h.path == p1_s));
+
+        // 3. Explicit empty `dsh_app` stays empty ("不设默认") while keeping custom_harnesses.
+        let mut cleared = norm;
+        cleared.dsh_app.clear();
+        cleared.dsh_app_path.clear();
+        let cleared = cleared.normalized();
+        assert!(cleared.dsh_app.is_empty());
+        assert!(cleared.dsh_app_path.is_empty());
+        assert!(cleared
+            .custom_harnesses
+            .iter()
+            .any(|h| h.name == "CustomA" && h.path == p1_s));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

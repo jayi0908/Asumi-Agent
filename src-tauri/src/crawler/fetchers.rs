@@ -114,29 +114,9 @@ fn decode_response_bytes(bytes: &[u8], content_type: &str) -> String {
         charset = "BIG5";
     }
 
-    #[cfg(target_os = "macos")]
-    {
-        if let Ok(mut child) = Command::new("/usr/bin/iconv")
-            .args(["-f", charset, "-t", "UTF-8//IGNORE"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-        {
-            if let Some(mut stdin) = child.stdin.take() {
-                let _ = stdin.write_all(bytes);
-            }
-            if let Ok(out) = child.wait_with_output() {
-                if out.status.success() && !out.stdout.is_empty() {
-                    if let Ok(decoded) = String::from_utf8(out.stdout) {
-                        return decoded;
-                    }
-                }
-            }
-        }
-    }
-
-    String::from_utf8_lossy(bytes).to_string()
+    let enc = encoding_rs::Encoding::for_label(charset.as_bytes()).unwrap_or(encoding_rs::GB18030);
+    let (decoded, _, _) = enc.decode(bytes);
+    decoded.into_owned()
 }
 
 fn parse_final_http_headers(raw_headers: &str) -> BTreeMap<String, String> {
@@ -193,7 +173,7 @@ fn execute_curl(target_id: &str, req: CurlRequest<'_>) -> Result<RawPayload, Str
     let _ = std::fs::write(&req_hdr_file, &header_lines);
     set_private_file_mode(&req_hdr_file);
 
-    let mut cmd = Command::new("/usr/bin/curl");
+    let mut cmd = crate::paths::curl_command();
     cmd.args([
         "-sS",
         "-L",
@@ -916,13 +896,26 @@ pub(super) fn run_external_script(
 
     let mut cmd = match ext.as_str() {
         "py" => {
-            let mut c = Command::new("python3");
+            let py = crate::paths::resolve_python_bin("");
+            let mut c = Command::new(py);
             c.arg(entry_path);
             c
         }
         "js" | "mjs" | "cjs" => {
             let mut c = Command::new("node");
             c.arg(entry_path);
+            c
+        }
+        #[cfg(target_os = "windows")]
+        "ps1" => {
+            let mut c = crate::paths::powershell_command();
+            c.args(["-ExecutionPolicy", "Bypass", "-File"]).arg(entry_path);
+            c
+        }
+        #[cfg(target_os = "windows")]
+        "bat" | "cmd" => {
+            let mut c = Command::new("cmd.exe");
+            c.arg("/C").arg(entry_path);
             c
         }
         "sh" => {

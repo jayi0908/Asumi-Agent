@@ -15,7 +15,7 @@ use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -44,9 +44,47 @@ const MAX_MESSAGES_PER_SESSION: usize = 60;
 static STREAM_GEN: AtomicU64 = AtomicU64::new(0);
 static SHOT_SEQ: AtomicU64 = AtomicU64::new(0);
 static SESSION_SEQ: AtomicU64 = AtomicU64::new(0);
+static BUILDING: AtomicBool = AtomicBool::new(false);
+static HIDE_GEN: AtomicU64 = AtomicU64::new(0);
 static ACTIVE_CURL: Mutex<Option<Child>> = Mutex::new(None);
 static STORE_LOCK: Mutex<()> = Mutex::new(());
 static NAMING_IN_FLIGHT: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
+
+struct BuildGuard;
+impl Drop for BuildGuard {
+    fn drop(&mut self) {
+        BUILDING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Reclaim Quick Chat's hidden WebView memory after 90s of inactivity so
+/// baseline RAM stays minimal during gaming or background work.
+fn schedule_idle_reclaim(app: &AppHandle) {
+    let gen = HIDE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(90));
+        if HIDE_GEN.load(Ordering::SeqCst) != gen {
+            return;
+        }
+        let streaming = ACTIVE_CURL.lock().map(|g| g.is_some()).unwrap_or(false);
+        if streaming {
+            return;
+        }
+        let h = handle.clone();
+        let _ = handle.run_on_main_thread(move || {
+            if HIDE_GEN.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            if let Some(win) = h.get_webview_window(LABEL) {
+                if !win.is_visible().unwrap_or(false) {
+                    let _ = win.destroy();
+                    eprintln!("[asumi] quick-chat webview reclaimed after idle");
+                }
+            }
+        });
+    });
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -194,7 +232,19 @@ fn emit_chat_event(app: &AppHandle, payload: &Value) {
 }
 
 /// Create the hidden Quick Chat window if it does not exist yet.
+/// Must be called from a background thread (never inside `run_on_main_thread`)
+/// so Windows WebView2 never re-enters its UI message pump.
 pub fn ensure_window(app: &AppHandle) {
+    if app.get_webview_window(LABEL).is_some() {
+        return;
+    }
+    if BUILDING
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    let _build_guard = BuildGuard;
     if app.get_webview_window(LABEL).is_some() {
         return;
     }
@@ -306,11 +356,10 @@ pub fn sync_beside_pet(app: &AppHandle) {
     }
 }
 
-/// Show and focus the Quick Chat window.
-pub fn open_window(app: &AppHandle) {
+fn show_existing_window_on_main(app: &AppHandle) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        ensure_window(&handle);
+        HIDE_GEN.fetch_add(1, Ordering::SeqCst);
         pet::reveal(&handle);
         position_window(&handle);
         if let Some(win) = handle.get_webview_window(LABEL) {
@@ -324,7 +373,21 @@ pub fn open_window(app: &AppHandle) {
     });
 }
 
-/// Hide the Quick Chat window.
+/// Show and focus the Quick Chat window, creating it lazily on a background thread.
+pub fn open_window(app: &AppHandle) {
+    HIDE_GEN.fetch_add(1, Ordering::SeqCst);
+    if app.get_webview_window(LABEL).is_some() {
+        show_existing_window_on_main(app);
+        return;
+    }
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        ensure_window(&handle);
+        show_existing_window_on_main(&handle);
+    });
+}
+
+/// Hide the Quick Chat window and schedule idle WebView reclamation.
 pub fn hide_window(app: &AppHandle) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
@@ -335,6 +398,7 @@ pub fn hide_window(app: &AppHandle) {
             let _ = win.hide();
         }
     });
+    schedule_idle_reclaim(app);
 }
 
 /// Begin dragging the borderless Quick Chat window from its custom title bar.
@@ -343,11 +407,14 @@ pub fn chat_start_drag(window: tauri::Window) {
     let _ = window.start_dragging();
 }
 
-/// Toggle Quick Chat visibility (`Cmd+E`).
+/// Toggle Quick Chat visibility (`Cmd+E` / `Ctrl+E`).
 pub fn toggle_window(app: &AppHandle) {
+    if app.get_webview_window(LABEL).is_none() {
+        open_window(app);
+        return;
+    }
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        ensure_window(&handle);
         if let Some(win) = handle.get_webview_window(LABEL) {
             let visible = win.is_visible().unwrap_or(false);
             let focused = win.is_focused().unwrap_or(false);
@@ -356,8 +423,10 @@ pub fn toggle_window(app: &AppHandle) {
                     "if (document.activeElement && document.activeElement.blur) document.activeElement.blur();",
                 );
                 let _ = win.hide();
+                schedule_idle_reclaim(&handle);
                 return;
             }
+            HIDE_GEN.fetch_add(1, Ordering::SeqCst);
             pet::reveal(&handle);
             position_window(&handle);
             let _ = win.show();
@@ -554,9 +623,90 @@ fn capture_screen_attachment(interactive: bool) -> Result<ChatAttachment, String
     })
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+fn capture_screen_attachment(interactive: bool) -> Result<ChatAttachment, String> {
+    let raw_frontmost = crate::mcp::frontmost_context().unwrap_or_default();
+    let frontmost = if raw_frontmost.to_ascii_lowercase().contains("asumi") {
+        String::new()
+    } else {
+        raw_frontmost
+    };
+    let seq = SHOT_SEQ.fetch_add(1, Ordering::Relaxed);
+    let raw_path =
+        std::env::temp_dir().join(format!("asumi-qshot-{}-{seq}.png", std::process::id()));
+    let jpg_path =
+        std::env::temp_dir().join(format!("asumi-qshot-{}-{seq}.jpg", std::process::id()));
+
+    crate::mcp::windows_capture_screen_to_png(&raw_path, None, interactive)?;
+
+    let (bytes, mime) = if let Ok(img) = image::open(&raw_path) {
+        let resized = if img.width() > 1440 || img.height() > 1440 {
+            img.thumbnail(1440, 1440)
+        } else {
+            img
+        };
+        let mut buf = Vec::new();
+        let mut cursor = std::io::Cursor::new(&mut buf);
+        if resized
+            .to_rgb8()
+            .write_to(&mut cursor, image::ImageFormat::Jpeg)
+            .is_ok()
+            && !buf.is_empty()
+        {
+            let _ = std::fs::write(&jpg_path, &buf);
+            (buf, "image/jpeg")
+        } else {
+            (std::fs::read(&raw_path).unwrap_or_default(), "image/png")
+        }
+    } else {
+        (std::fs::read(&raw_path).unwrap_or_default(), "image/png")
+    };
+
+    let ocr_target = if jpg_path.is_file() {
+        &jpg_path
+    } else {
+        &raw_path
+    };
+    let ocr_text = file_inspect::vision_ocr_image(ocr_target).unwrap_or_default();
+
+    let _ = std::fs::remove_file(&raw_path);
+    let _ = std::fs::remove_file(&jpg_path);
+
+    if bytes.len() < 32 {
+        return Err("截图为空，请重试".to_string());
+    }
+
+    let b64 = encode_base64(&bytes);
+    let label = if interactive {
+        "框选截图".to_string()
+    } else if !frontmost.is_empty() {
+        format!("屏幕截图（{frontmost}）")
+    } else {
+        "当前屏幕截图".to_string()
+    };
+    let kind_label = if ocr_text.trim().is_empty() {
+        "截图".to_string()
+    } else {
+        "截图 · OCR".to_string()
+    };
+
+    Ok(ChatAttachment {
+        kind: "image".to_string(),
+        name: label,
+        path: String::new(),
+        mime: mime.to_string(),
+        data_url: format!("data:{mime};base64,{b64}"),
+        text_preview: String::new(),
+        ocr_text,
+        frontmost_app: frontmost,
+        kind_label,
+        key_facts: Vec::new(),
+    })
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn capture_screen_attachment(_interactive: bool) -> Result<ChatAttachment, String> {
-    Err("屏幕截取目前仅支持 macOS".to_string())
+    Err("屏幕截取目前仅支持 macOS 与 Windows".to_string())
 }
 
 fn attachment_from_inspection(info: file_inspect::FileInspection) -> ChatAttachment {
@@ -1350,7 +1500,7 @@ fn stream_llm(
     std::fs::write(&req_path, body_json.to_string())
         .map_err(|e| format!("无法写入请求缓冲：{e}"))?;
 
-    let mut cmd = Command::new("/usr/bin/curl");
+    let mut cmd = crate::paths::curl_command();
     cmd.args([
         "-sS",
         "-N",
@@ -1560,7 +1710,7 @@ pub fn chat_bootstrap(app: AppHandle) -> Value {
         "voice": current.quick_chat_voice,
         "quiet": companion::is_quiet(),
         "theme": current.settings_theme,
-        "harness": current.dsh_app,
+        "harness": settings::effective_harness_label(),
         "provider": provider_info,
     })
 }
@@ -1595,10 +1745,7 @@ pub fn chat_toggle_voice(app: AppHandle) -> Value {
 pub fn chat_open_url(url: String) {
     let trimmed = url.trim();
     if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
-        #[cfg(target_os = "macos")]
-        {
-            let _ = Command::new("/usr/bin/open").arg(trimmed).spawn();
-        }
+        crate::paths::open_path_or_url(trimmed);
     }
 }
 
@@ -1653,49 +1800,23 @@ pub fn chat_capture_screen(app: AppHandle, interactive: bool) {
     capture_and_open(&app, interactive);
 }
 
-/// Let the user pick one or more files via native macOS file picker, inspect them
+/// Let the user pick one or more files via native OS file picker, inspect them
 /// strictly read-only, and return them as Quick Chat attachments.
 #[tauri::command]
 pub async fn chat_pick_files(_app: AppHandle) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        #[cfg(target_os = "macos")]
-        {
-            let script = r#"
-set chosen to choose file with prompt "选择要让 Asumi 读取的文件（只读，不会修改原文件）" with multiple selections allowed
-set out to ""
-repeat with f in chosen
-    set out to out & (POSIX path of f) & linefeed
-end repeat
-return out
-"#;
-            let output = Command::new("/usr/bin/osascript")
-                .arg("-e")
-                .arg(script)
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .output()
-                .map_err(|e| format!("无法打开文件选择器：{e}"))?;
-            if !output.status.success() {
-                let err = String::from_utf8_lossy(&output.stderr);
-                if err.contains("-128") || err.to_ascii_lowercase().contains("cancel") {
-                    return Ok(json!({ "ok": true, "cancelled": true, "attachments": [] }));
-                }
-                return Err(format!("文件选择失败：{}", err.trim()));
-            }
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            let mut attachments = Vec::new();
-            for line in stdout.lines().map(str::trim).filter(|l| !l.is_empty()).take(6) {
-                if let Some(info) = file_inspect::inspect_path(Path::new(line)) {
-                    attachments.push(attachment_from_inspection(info));
-                }
-            }
-            Ok(json!({ "ok": true, "cancelled": false, "attachments": attachments }))
+        let picked =
+            crate::dialogs::pick_files("选择要让 Asumi 读取的文件（只读，不会修改原文件）")?;
+        if picked.is_empty() {
+            return Ok(json!({ "ok": true, "cancelled": true, "attachments": [] }));
         }
-        #[cfg(not(target_os = "macos"))]
-        {
-            Err("文件选择目前仅支持 macOS".to_string())
+        let mut attachments = Vec::new();
+        for path in picked.into_iter().take(6) {
+            if let Some(info) = file_inspect::inspect_path(&path) {
+                attachments.push(attachment_from_inspection(info));
+            }
         }
+        Ok(json!({ "ok": true, "cancelled": false, "attachments": attachments }))
     })
     .await
     .map_err(|e| format!("任务执行失败：{e}"))?
@@ -1817,7 +1938,7 @@ pub fn chat_handoff_to_harness(app: AppHandle) -> Value {
             .unwrap_or_default()
     };
     let copied = inbox::copy_text_to_clipboard(&text);
-    menu::open_dsh();
+    menu::open_dsh(&app);
     json!({ "ok": true, "copied": copied })
 }
 
@@ -2022,7 +2143,7 @@ fn complete_with_llm(
     }
 
     let timeout_str = timeout_secs.clamp(5, 120).to_string();
-    let mut cmd = Command::new("/usr/bin/curl");
+    let mut cmd = crate::paths::curl_command();
     cmd.args([
         "-sS",
         "--max-time",
