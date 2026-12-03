@@ -1,6 +1,6 @@
 [package]
 name = "asumi-agent"
-version = "0.1.0"
+version = "0.2.0"
 description = "Asumi Desktop companion: standalone Tauri pet, voice pipeline, and MCP server"
 authors = ["jayi0908"]
 edition = "2021"
