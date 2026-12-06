@@ -377,6 +377,7 @@ pub(super) struct LoadedCustomComponent {
 pub(crate) struct SecretOverride {
     pub(crate) password: Option<String>,
     pub(crate) cookie: Option<String>,
+    pub(crate) auth_header: Option<String>,
     pub(crate) webhook_secret: Option<String>,
 }
 
@@ -761,16 +762,20 @@ pub fn builtin_components() -> Vec<ComponentMeta> {
         },
         ComponentMeta {
             id: "builtin:cas_sso".to_string(),
-            name: "CAS 统一身份认证抓取".to_string(),
+            name: "CAS / 统一身份认证抓取".to_string(),
             kind: "fetcher".to_string(),
             stage_hint: "fetch".to_string(),
             source: "builtin".to_string(),
-            description: "自动复用 Cookie 会话，失效时提取 execution/lt 等隐藏表单字段完成 CAS 单点登录并跟随 ticket 跳转；支持密码加密脚本钩子与备用 Cookie，凭据存入 macOS 钥匙串。".to_string(),
+            description: "支持 CAS / OIDC 统一身份认证下的 HTML 页面与异步 JSON/XHR 接口抓取：自动复用 Cookie 与 Token 会话，凭证失效时优先通过内置浏览器会话静默续期，也支持钥匙串凭据自动重登与密码加密脚本。".to_string(),
             path: String::new(),
             params_schema: vec![
-                param_spec("casLoginUrl", "CAS 登录地址（可留空自动跟随跳转）", "text", "https://sso.example.edu.cn/cas/login", json!("")),
-                param_spec("serviceUrl", "回调 Service 地址（默认目标地址）", "text", "留空默认使用上方目标地址", json!("")),
-                param_spec("username", "账号 / 学号", "text", "输入统一身份认证账号", json!("")),
+                param_spec("casLoginUrl", "统一身份认证登录地址（可留空自动识别）", "text", "https://sso.example.edu.cn/cas/login", json!("")),
+                param_spec("serviceUrl", "认证入口 / 前端页面地址（API 抓取时用于自动续期会话）", "text", "留空默认使用上方目标地址", json!("")),
+                select_param("method", "目标请求方法", "GET", &[("GET", "GET"), ("POST", "POST")]),
+                param_spec("headers", "自定义请求头（可选）", "textarea", "每行一条 Key: Value，如 X-Requested-With: XMLHttpRequest", json!("")),
+                param_spec("body", "请求体（POST 可选）", "textarea", "JSON 或表单内容", json!("")),
+                param_spec("autoWebviewRenew", "凭证过期时通过内置浏览器静默续期会话（适配 OIDC / SPA Token）", "boolean", "", json!(true)),
+                param_spec("username", "账号 / 学号（可选，用于免打开浏览器自动重登）", "text", "输入统一身份认证账号", json!("")),
                 param_spec("usernameField", "账号表单字段名", "text", "username", json!("username")),
                 param_spec("passwordField", "密码表单字段名", "text", "password", json!("password")),
                 param_spec("extraFormFields", "附加表单字段（可选）", "textarea", "每行 key=value，如 _eventId=submit", json!("")),

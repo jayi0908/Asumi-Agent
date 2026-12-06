@@ -55,6 +55,11 @@ pub struct CapturedApiCall {
     pub method: String,
     pub page_url: String,
     pub request_headers: BTreeMap<String, String>,
+    pub has_auth_header: bool,
+    /// Sensitive auth headers (e.g. `Authorization: Bearer ...`) captured locally for
+    /// Keychain persistence and preview testing; NEVER serialized to LLM prompts.
+    #[serde(default, skip_serializing)]
+    pub raw_auth_headers: BTreeMap<String, String>,
     pub request_body: String,
     pub status: u16,
     pub content_type: String,
@@ -70,6 +75,8 @@ impl Default for CapturedApiCall {
             method: "GET".to_string(),
             page_url: String::new(),
             request_headers: BTreeMap::new(),
+            has_auth_header: false,
+            raw_auth_headers: BTreeMap::new(),
             request_body: String::new(),
             status: 200,
             content_type: String::new(),
@@ -84,7 +91,9 @@ impl Default for CapturedApiCall {
 pub struct StagedBrowserSession {
     pub cookie_jar_netscape: String,
     pub cookie_header: String,
+    pub auth_header: String,
     pub cookie_names: Vec<String>,
+    pub cookie_domains: Vec<String>,
     pub detected_cas_url: String,
 }
 
@@ -113,6 +122,8 @@ struct RecorderState {
     current_url: String,
     page_title: String,
     detected_cas_url: String,
+    reauth_target_id: Option<String>,
+    reauth_target_name: String,
     navigations: Vec<NavRecord>,
     api_calls: Vec<CapturedApiCall>,
     dom_snapshot: Option<Value>,
@@ -309,11 +320,15 @@ fn random_hex(prefix: &str, len: usize) -> String {
 }
 
 fn looks_like_cas_url(url: &str) -> bool {
+    crawler::is_sso_login_url(url)
+}
+
+fn has_sso_callback_params(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
-    lower.contains("/cas/login")
-        || lower.contains("/authserver/login")
-        || lower.contains("/sso/login")
-        || lower.contains("ids.") && lower.contains("login")
+    lower.contains("ticket=st-")
+        || lower.contains("ticket=pt-")
+        || lower.contains("samlresponse=")
+        || (lower.contains("code=") && (lower.contains("state=") || lower.contains("session_state=")))
 }
 
 fn truncate_str(s: &str, max_chars: usize) -> String {
@@ -420,6 +435,8 @@ fn snapshot_status_json(app: &AppHandle) -> Value {
             "currentUrl": s.current_url,
             "pageTitle": s.page_title,
             "detectedCasUrl": s.detected_cas_url,
+            "reauthTargetId": s.reauth_target_id.clone().unwrap_or_default(),
+            "reauthTargetName": s.reauth_target_name,
             "apiCount": s.api_calls.len(),
             "navCount": s.navigations.len(),
             "hasDomSnapshot": s.dom_snapshot.is_some(),
@@ -433,6 +450,8 @@ fn snapshot_status_json(app: &AppHandle) -> Value {
             "currentUrl": "",
             "pageTitle": "",
             "detectedCasUrl": "",
+            "reauthTargetId": "",
+            "reauthTargetName": "",
             "apiCount": 0,
             "navCount": 0,
             "hasDomSnapshot": false,
@@ -567,13 +586,15 @@ pub fn handle_uri_scheme_request(
 // Injected Proxy Browser Recorder & Shadow-DOM HUD Script
 // ─────────────────────────────────────────────────────────────────────────────
 
-fn build_recorder_init_script(token: &str) -> String {
+fn build_recorder_init_script(token: &str, reauth_mode: bool) -> String {
     let token_json = serde_json::to_string(token).unwrap_or_else(|_| "\"\"".to_string());
+    let reauth_js = if reauth_mode { "true" } else { "false" };
     format!(
         r#"(() => {{
   if (window.__asumiRecorderBooted) return;
   window.__asumiRecorderBooted = true;
   const TOKEN = {token_json};
+  const REAUTH_MODE = {reauth_js};
   const IS_TOP = window === window.top;
   const STATIC_RE = /\.(png|jpe?g|gif|webp|svg|ico|css|woff2?|ttf|otf|eot|mp3|mp4|webm|pdf|zip)(\?|#|$)/i;
   const TPL_RE = /\[\[[\s\S]*?\]\]|\u007b\u007b[\s\S]*?\u007d\u007d|《》|「」/;
@@ -641,17 +662,27 @@ fn build_recorder_init_script(token: &str) -> String {
     }}
   }};
 
-  function sanitizeHeaders(hdrs) {{
-    const out = {{}};
-    if (!hdrs) return out;
+  function isSensitiveAuthHeader(kl) {{
+    return kl === 'authorization' || kl === 'x-auth-token' || kl === 'x-access-token' || kl === 'token' || kl === 'satoken' || kl === 'authentication';
+  }}
+
+  function splitHeaders(hdrs) {{
+    const safe = {{}};
+    const auth = {{}};
+    if (!hdrs) return {{ safe, auth }};
     const entries = hdrs instanceof Headers ? Array.from(hdrs.entries())
       : Array.isArray(hdrs) ? hdrs : Object.entries(hdrs);
     for (const [k, v] of entries) {{
       const kl = String(k || '').toLowerCase();
-      if (!kl || kl === 'cookie' || kl === 'authorization' || kl === 'x-asumi-token') continue;
-      out[k] = String(v || '').slice(0, 200);
+      if (!kl || kl === 'cookie' || kl === 'x-asumi-token') continue;
+      if (isSensitiveAuthHeader(kl)) {{
+        const val = String(v || '').slice(0, 4096);
+        if (val) auth[k] = val;
+      }} else {{
+        safe[k] = String(v || '').slice(0, 200);
+      }}
     }}
-    return out;
+    return {{ safe, auth }};
   }}
 
   function shouldRecordUrl(u) {{
@@ -672,7 +703,10 @@ fn build_recorder_init_script(token: &str) -> String {
     window.fetch = function(input, init) {{
       const reqUrl = typeof input === 'string' ? input : (input && input.url) || '';
       const method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
-      const reqHeaders = sanitizeHeaders((init && init.headers) || (input && input.headers));
+      const hdrSplit = splitHeaders((init && init.headers) || (input && input.headers));
+      const reqHeaders = hdrSplit.safe;
+      const rawAuthHeaders = hdrSplit.auth;
+      const hasAuthHeader = Object.keys(rawAuthHeaders).length > 0;
       let reqBody = '';
       if (init && typeof init.body === 'string') reqBody = init.body.slice(0, 4000);
       const absUrl = (() => {{ try {{ return new URL(reqUrl, location.href).href; }} catch (_) {{ return reqUrl; }} }})();
@@ -691,6 +725,8 @@ fn build_recorder_init_script(token: &str) -> String {
                 method,
                 pageUrl: location.href,
                 requestHeaders: reqHeaders,
+                hasAuthHeader,
+                rawAuthHeaders,
                 requestBody: reqBody,
                 status: resp.status || 200,
                 contentType: ct,
@@ -712,14 +748,20 @@ fn build_recorder_init_script(token: &str) -> String {
     this.__asumiMeta = {{
       method: String(method || 'GET').toUpperCase(),
       url: (() => {{ try {{ return new URL(String(url || ''), location.href).href; }} catch (_) {{ return String(url || ''); }} }})(),
-      headers: {{}}
+      headers: {{}},
+      authHeaders: {{}}
     }};
     return origOpen.apply(this, arguments);
   }};
   XMLHttpRequest.prototype.setRequestHeader = function(k, v) {{
     if (this.__asumiMeta) {{
       const kl = String(k || '').toLowerCase();
-      if (kl !== 'cookie' && kl !== 'authorization') {{
+      if (kl === 'cookie' || kl === 'x-asumi-token') {{
+        // ignore
+      }} else if (isSensitiveAuthHeader(kl)) {{
+        const val = String(v || '').slice(0, 4096);
+        if (val) this.__asumiMeta.authHeaders[k] = val;
+      }} else {{
         this.__asumiMeta.headers[k] = String(v || '').slice(0, 200);
       }}
     }}
@@ -737,11 +779,14 @@ fn build_recorder_init_script(token: &str) -> String {
           if (!txt || txt.length > 262144) return;
           apiCapturedCount += 1;
           updateHudCount();
+          const hasAuthHeader = Object.keys(meta.authHeaders || {{}}).length > 0;
           pushApiEvent({{
             url: meta.url,
             method: meta.method,
             pageUrl: location.href,
             requestHeaders: meta.headers,
+            hasAuthHeader,
+            rawAuthHeaders: meta.authHeaders || {{}},
             requestBody: reqBody,
             status: this.status || 200,
             contentType: ct,
@@ -928,11 +973,11 @@ fn build_recorder_init_script(token: &str) -> String {
     const dot = document.createElement('span');
     dot.className = 'dot';
     const label = document.createElement('span');
-    label.textContent = 'Asumi 录制中';
+    label.textContent = REAUTH_MODE ? 'Asumi 登录续期' : 'Asumi 录制中';
     const countEl = document.createElement('span');
     countEl.className = 'count';
-    countEl.textContent = '已捕获 ' + apiCapturedCount + ' 个接口';
-    window.__asumiHudCountEl = countEl;
+    countEl.textContent = REAUTH_MODE ? '请完成登录后点击右侧保存' : ('已捕获 ' + apiCapturedCount + ' 个接口');
+    if (!REAUTH_MODE) window.__asumiHudCountEl = countEl;
 
     const backBtn = document.createElement('button');
     backBtn.textContent = '←';
@@ -949,7 +994,7 @@ fn build_recorder_init_script(token: &str) -> String {
 
     const doneBtn = document.createElement('button');
     doneBtn.className = 'primary';
-    doneBtn.textContent = '就抓这页，生成爬取对象';
+    doneBtn.textContent = REAUTH_MODE ? '已完成登录，更新会话并关闭' : '就抓这页，生成爬取对象';
 
     // Element picker hover highlight
     let lastHover = null;
@@ -997,17 +1042,21 @@ fn build_recorder_init_script(token: &str) -> String {
 
     doneBtn.onclick = () => {{
       doneBtn.disabled = true;
-      doneBtn.textContent = '正在采集流量与页面…';
+      doneBtn.textContent = REAUTH_MODE ? '正在保存最新会话…' : '正在采集流量与页面…';
       try {{
-        location.href = 'asumicmd://finish?token=' + encodeURIComponent(TOKEN);
+        location.href = (REAUTH_MODE ? 'asumicmd://finish-reauth?token=' : 'asumicmd://finish?token=') + encodeURIComponent(TOKEN);
       }} catch (_) {{}}
       setTimeout(() => {{
         doneBtn.disabled = false;
-        doneBtn.textContent = '就抓这页，生成爬取对象';
+        doneBtn.textContent = REAUTH_MODE ? '已完成登录，更新会话并关闭' : '就抓这页，生成爬取对象';
       }}, 2500);
     }};
 
-    bar.append(dot, label, countEl, backBtn, reloadBtn, pickBtn, doneBtn);
+    if (REAUTH_MODE) {{
+      bar.append(dot, label, countEl, backBtn, reloadBtn, doneBtn);
+    }} else {{
+      bar.append(dot, label, countEl, backBtn, reloadBtn, pickBtn, doneBtn);
+    }}
     shadow.append(style, bar);
     document.body.append(host);
   }}
@@ -1030,45 +1079,89 @@ fn build_recorder_init_script(token: &str) -> String {
 // Cookie Export Helpers (`WKHTTPCookieStore` -> Netscape Cookie Jar + Header)
 // ─────────────────────────────────────────────────────────────────────────────
 
-fn format_netscape_cookie_jar(cookies: &[(String, String, String, String, bool, bool)]) -> String {
+fn is_ip_or_single_label_host(host: &str) -> bool {
+    let clean = host.trim().trim_start_matches('.');
+    if clean.is_empty() || !clean.contains('.') {
+        return true;
+    }
+    clean.parse::<std::net::IpAddr>().is_ok()
+}
+
+fn format_netscape_cookie_jar(cookies: &[(String, String, String, String, i64, bool, bool)]) -> String {
     let mut out = String::from("# Netscape HTTP Cookie File\n# Exported by Asumi Proxy Browser\n\n");
-    for (name, value, domain, path, http_only, secure) in cookies {
-        if name.trim().is_empty() || domain.trim().is_empty() {
+    let now_ts = now_unix() as i64;
+    for (name, value, domain, path, expires_ts, http_only, secure) in cookies {
+        let clean_dom = domain.trim().trim_start_matches('.');
+        if name.trim().is_empty() || clean_dom.is_empty() {
             continue;
         }
-        let include_subdomains = if domain.starts_with('.') { "TRUE" } else { "FALSE" };
-        let dom_field = if *http_only {
-            format!("#HttpOnly_{domain}")
+        // Skip already-expired persistent cookies
+        if *expires_ts > 0 && *expires_ts < now_ts {
+            continue;
+        }
+        // In Rust's `cookie` crate (used by Tauri/wry), `Cookie::domain()` strips any leading `.`.
+        // For multi-label DNS domains (e.g. `zju.edu.cn`, `zdbk.zju.edu.cn`), emitting `.domain` + `TRUE`
+        // ensures `curl` sends parent-domain SSO cookies (e.g. `iPlanetDirectoryPro`, `CASTGC`)
+        // to subdomains, while IP literals and `localhost` stay host-only (`FALSE`).
+        let (norm_dom, include_subdomains) = if is_ip_or_single_label_host(clean_dom) {
+            (clean_dom.to_string(), "FALSE")
         } else {
-            domain.clone()
+            (format!(".{clean_dom}"), "TRUE")
+        };
+        let dom_field = if *http_only {
+            format!("#HttpOnly_{norm_dom}")
+        } else {
+            norm_dom
         };
         let secure_flag = if *secure { "TRUE" } else { "FALSE" };
         let path_val = if path.trim().is_empty() { "/" } else { path.as_str() };
+        let exp = (*expires_ts).max(0);
         out.push_str(&format!(
-            "{dom_field}\t{include_subdomains}\t{path_val}\t{secure_flag}\t0\t{name}\t{value}\n"
+            "{dom_field}\t{include_subdomains}\t{path_val}\t{secure_flag}\t{exp}\t{name}\t{value}\n"
         ));
     }
     out
 }
 
-fn collect_browser_cookies(app: &AppHandle, target_url: &str) -> StagedBrowserSession {
-    let Some(win) = app.get_webview_window(LABEL) else {
-        return StagedBrowserSession::default();
-    };
+fn format_auth_headers_text(auth_headers: &BTreeMap<String, String>) -> String {
+    auth_headers
+        .iter()
+        .filter(|(k, v)| !k.trim().is_empty() && !v.trim().is_empty())
+        .map(|(k, v)| format!("{}: {}", k.trim(), v.trim()))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Export all cookies (with Netscape subdomain normalization) and optional auth headers
+/// from any Tauri WebviewWindow (`crawler-browser` or hidden renewal WebView).
+pub(crate) fn export_window_session(
+    win: &tauri::WebviewWindow,
+    target_url: &str,
+    auth_headers: &BTreeMap<String, String>,
+) -> StagedBrowserSession {
     let all_cookies = win.cookies().unwrap_or_default();
     let mut jar_rows = Vec::new();
     let mut names = Vec::new();
+    let mut domains = Vec::new();
     for c in &all_cookies {
         let name = c.name().to_string();
         let value = c.value().to_string();
         let domain = c.domain().unwrap_or("").to_string();
         let path = c.path().unwrap_or("/").to_string();
+        let expires_ts = c
+            .expires_datetime()
+            .map(|dt| dt.unix_timestamp())
+            .unwrap_or(0);
         let http_only = c.http_only().unwrap_or(false);
         let secure = c.secure().unwrap_or(false);
         if !names.contains(&name) {
             names.push(name.clone());
         }
-        jar_rows.push((name, value, domain, path, http_only, secure));
+        let clean_dom = domain.trim().trim_start_matches('.').to_ascii_lowercase();
+        if !clean_dom.is_empty() && !domains.contains(&clean_dom) {
+            domains.push(clean_dom);
+        }
+        jar_rows.push((name, value, domain, path, expires_ts, http_only, secure));
     }
 
     let cookie_header = if let Ok(parsed_url) = Url::parse(target_url) {
@@ -1091,9 +1184,53 @@ fn collect_browser_cookies(app: &AppHandle, target_url: &str) -> StagedBrowserSe
     StagedBrowserSession {
         cookie_jar_netscape: format_netscape_cookie_jar(&jar_rows),
         cookie_header,
+        auth_header: format_auth_headers_text(auth_headers),
         cookie_names: names,
+        cookie_domains: domains,
         detected_cas_url,
     }
+}
+
+fn collect_browser_cookies(
+    app: &AppHandle,
+    target_url: &str,
+    auth_headers: &BTreeMap<String, String>,
+) -> StagedBrowserSession {
+    let Some(win) = app.get_webview_window(LABEL) else {
+        return StagedBrowserSession::default();
+    };
+    export_window_session(&win, target_url, auth_headers)
+}
+
+fn infer_cas_url_from_cookie_domains(domains: &[String], target_url: &str) -> String {
+    let target_host = Url::parse(target_url)
+        .ok()
+        .and_then(|u| u.host_str().map(|s| s.to_ascii_lowercase()))
+        .unwrap_or_default();
+    for dom in domains {
+        if dom.starts_with("zjuam.") {
+            return format!("https://{dom}/cas/login");
+        }
+    }
+    for dom in domains {
+        if dom.starts_with("authserver.") || dom.starts_with("cas.") || dom.starts_with("ids.") {
+            // Only infer if same organizational suffix or target is a campus IP
+            let is_ip = target_host.parse::<std::net::IpAddr>().is_ok();
+            let same_org = dom
+                .split_once('.')
+                .map(|(_, suf)| target_host.ends_with(suf))
+                .unwrap_or(false);
+            if is_ip || same_org {
+                let path = if dom.starts_with("authserver.") {
+                    "/authserver/login"
+                } else {
+                    "/cas/login"
+                };
+                return format!("https://{dom}{path}");
+            }
+        }
+    }
+    String::new()
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1177,22 +1314,53 @@ fn heuristic_synthesize(
             .map(|(k, v)| format!("{k}: {v}"))
             .collect::<Vec<_>>()
             .join("\n");
+        let service_url = if !best_api.page_url.trim().is_empty() {
+            best_api.page_url.as_str()
+        } else {
+            current_url
+        };
+        let needs_cas = !detected_cas_url.is_empty() || best_api.has_auth_header;
+        let fetcher = if needs_cas {
+            json!({
+                "componentId": "builtin:cas_sso",
+                "params": {
+                    "casLoginUrl": detected_cas_url,
+                    "serviceUrl": service_url,
+                    "method": best_api.method,
+                    "headers": headers_str,
+                    "body": best_api.request_body,
+                    "autoWebviewRenew": true,
+                    "timeoutSecs": 30
+                }
+            })
+        } else {
+            json!({
+                "componentId": "builtin:http_public",
+                "params": {
+                    "method": best_api.method,
+                    "headers": headers_str,
+                    "body": best_api.request_body,
+                    "useCookieJar": has_cookies
+                }
+            })
+        };
         return json!({
-            "explanation": format!("在浏览器流量中捕获到高置信度异步数据接口（{} {}），已自动配置 JSON 解析并继承浏览器会话。", best_api.method, best_api.url),
+            "explanation": format!(
+                "在浏览器流量中捕获到高置信度异步数据接口（{} {}），已自动配置 JSON 解析{}。",
+                best_api.method,
+                best_api.url,
+                if needs_cas {
+                    "与「CAS / 统一身份认证抓取」（凭证失效时将自动续期会话）"
+                } else {
+                    "并继承浏览器会话"
+                }
+            ),
             "target": {
                 "name": name,
                 "url": best_api.url,
                 "note": goal,
                 "enabled": true,
-                "fetcher": {
-                    "componentId": "builtin:http_public",
-                    "params": {
-                        "method": best_api.method,
-                        "headers": headers_str,
-                        "body": best_api.request_body,
-                        "useCookieJar": has_cookies
-                    }
-                },
+                "fetcher": fetcher,
                 "processors": [{ "componentId": "builtin:json_extract", "params": { "maxItems": 30 } }],
                 "schedule": { "mode": "interval", "intervalMins": 30, "dailyTimes": ["09:00", "18:00"] },
                 "notifySystem": true,
@@ -1275,12 +1443,14 @@ fn build_synthesizer_system_prompt() -> &'static str {
 - 优先在 `builtin:json_extract` 中使用 `typeField` + `typeTemplates` + `enumMap` + `|` 多字段回退 + `| datetime` 时间本地化，把每一种通知 `type` 和多态 `payload` 直接渲染成流畅的自然语言中文句子！
 
 【可用内置抓取组件（Fetcher）】
-1. `builtin:http_public`: params = { method: "GET"|"POST", headers: "Key: Value\n...", body: "...", useCookieJar: true|false, timeoutSecs: 25 }
-   - **首选（速度快、稳定）**：如果页面通过 XHR/Fetch 异步接口返回清晰的 JSON 列表，将 `target.url` 设为该 XHR 接口 URL，设置 `useCookieJar: true`（程序自动继承浏览器 HttpOnly Cookie），并用下方升级版 `builtin:json_extract` 将结构化字段渲染为自然语言！
-2. `builtin:webview_dom`: params = { waitForSelector: ".notification-item", waitMs: 4000 }
+1. `builtin:cas_sso`（**统一身份认证 / 登录态保护网站首选**）：
+   params = { casLoginUrl: "...", serviceUrl: "前端页面或入口地址", method: "GET"|"POST", headers: "Key: Value\n...", body: "...", autoWebviewRenew: true, usernameField: "username", passwordField: "password", timeoutSecs: 30 }
+   - **只要导航链经过 CAS / OIDC / Keycloak 统一身份认证（`detectedCasLoginUrl` 非空），或目标接口需要登录态 / `hasAuthHeader: true`**：无论是 HTML 页面还是异步 JSON/XHR 接口，**必须选用 `builtin:cas_sso`（切勿误选 `builtin:http_public`）**！
+   - 当数据源是异步 XHR/Fetch 接口时，将 `target.url` 设为接口 URL，`params.serviceUrl` 设为当前前端页面 `currentUrl`（用于凭证过期时自动续期会话），保留 `method`/`headers`/`body`，设置 `autoWebviewRenew: true`，并搭配 `builtin:json_extract`！
+2. `builtin:http_public`: params = { method: "GET"|"POST", headers: "Key: Value\n...", body: "...", useCookieJar: true|false, timeoutSecs: 25 }
+   - **仅用于无需统一身份认证的公开网页、公开 RSS/Atom 或免登录 JSON 接口**。
+3. `builtin:webview_dom`: params = { waitForSelector: ".notification-item", waitMs: 4000 }
    - 当无法直接找到稳定 JSON 接口、或页面高度依赖复杂前端计算时使用：在隐藏 WebKit 中执行页面 JS 并输出真实渲染后的 DOM HTML，必须搭配 `builtin:html_selector` 使用（切勿搭配 `builtin:json_extract`）。
-3. `builtin:cas_sso`: params = { casLoginUrl: "...", serviceUrl: "", usernameField: "username", passwordField: "password", timeoutSecs: 30 }
-   - 当导航链经过 CAS 统一身份认证且目标直接是服务端渲染 HTML 页面时选用。
 
 【可用内置处理组件（Processor，可多步串联）】
 1. `builtin:rss_atom`: params = { maxItems: 30 }
@@ -1526,6 +1696,100 @@ fn parse_target_and_custom(v: &Value) -> Option<(String, CrawlerTarget, Option<P
     Some((explanation, target, custom))
 }
 
+fn find_matching_api_call<'a>(
+    api_calls: &'a [CapturedApiCall],
+    target_url: &str,
+) -> Option<&'a CapturedApiCall> {
+    if target_url.trim().is_empty() {
+        return None;
+    }
+    if let Some(exact) = api_calls.iter().find(|c| c.url == target_url) {
+        return Some(exact);
+    }
+    let parsed_tgt = Url::parse(target_url).ok();
+    api_calls.iter().find(|c| {
+        if let (Some(ref t), Ok(cu)) = (&parsed_tgt, Url::parse(&c.url)) {
+            t.origin() == cu.origin() && t.path() == cu.path()
+        } else {
+            false
+        }
+    })
+}
+
+fn upgrade_target_to_cas_if_needed(
+    target: &mut CrawlerTarget,
+    explanation: &mut String,
+    requires_auth: bool,
+    cas_login_url: &str,
+    service_url: &str,
+) {
+    if !requires_auth {
+        return;
+    }
+    if target.fetcher.component_id == "builtin:http_public" {
+        let old = target.fetcher.params.clone();
+        let method = old
+            .get("method")
+            .and_then(|v| v.as_str())
+            .unwrap_or("GET")
+            .to_string();
+        let headers = old
+            .get("headers")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let body = old
+            .get("body")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        target.fetcher.component_id = "builtin:cas_sso".to_string();
+        target.fetcher.params = json!({
+            "casLoginUrl": cas_login_url,
+            "serviceUrl": service_url,
+            "method": method,
+            "headers": headers,
+            "body": body,
+            "autoWebviewRenew": true,
+            "timeoutSecs": 30
+        });
+        if !explanation.contains("统一身份认证") && !explanation.contains("CAS") {
+            *explanation = format!(
+                "检测到目标受统一身份认证 / 登录态保护，已自动配置为「CAS / 统一身份认证抓取」并绑定入口页自动续期会话。{explanation}"
+            );
+        }
+    } else if target.fetcher.component_id == "builtin:cas_sso" {
+        if let Some(obj) = target.fetcher.params.as_object_mut() {
+            if !cas_login_url.is_empty()
+                && obj
+                    .get("casLoginUrl")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.trim().is_empty())
+                    .unwrap_or(true)
+            {
+                obj.insert(
+                    "casLoginUrl".to_string(),
+                    Value::String(cas_login_url.to_string()),
+                );
+            }
+            if !service_url.is_empty()
+                && obj
+                    .get("serviceUrl")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.trim().is_empty())
+                    .unwrap_or(true)
+            {
+                obj.insert(
+                    "serviceUrl".to_string(),
+                    Value::String(service_url.to_string()),
+                );
+            }
+            obj.entry("autoWebviewRenew".to_string())
+                .or_insert(Value::Bool(true));
+        }
+    }
+}
+
 fn synthesize_internal(app: &AppHandle, goal_override: Option<String>) -> Value {
     // 1. Pull remaining XHR/fetch calls and the live rendered DOM snapshot directly
     //    via native WKWebView evaluateJavaScript (100% immune to CORS/CSP).
@@ -1542,7 +1806,7 @@ fn synthesize_internal(app: &AppHandle, goal_override: Option<String>) -> Value 
         .map(|u| u.to_string())
         .filter(|s| s.starts_with("http://") || s.starts_with("https://"));
 
-    let (session_id, goal, current_url, page_title, detected_cas_url, navigations, mut api_calls, dom) = {
+    let (session_id, goal, current_url, page_title, mut detected_cas_url, navigations, mut api_calls, dom) = {
         let Ok(mut guard) = RECORDER_STATE.lock() else {
             return json!({ "ok": false, "error": "录制状态不可用" });
         };
@@ -1579,10 +1843,29 @@ fn synthesize_internal(app: &AppHandle, goal_override: Option<String>) -> Value 
         return json!({ "ok": false, "error": "内嵌浏览器尚未加载有效网页" });
     }
 
-    // 3. Export WKHTTPCookieStore cookies (including HttpOnly) into local staging
-    let staged = collect_browser_cookies(app, &current_url);
+    // 3. Export WKHTTPCookieStore / WebView2 cookies (including HttpOnly) into local staging
+    let empty_auth = BTreeMap::new();
+    let mut staged = collect_browser_cookies(app, &current_url, &empty_auth);
     let has_cookies = !staged.cookie_names.is_empty();
     let cookie_count = staged.cookie_names.len();
+
+    // 3b. Deterministic auth/CAS detection even if user already had a live SSO cookie before recording
+    let saw_sso_callback = navigations.iter().any(|n| has_sso_callback_params(&n.url));
+    let mut probe_requires_auth = false;
+    if detected_cas_url.is_empty() {
+        if let Some((req_auth, discovered_cas)) = crawler::probe_url_requires_auth(&current_url) {
+            if req_auth {
+                probe_requires_auth = true;
+                if !discovered_cas.is_empty() {
+                    detected_cas_url = discovered_cas;
+                }
+            }
+        }
+    }
+    if detected_cas_url.is_empty() && (probe_requires_auth || saw_sso_callback) {
+        detected_cas_url = infer_cas_url_from_cookie_domains(&staged.cookie_domains, &current_url);
+    }
+    staged.detected_cas_url = detected_cas_url.clone();
     put_staged_session(&session_id, staged.clone());
 
     // 4. Rank top API calls & extract any captured i18n/locale hints
@@ -1595,6 +1878,8 @@ fn synthesize_internal(app: &AppHandle, goal_override: Option<String>) -> Value 
         "currentUrl": current_url,
         "pageTitle": page_title,
         "detectedCasLoginUrl": detected_cas_url,
+        "unauthenticatedProbeRequiresAuth": probe_requires_auth,
+        "sawSsoCallbackNavigation": saw_sso_callback,
         "hasAuthenticatedBrowserCookies": has_cookies,
         "browserCookieNames": staged.cookie_names.iter().take(25).collect::<Vec<_>>(),
         "recentNavigations": navigations.iter().rev().take(8).rev().collect::<Vec<_>>(),
@@ -1603,7 +1888,7 @@ fn synthesize_internal(app: &AppHandle, goal_override: Option<String>) -> Value 
         "domSnapshot": dom,
     });
     let user_prompt = format!(
-        "以下是内嵌浏览器录制的流量与页面上下文（敏感 Cookie 值已脱敏，程序会在运行时自动注入）：\n{}",
+        "以下是内嵌浏览器录制的流量与页面上下文（敏感 Cookie 值与认证 Token 已脱敏，程序会在运行时自动注入）：\n{}",
         serde_json::to_string_pretty(&context_json).unwrap_or_default()
     );
 
@@ -1655,7 +1940,57 @@ fn synthesize_internal(app: &AppHandle, goal_override: Option<String>) -> Value 
         return json!({ "ok": false, "error": "未能解析生成的爬取对象配置" });
     };
 
-    // Ensure http_public inherits browser cookie jar when browser had session cookies
+    // Check chosen API call for auth headers, page_url, and unauthenticated GET probe
+    let matched_api = find_matching_api_call(&api_calls, &target.url);
+    let api_has_auth_hdr = matched_api.map(|c| c.has_auth_header).unwrap_or(false);
+    let api_auth_headers = matched_api
+        .map(|c| c.raw_auth_headers.clone())
+        .unwrap_or_default();
+    let service_url_for_target = matched_api
+        .map(|c| c.page_url.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&current_url)
+        .to_string();
+
+    if !probe_requires_auth
+        && target.url != current_url
+        && target
+            .fetcher
+            .params
+            .get("method")
+            .and_then(|v| v.as_str())
+            .unwrap_or("GET")
+            .eq_ignore_ascii_case("GET")
+    {
+        if let Some((req_auth, discovered_cas)) = crawler::probe_url_requires_auth(&target.url) {
+            if req_auth {
+                probe_requires_auth = true;
+                if detected_cas_url.is_empty() && !discovered_cas.is_empty() {
+                    detected_cas_url = discovered_cas;
+                }
+            }
+        }
+    }
+    if detected_cas_url.is_empty() && (probe_requires_auth || saw_sso_callback || api_has_auth_hdr) {
+        detected_cas_url = infer_cas_url_from_cookie_domains(&staged.cookie_domains, &target.url);
+    }
+
+    let requires_auth =
+        !detected_cas_url.is_empty() || probe_requires_auth || saw_sso_callback || api_has_auth_hdr;
+
+    // Re-stage cookies & auth headers specifically for the final `target.url`
+    staged = collect_browser_cookies(app, &target.url, &api_auth_headers);
+    staged.detected_cas_url = detected_cas_url.clone();
+    put_staged_session(&session_id, staged.clone());
+
+    // Enforce deterministic CAS upgrade when target is auth-protected; otherwise keep http_public with cookie jar
+    upgrade_target_to_cas_if_needed(
+        &mut target,
+        &mut explanation,
+        requires_auth,
+        &detected_cas_url,
+        &service_url_for_target,
+    );
     if has_cookies && target.fetcher.component_id == "builtin:http_public" {
         if let Some(obj) = target.fetcher.params.as_object_mut() {
             obj.insert("useCookieJar".to_string(), Value::Bool(true));
@@ -1686,6 +2021,11 @@ fn synthesize_internal(app: &AppHandle, goal_override: Option<String>) -> Value 
             None
         } else {
             Some(staged.cookie_header.clone())
+        },
+        auth_header: if staged.auth_header.is_empty() {
+            None
+        } else {
+            Some(staged.auth_header.clone())
         },
         webhook_secret: None,
     };
@@ -1728,7 +2068,14 @@ fn synthesize_internal(app: &AppHandle, goal_override: Option<String>) -> Value 
             chat::complete_text_oneshot(build_synthesizer_system_prompt(), &repair_prompt, 2800)
         {
             if let Some(parsed2) = extract_json_block(&reply2) {
-                if let Some((exp2, mut tgt2, comp2)) = parse_target_and_custom(&parsed2) {
+                if let Some((mut exp2, mut tgt2, comp2)) = parse_target_and_custom(&parsed2) {
+                    upgrade_target_to_cas_if_needed(
+                        &mut tgt2,
+                        &mut exp2,
+                        requires_auth,
+                        &detected_cas_url,
+                        &service_url_for_target,
+                    );
                     if has_cookies && tgt2.fetcher.component_id == "builtin:http_public" {
                         if let Some(obj) = tgt2.fetcher.params.as_object_mut() {
                             obj.insert("useCookieJar".to_string(), Value::Bool(true));
@@ -1874,25 +2221,21 @@ fn trigger_synthesize_and_notify(app: &AppHandle, goal_override: Option<String>)
 // Tauri Commands
 // ─────────────────────────────────────────────────────────────────────────────
 
-#[tauri::command]
-pub async fn recorder_open_browser(
-    app: AppHandle,
-    start_url: String,
-    goal: Option<String>,
+fn open_proxy_browser_window(
+    app: &AppHandle,
+    normalized_url: String,
+    goal_str: String,
+    reauth_target: Option<(String, String)>,
 ) -> Result<Value, String> {
-    let raw_url = start_url.trim();
-    let normalized_url = if raw_url.is_empty() {
-        "https://news.ycombinator.com".to_string()
-    } else if raw_url.starts_with("http://") || raw_url.starts_with("https://") {
-        raw_url.to_string()
-    } else {
-        format!("https://{raw_url}")
-    };
     let parsed_url = Url::parse(&normalized_url).map_err(|e| format!("无效的起始网址：{e}"))?;
+    let is_reauth = reauth_target.is_some();
+    let (reauth_id, reauth_name) = match reauth_target {
+        Some((id, name)) => (Some(id), name),
+        None => (None, String::new()),
+    };
 
     let token = random_hex("tok", 32);
     let session_id = format!("brs-{}", random_hex("sid", 16));
-    let goal_str = goal.unwrap_or_default().trim().to_string();
 
     // Close any previous proxy browser window so the new session gets a clean token & init script.
     if let Some(existing) = app.get_webview_window(LABEL) {
@@ -1908,10 +2251,16 @@ pub async fn recorder_open_browser(
             active: true,
             token: token.clone(),
             session_id: session_id.clone(),
-            goal: goal_str.clone(),
+            goal: goal_str,
             current_url: normalized_url.clone(),
             page_title: String::new(),
-            detected_cas_url: String::new(),
+            detected_cas_url: if looks_like_cas_url(&normalized_url) {
+                normalized_url.split('?').next().unwrap_or(&normalized_url).to_string()
+            } else {
+                String::new()
+            },
+            reauth_target_id: reauth_id,
+            reauth_target_name: reauth_name.clone(),
             navigations: vec![NavRecord {
                 url: normalized_url.clone(),
                 ts: now_unix(),
@@ -1924,13 +2273,18 @@ pub async fn recorder_open_browser(
         });
     }
 
-    let init_script = build_recorder_init_script(&token);
+    let init_script = build_recorder_init_script(&token, is_reauth);
     let nav_app = app.clone();
     let nav_token = token.clone();
     let load_app = app.clone();
+    let title = if is_reauth {
+        format!("Asumi 登录续期 — 请完成「{reauth_name}」登录并点击右下角保存")
+    } else {
+        "Asumi 内嵌浏览器 — 请自然点击进入目标通知页".to_string()
+    };
 
-    WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::External(parsed_url))
-        .title("Asumi 内嵌浏览器 — 请自然点击进入目标通知页")
+    WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(parsed_url))
+        .title(&title)
         .inner_size(1120.0, 760.0)
         .min_inner_size(760.0, 520.0)
         .resizable(true)
@@ -1939,22 +2293,31 @@ pub async fn recorder_open_browser(
         .on_navigation(move |url| {
             let s = url.as_str();
             if s.starts_with("asumicmd://") {
-                if url.host_str() == Some("finish") {
-                    let q_tok = url
-                        .query_pairs()
-                        .find(|(k, _)| k == "token")
-                        .map(|(_, v)| v.to_string())
-                        .unwrap_or_default();
-                    if q_tok == nav_token {
-                        let already = RECORDER_STATE
-                            .lock()
-                            .ok()
-                            .and_then(|g| g.as_ref().map(|st| st.synthesizing))
-                            .unwrap_or(false);
-                        if !already {
-                            let h = nav_app.clone();
-                            std::thread::spawn(move || trigger_synthesize_and_notify(&h, None));
+                let q_tok = url
+                    .query_pairs()
+                    .find(|(k, _)| k == "token")
+                    .map(|(_, v)| v.to_string())
+                    .unwrap_or_default();
+                if q_tok == nav_token {
+                    match url.host_str() {
+                        Some("finish") => {
+                            let already = RECORDER_STATE
+                                .lock()
+                                .ok()
+                                .and_then(|g| g.as_ref().map(|st| st.synthesizing))
+                                .unwrap_or(false);
+                            if !already {
+                                let h = nav_app.clone();
+                                std::thread::spawn(move || trigger_synthesize_and_notify(&h, None));
+                            }
                         }
+                        Some("finish-reauth") => {
+                            let h = nav_app.clone();
+                            std::thread::spawn(move || {
+                                let _ = finish_reauth_internal(&h, None);
+                            });
+                        }
+                        _ => {}
                     }
                 }
                 return false;
@@ -2021,8 +2384,189 @@ pub async fn recorder_open_browser(
         }
     });
 
-    push_status_event(&app);
-    Ok(snapshot_status_json(&app))
+    push_status_event(app);
+    Ok(snapshot_status_json(app))
+}
+
+fn finish_reauth_internal(app: &AppHandle, target_id_override: Option<String>) -> Result<Value, String> {
+    if let Some(win) = app.get_webview_window(LABEL) {
+        drain_browser_apis(app, &win);
+    }
+    let live_url = app
+        .get_webview_window(LABEL)
+        .and_then(|w| w.url().ok())
+        .map(|u| u.to_string())
+        .filter(|s| s.starts_with("http://") || s.starts_with("https://"));
+
+    let (target_id, current_url, mut detected_cas_url, api_calls) = {
+        let guard = RECORDER_STATE
+            .lock()
+            .map_err(|_| "录制状态锁定失败".to_string())?;
+        let st = guard.as_ref();
+        let tid = target_id_override
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| st.and_then(|s| s.reauth_target_id.clone()))
+            .ok_or_else(|| "当前没有正在续期登录的爬取对象".to_string())?;
+        let cur = live_url
+            .or_else(|| st.map(|s| s.current_url.clone()))
+            .unwrap_or_default();
+        let cas = st.map(|s| s.detected_cas_url.clone()).unwrap_or_default();
+        let apis = st.map(|s| s.api_calls.clone()).unwrap_or_default();
+        (tid, cur, cas, apis)
+    };
+
+    let Some(mut target) = crawler::get_target_by_id(app, &target_id) else {
+        return Err("未找到对应的爬取对象".to_string());
+    };
+
+    // Match fresh auth headers (e.g. Authorization: Bearer ...) from captured XHR/fetch traffic
+    let mut auth_headers = BTreeMap::new();
+    if let Some(matched) = find_matching_api_call(&api_calls, &target.url) {
+        auth_headers = matched.raw_auth_headers.clone();
+    } else if let Some(any_auth) = api_calls.iter().rev().find(|c| !c.raw_auth_headers.is_empty()) {
+        auth_headers = any_auth.raw_auth_headers.clone();
+    }
+
+    let staged = collect_browser_cookies(app, &target.url, &auth_headers);
+    if detected_cas_url.is_empty() {
+        detected_cas_url = infer_cas_url_from_cookie_domains(&staged.cookie_domains, &target.url);
+    }
+
+    crawler::persist_browser_session_full(
+        app,
+        &target.id,
+        &staged.cookie_jar_netscape,
+        &staged.cookie_header,
+        &staged.auth_header,
+    );
+
+    // Upgrade legacy `builtin:http_public` targets behind SSO/auth to `builtin:cas_sso`
+    // while keeping `serviceUrl` pointing to the authenticated web page for future auto-renewal.
+    let mut dummy_exp = String::new();
+    let service_url = if !current_url.trim().is_empty() && !looks_like_cas_url(&current_url) {
+        current_url.as_str()
+    } else {
+        ""
+    };
+    if target.fetcher.component_id == "builtin:http_public"
+        && (!detected_cas_url.is_empty() || !staged.auth_header.is_empty())
+    {
+        upgrade_target_to_cas_if_needed(
+            &mut target,
+            &mut dummy_exp,
+            true,
+            &detected_cas_url,
+            service_url,
+        );
+        let _ = crawler::save_target_internal(app, target.clone());
+    } else if target.fetcher.component_id == "builtin:cas_sso" {
+        let mut changed = false;
+        if let Some(obj) = target.fetcher.params.as_object_mut() {
+            if !service_url.is_empty()
+                && obj
+                    .get("serviceUrl")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.trim().is_empty())
+                    .unwrap_or(true)
+            {
+                obj.insert("serviceUrl".to_string(), Value::String(service_url.to_string()));
+                changed = true;
+            }
+            if !detected_cas_url.is_empty()
+                && obj
+                    .get("casLoginUrl")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.trim().is_empty())
+                    .unwrap_or(true)
+            {
+                obj.insert("casLoginUrl".to_string(), Value::String(detected_cas_url.clone()));
+                changed = true;
+            }
+        }
+        if changed {
+            let _ = crawler::save_target_internal(app, target.clone());
+        }
+    }
+
+    crawler::clear_target_auth_error(app, &target.id);
+
+    if let Some(win) = app.get_webview_window(LABEL) {
+        let _ = win.close();
+    }
+    if let Ok(mut guard) = RECORDER_STATE.lock() {
+        if let Some(st) = guard.as_mut() {
+            st.active = false;
+            st.synthesizing = false;
+            st.reauth_target_id = None;
+            st.reauth_target_name.clear();
+        }
+    }
+    push_status_event(app);
+    prefs::open_tab(app, Some("crawler"));
+    emit_recorder_event(
+        app,
+        &json!({
+            "type": "reauth-finished",
+            "targetId": target.id,
+            "targetName": target.name,
+            "cookieCount": staged.cookie_names.len(),
+            "hasAuthHeader": !staged.auth_header.is_empty(),
+        }),
+    );
+
+    Ok(json!({
+        "ok": true,
+        "targetId": target.id,
+        "targetName": target.name,
+        "cookieCount": staged.cookie_names.len(),
+        "hasAuthHeader": !staged.auth_header.is_empty(),
+    }))
+}
+
+#[tauri::command]
+pub async fn recorder_open_browser(
+    app: AppHandle,
+    start_url: String,
+    goal: Option<String>,
+) -> Result<Value, String> {
+    let raw_url = start_url.trim();
+    let normalized_url = if raw_url.is_empty() {
+        "https://news.ycombinator.com".to_string()
+    } else if raw_url.starts_with("http://") || raw_url.starts_with("https://") {
+        raw_url.to_string()
+    } else {
+        format!("https://{raw_url}")
+    };
+    let goal_str = goal.unwrap_or_default().trim().to_string();
+    open_proxy_browser_window(&app, normalized_url, goal_str, None)
+}
+
+#[tauri::command]
+pub async fn recorder_open_reauth(app: AppHandle, target_id: String) -> Result<Value, String> {
+    let Some(target) = crawler::get_target_by_id(&app, &target_id) else {
+        return Err("未找到对应的爬取对象".to_string());
+    };
+    let entry_url = crawler::infer_entry_url(&target);
+    if entry_url.trim().is_empty() {
+        return Err("该爬取对象未配置有效网址，无法打开续期登录".to_string());
+    }
+    open_proxy_browser_window(
+        &app,
+        entry_url,
+        String::new(),
+        Some((target.id, target.name)),
+    )
+}
+
+#[tauri::command]
+pub async fn recorder_finish_reauth(
+    app: AppHandle,
+    target_id: Option<String>,
+) -> Result<Value, String> {
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || finish_reauth_internal(&handle, target_id))
+        .await
+        .map_err(|e| format!("会话续期任务异常：{e}"))?
 }
 
 #[tauri::command]
@@ -2059,6 +2603,8 @@ pub fn recorder_apply_and_save(
     target: CrawlerTarget,
     session_id: Option<String>,
     custom_component: Option<ProposedCustomComponent>,
+    secret_password: Option<String>,
+    secret_cookie: Option<String>,
 ) -> Result<Value, String> {
     // 1. If a custom Python processor component was approved by the user, write it cleanly
     if let Some(comp) = custom_component {
@@ -2109,16 +2655,24 @@ pub fn recorder_apply_and_save(
     // 2. Save the crawler target
     let saved = crawler::save_target_internal(&app, target);
 
-    // 3. Persist staged browser cookies (Netscape Cookie Jar + Keychain Cookie header)
+    // 3. Persist staged browser cookies & auth headers (Netscape Cookie Jar + Keychain)
     if let Some(sid) = session_id.as_deref().filter(|s| !s.trim().is_empty()) {
         if let Some(staged) = get_staged_session(sid) {
-            crawler::persist_browser_session(
+            crawler::persist_browser_session_full(
                 &app,
                 &saved.id,
                 &staged.cookie_jar_netscape,
                 &staged.cookie_header,
+                &staged.auth_header,
             );
         }
+    }
+    if secret_password.is_some() || secret_cookie.is_some() {
+        crawler::save_target_secrets(
+            &saved.id,
+            secret_password.as_deref(),
+            secret_cookie.as_deref(),
+        )?;
     }
 
     // 4. Close the proxy browser window cleanly
@@ -2157,27 +2711,107 @@ mod tests {
     }
 
     #[test]
-    fn formats_netscape_cookie_jar_with_httponly_prefix() {
+    fn formats_netscape_cookie_jar_with_httponly_and_subdomain_normalization() {
         let jar = format_netscape_cookie_jar(&[
             (
                 "CASTGC".to_string(),
                 "TGT-123".to_string(),
                 ".example.edu.cn".to_string(),
                 "/cas".to_string(),
+                0,
                 true,
                 true,
             ),
             (
-                "JSESSIONID".to_string(),
-                "ABC".to_string(),
-                "jwc.example.edu.cn".to_string(),
+                "iPlanetDirectoryPro".to_string(),
+                "SSO-TOKEN".to_string(),
+                "zju.edu.cn".to_string(),
                 "/".to_string(),
+                0,
+                false,
+                false,
+            ),
+            (
+                "molink_sid".to_string(),
+                "IP-SID".to_string(),
+                "10.130.151.13".to_string(),
+                "/".to_string(),
+                0,
+                true,
+                false,
+            ),
+            (
+                "local_sid".to_string(),
+                "LOC".to_string(),
+                "localhost".to_string(),
+                "/".to_string(),
+                0,
                 false,
                 false,
             ),
         ]);
         assert!(jar.contains("#HttpOnly_.example.edu.cn\tTRUE\t/cas\tTRUE\t0\tCASTGC\tTGT-123"));
-        assert!(jar.contains("jwc.example.edu.cn\tFALSE\t/\tFALSE\t0\tJSESSIONID\tABC"));
+        assert!(jar.contains(".zju.edu.cn\tTRUE\t/\tFALSE\t0\tiPlanetDirectoryPro\tSSO-TOKEN"));
+        assert!(jar.contains("#HttpOnly_10.130.151.13\tFALSE\t/\tFALSE\t0\tmolink_sid\tIP-SID"));
+        assert!(jar.contains("localhost\tFALSE\t/\tFALSE\t0\tlocal_sid\tLOC"));
+    }
+
+    #[test]
+    fn captured_api_call_deserializes_raw_auth_headers_but_never_serializes_them() {
+        let long_jwt = format!("Bearer {}", "a".repeat(600));
+        let raw_json = json!({
+            "url": "http://10.130.151.13:36003/api/notifications",
+            "method": "GET",
+            "pageUrl": "http://10.130.151.13:36004/app/notifications",
+            "requestHeaders": { "Accept": "application/json" },
+            "hasAuthHeader": true,
+            "rawAuthHeaders": { "Authorization": long_jwt },
+            "status": 200,
+            "contentType": "application/json",
+            "responsePreview": "{\"items\":[]}"
+        });
+        let call: CapturedApiCall = serde_json::from_value(raw_json).expect("deserialize");
+        assert!(call.has_auth_header);
+        assert_eq!(call.raw_auth_headers.get("Authorization").map(|s| s.len()), Some(607));
+
+        let serialized = serde_json::to_string(&call).expect("serialize");
+        assert!(serialized.contains("\"hasAuthHeader\":true"));
+        assert!(!serialized.contains("Bearer "));
+        assert!(!serialized.contains("rawAuthHeaders"));
+    }
+
+    #[test]
+    fn heuristic_synthesizes_cas_sso_for_authenticated_xhr_api() {
+        let api = CapturedApiCall {
+            url: "http://10.130.151.13:36003/api/notifications".to_string(),
+            method: "GET".to_string(),
+            page_url: "http://10.130.151.13:36004/app/notifications".to_string(),
+            has_auth_header: true,
+            status: 200,
+            content_type: "application/json".to_string(),
+            response_preview: r#"{"items":[{"id":1,"title":"系统通知"}]}"#.to_string(),
+            score: 85,
+            ..Default::default()
+        };
+        let res = heuristic_synthesize(
+            "通知",
+            "http://10.130.151.13:36004/app/notifications",
+            "MoLink 通知中心",
+            "https://zjuam.zju.edu.cn/cas/login",
+            true,
+            &[api],
+            None,
+        );
+        assert_eq!(res["target"]["fetcher"]["componentId"], "builtin:cas_sso");
+        assert_eq!(
+            res["target"]["fetcher"]["params"]["casLoginUrl"],
+            "https://zjuam.zju.edu.cn/cas/login"
+        );
+        assert_eq!(
+            res["target"]["fetcher"]["params"]["serviceUrl"],
+            "http://10.130.151.13:36004/app/notifications"
+        );
+        assert_eq!(res["target"]["fetcher"]["params"]["autoWebviewRenew"], true);
     }
 
     #[test]
@@ -2226,11 +2860,15 @@ mod tests {
 
     #[test]
     fn init_script_escapes_token_cleanly() {
-        let js = build_recorder_init_script("abc123");
+        let js = build_recorder_init_script("abc123", false);
         assert!(js.contains("const TOKEN = \"abc123\";"));
         assert!(js.contains("__asumiDrainApis"));
         assert!(js.contains("frontendTemplateHints"));
         assert!(js.contains("asumicmd://finish"));
+
+        let js_reauth = build_recorder_init_script("xyz789", true);
+        assert!(js_reauth.contains("const REAUTH_MODE = true;"));
+        assert!(js_reauth.contains("asumicmd://finish-reauth?token="));
     }
 
     #[test]

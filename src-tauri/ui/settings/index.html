@@ -2068,6 +2068,7 @@
               <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center">
                 <button id="launchProxyBrowserBtn" type="button" class="btn btn-accent">启动内嵌浏览器</button>
                 <button id="synthesizeNowBtn" type="button" class="btn hidden">已到达目标页，立即分析并生成</button>
+                <button id="finishReauthBtn" type="button" class="btn btn-accent hidden">已完成登录，保存最新会话</button>
                 <button id="closeProxyBrowserBtn" type="button" class="btn btn-danger hidden">关闭浏览器</button>
                 <span id="brLiveStatus" class="row-desc" style="margin:0"></span>
               </div>
@@ -3232,10 +3233,11 @@
         if (fid === 'builtin:cas_sso') {
           document.getElementById('ctCasPwdLabel').textContent = editingSecrets.hasPassword
             ? '统一身份认证密码（已安全保存在钥匙串，留空保持不变）'
-            : '统一身份认证密码（将存入 macOS 钥匙串）'
+            : '统一身份认证密码（将存入系统钥匙串）'
+          const tokenNote = editingSecrets.hasAuthHeader ? ' · 已存 API Token' : ''
           document.getElementById('ctCasCookieLabel').textContent = editingSecrets.hasCookie
-            ? '备用手动会话 Cookie（已保存在钥匙串，留空保持不变）'
-            : '备用手动会话 Cookie（可选，遇验证码时粘贴）'
+            ? `备用手动会话 Cookie（已保存在钥匙串${tokenNote}，留空保持不变）`
+            : `备用手动会话 Cookie（可选，遇验证码时粘贴${tokenNote}）`
         }
       }
 
@@ -3602,6 +3604,21 @@
             })
           })
 
+          const fid = (t.fetcher && t.fetcher.componentId) || ''
+          const usesAuthSession =
+            !!st.authRequired ||
+            fid === 'builtin:cas_sso' ||
+            fid === 'builtin:webview_dom' ||
+            !!(t.fetcher && t.fetcher.params && t.fetcher.params.useCookieJar)
+          if (usesAuthSession) {
+            const reauthBtn = document.createElement('button')
+            reauthBtn.type = 'button'
+            reauthBtn.className = st.authRequired ? 'btn btn-accent' : 'btn'
+            reauthBtn.textContent = st.authRequired ? '更新登录态' : '续期登录'
+            reauthBtn.addEventListener('click', () => startTargetReauth(t))
+            actionsRow.append(reauthBtn)
+          }
+
           actionsRow.append(testBtn, runBtn, viewBtn, editBtn, delBtn)
 
           const chips = document.createElement('div')
@@ -3691,7 +3708,19 @@
       // ── Detailed Test Crawl Report Renderer ─────────────────────────
       let activeStagedSessionId = ''
 
-      function renderTestReportInto(container, res) {
+      function startTargetReauth(target) {
+        if (!target || !target.id) return
+        document.getElementById('browserRecorderBox').classList.remove('hidden')
+        document.getElementById('brSynthesisResult').classList.add('hidden')
+        invoke('recorder_open_reauth', { targetId: target.id })
+          .then((st) => {
+            updateRecorderStatusUi(st)
+            showToast(`已打开「${target.name || target.id}」续期窗口，请完成登录后点击保存`)
+          })
+          .catch((err) => showToast(`打开续期窗口失败：${err}`))
+      }
+
+      function renderTestReportInto(container, res, targetObj = null) {
         container.replaceChildren()
         if (!res) {
           container.textContent = '未返回测试结果'
@@ -3740,6 +3769,22 @@
           errEl.style.cssText = 'color:var(--danger);margin-top:6px;font-size:12px'
           errEl.textContent = `错误详情：${res.error}`
           container.append(errEl)
+        }
+
+        if (res.authRequired && targetObj && targetObj.id) {
+          const reauthWrap = document.createElement('div')
+          reauthWrap.style.cssText = 'margin-top:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap'
+          const reauthBtn = document.createElement('button')
+          reauthBtn.type = 'button'
+          reauthBtn.className = 'btn btn-accent'
+          reauthBtn.textContent = '打开内置浏览器更新登录态'
+          reauthBtn.addEventListener('click', () => startTargetReauth(targetObj))
+          const hint = document.createElement('span')
+          hint.className = 'row-desc'
+          hint.style.margin = '0'
+          hint.textContent = '在内置浏览器重新登录后将自动刷新 Cookie / Token 并升级为统一身份认证抓取'
+          reauthWrap.append(reauthBtn, hint)
+          container.append(reauthWrap)
         }
 
         if (Array.isArray(res.stages) && res.stages.length > 0) {
@@ -3830,7 +3875,7 @@
           btn.textContent = '测试中…'
         }
         invoke('crawler_test_saved_target', { targetId: target.id })
-          .then((res) => renderTestReportInto(body, res))
+          .then((res) => renderTestReportInto(body, res, target))
           .catch((err) => {
             body.textContent = `测试爬取异常：${err}`
           })
@@ -3846,15 +3891,26 @@
       function updateRecorderStatusUi(st) {
         if (!st) return
         const open = !!st.browserOpen
+        const isReauth = open && !!(st.reauthTargetId && String(st.reauthTargetId).trim())
         const synthBtn = document.getElementById('synthesizeNowBtn')
+        const reauthFinishBtn = document.getElementById('finishReauthBtn')
         const closeBtn = document.getElementById('closeProxyBrowserBtn')
         const statusEl = document.getElementById('brLiveStatus')
-        synthBtn.classList.toggle('hidden', !open)
+        synthBtn.classList.toggle('hidden', !open || isReauth)
+        if (reauthFinishBtn) reauthFinishBtn.classList.toggle('hidden', !isReauth)
         closeBtn.classList.toggle('hidden', !open)
         synthBtn.disabled = !!st.synthesizing
         synthBtn.textContent = st.synthesizing ? '正在分析与实测验证…' : '已到达目标页，立即分析并生成'
         if (st.synthesizing) {
           statusEl.textContent = '正在分析捕获的流量、Cookie 与页面结构并自动实测验证…'
+        } else if (isReauth) {
+          statusEl.replaceChildren()
+          const dot = document.createElement('span')
+          dot.className = 'status-dot'
+          statusEl.append(
+            dot,
+            document.createTextNode(`正在为「${st.reauthTargetName || st.reauthTargetId}」续期登录，请完成登录后点击保存`)
+          )
         } else if (open) {
           const casTag = st.detectedCasUrl ? ' · 已检测到 CAS 认证跳转' : ''
           statusEl.replaceChildren()
@@ -3988,6 +4044,10 @@
         } else if (ev.type === 'synthesized') {
           document.getElementById('browserRecorderBox').classList.remove('hidden')
           renderSynthesisResult(ev.result)
+        } else if (ev.type === 'reauth-finished') {
+          document.getElementById('browserRecorderBox').classList.add('hidden')
+          showToast(`「${ev.targetName || '爬取对象'}」登录会话已更新！`)
+          refreshCrawler()
         }
       }
 
@@ -4550,6 +4610,22 @@
             resBox.textContent = `分析失败：${err}`
           })
       })
+      document.getElementById('finishReauthBtn').addEventListener('click', (e) => {
+        const btn = e.currentTarget
+        btn.disabled = true
+        btn.textContent = '正在保存会话…'
+        invoke('recorder_finish_reauth', { targetId: null })
+          .then(() => {
+            document.getElementById('browserRecorderBox').classList.add('hidden')
+            showToast('登录会话已更新！')
+            refreshCrawler()
+          })
+          .catch((err) => showToast(`保存会话失败：${err}`))
+          .finally(() => {
+            btn.disabled = false
+            btn.textContent = '已完成登录，保存最新会话'
+          })
+      })
       document.getElementById('closeProxyBrowserBtn').addEventListener('click', () => {
         invoke('recorder_close_browser').then(() => {
           showToast('已关闭内嵌浏览器')
@@ -4562,16 +4638,20 @@
           showToast('请填写名称或目标地址')
           return
         }
+        const pwdVal = document.getElementById('ctCasPassword').value || null
+        const ckVal = document.getElementById('ctCasCookie').value.trim() || null
         const savePromise = activeStagedSessionId
           ? invoke('recorder_apply_and_save', {
               target,
               sessionId: activeStagedSessionId,
-              customComponent: null
+              customComponent: null,
+              secretPassword: pwdVal,
+              secretCookie: ckVal
             })
           : invoke('crawler_save_target', {
               target,
-              secretPassword: document.getElementById('ctCasPassword').value || null,
-              secretCookie: document.getElementById('ctCasCookie').value.trim() || null,
+              secretPassword: pwdVal,
+              secretCookie: ckVal,
               secretWebhook: document.getElementById('ctWebhookSecret').value.trim() || null,
               clearSecrets: false
             })

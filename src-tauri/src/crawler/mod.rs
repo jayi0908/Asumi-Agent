@@ -23,6 +23,9 @@ use tauri::{AppHandle, Manager};
 use crate::{companion, mcp, pet, settings, tray, tts};
 
 pub use fetchers::handle_inbound_webhook;
+pub(crate) use fetchers::{
+    clear_webview_auth_cooldown, infer_entry_url, is_sso_login_url, probe_url_requires_auth,
+};
 pub(crate) use processors::diagnose_extraction_quality;
 pub(crate) use types::SecretOverride;
 pub use types::{
@@ -548,6 +551,7 @@ pub fn crawler_targets(app: AppHandle) -> Value {
         .map(|(target, status, unread)| {
             let has_password = keychain_has(&secret_account(&target.id, "password"));
             let has_cookie = keychain_has(&secret_account(&target.id, "cookie"));
+            let has_auth_header = keychain_has(&secret_account(&target.id, "auth_header"));
             let has_webhook_secret = keychain_has(&secret_account(&target.id, "webhook_secret"));
             json!({
                 "target": target,
@@ -556,6 +560,7 @@ pub fn crawler_targets(app: AppHandle) -> Value {
                 "secrets": {
                     "hasPassword": has_password,
                     "hasCookie": has_cookie,
+                    "hasAuthHeader": has_auth_header,
                     "hasWebhookSecret": has_webhook_secret,
                 }
             })
@@ -580,6 +585,7 @@ pub fn crawler_save_target(
     if clear_secrets.unwrap_or(false) {
         keychain_delete(&secret_account(&normalized.id, "password"));
         keychain_delete(&secret_account(&normalized.id, "cookie"));
+        keychain_delete(&secret_account(&normalized.id, "auth_header"));
         keychain_delete(&secret_account(&normalized.id, "webhook_secret"));
     }
     if let Some(pwd) = secret_password.filter(|s| !s.is_empty()) {
@@ -591,6 +597,7 @@ pub fn crawler_save_target(
     if let Some(wh) = secret_webhook.filter(|s| !s.trim().is_empty()) {
         keychain_set(&secret_account(&normalized.id, "webhook_secret"), wh.trim())?;
     }
+    clear_webview_auth_cooldown(&normalized.id);
 
     {
         let _g = TARGETS_LOCK.lock();
@@ -628,7 +635,9 @@ pub fn crawler_delete_target(app: AppHandle, target_id: String) -> Value {
     let _ = std::fs::remove_file(webhook_queue_path(&app, &target_id));
     keychain_delete(&secret_account(&target_id, "password"));
     keychain_delete(&secret_account(&target_id, "cookie"));
+    keychain_delete(&secret_account(&target_id, "auth_header"));
     keychain_delete(&secret_account(&target_id, "webhook_secret"));
+    clear_webview_auth_cooldown(&target_id);
 
     emit_ui_events(&app, "targets-updated");
     json!({ "ok": true })
@@ -689,12 +698,22 @@ fn component_display_name(
         .unwrap_or_else(|| id.to_string())
 }
 
-/// Persist exported browser cookies (Netscape cookie jar + Keychain Cookie header) for a target.
+/// Persist exported browser cookies (Netscape cookie jar + Keychain Cookie & Auth headers) for a target.
 pub fn persist_browser_session(
     app: &AppHandle,
     target_id: &str,
     cookie_jar_text: &str,
     cookie_header: &str,
+) {
+    persist_browser_session_full(app, target_id, cookie_jar_text, cookie_header, "");
+}
+
+pub fn persist_browser_session_full(
+    app: &AppHandle,
+    target_id: &str,
+    cookie_jar_text: &str,
+    cookie_header: &str,
+    auth_header: &str,
 ) {
     if !cookie_jar_text.trim().is_empty() {
         let jar = cookies_dir(app).join(format!("{}.cookies", sanitize_id(target_id)));
@@ -708,6 +727,47 @@ pub fn persist_browser_session(
     if !cookie_header.trim().is_empty() {
         let _ = keychain_set(&secret_account(target_id, "cookie"), cookie_header.trim());
     }
+    if !auth_header.trim().is_empty() {
+        let _ = keychain_set(&secret_account(target_id, "auth_header"), auth_header.trim());
+    }
+    clear_webview_auth_cooldown(target_id);
+}
+
+pub(crate) fn save_target_secrets(
+    target_id: &str,
+    password: Option<&str>,
+    cookie: Option<&str>,
+) -> Result<(), String> {
+    if let Some(pwd) = password.filter(|s| !s.is_empty()) {
+        keychain_set(&secret_account(target_id, "password"), pwd)?;
+    }
+    if let Some(ck) = cookie.map(str::trim).filter(|s| !s.is_empty()) {
+        keychain_set(&secret_account(target_id, "cookie"), ck)?;
+    }
+    clear_webview_auth_cooldown(target_id);
+    Ok(())
+}
+
+pub fn get_target_by_id(app: &AppHandle, target_id: &str) -> Option<CrawlerTarget> {
+    let _g = TARGETS_LOCK.lock();
+    load_targets_store(app)
+        .targets
+        .into_iter()
+        .find(|t| t.id == target_id)
+}
+
+pub fn clear_target_auth_error(app: &AppHandle, target_id: &str) {
+    {
+        let _g = TARGETS_LOCK.lock();
+        let mut store = load_targets_store(app);
+        let st = store.statuses.entry(target_id.to_string()).or_default();
+        st.auth_required = false;
+        st.last_error.clear();
+        st.consecutive_failures = 0;
+        save_targets_store(app, &store);
+    }
+    clear_webview_auth_cooldown(target_id);
+    emit_ui_events(app, "status-updated");
 }
 
 /// Save or update a `CrawlerTarget` programmatically (used by browser synthesizer).
@@ -925,6 +985,7 @@ pub async fn crawler_test_target(
         let mut secrets = SecretOverride {
             password: secret_password,
             cookie: secret_cookie,
+            auth_header: None,
             webhook_secret: secret_webhook,
         };
         let mut temp_jar_path: Option<PathBuf> = None;
@@ -934,6 +995,9 @@ pub async fn crawler_test_target(
                     && !staged.cookie_header.is_empty()
                 {
                     secrets.cookie = Some(staged.cookie_header);
+                }
+                if !staged.auth_header.is_empty() {
+                    secrets.auth_header = Some(staged.auth_header);
                 }
                 if !staged.cookie_jar_netscape.is_empty() {
                     let p = std::env::temp_dir().join(format!(
@@ -1689,5 +1753,72 @@ mod tests {
             ..Default::default()
         }];
         assert!(diagnose_extraction_quality(&good_items).is_none());
+    }
+
+    #[test]
+    fn detects_http_401_and_soft_json_auth_expiry_without_false_positives() {
+        // 1. Exact MoLink 401 UNAUTHORIZED response
+        let molink_401 = RawPayload {
+            source_url: "http://10.130.151.13:36003/api/notifications".to_string(),
+            final_url: "http://10.130.151.13:36003/api/notifications".to_string(),
+            status_code: 401,
+            content_type: "application/json; charset=utf-8".to_string(),
+            body: r#"{"code":"UNAUTHORIZED","message":"登录状态已失效，请重新登录","requestId":"8e4aa053"}"#.to_string(),
+            ..Default::default()
+        };
+        let err = detect_auth_expired_response(&molink_401, "").expect("must detect 401");
+        assert!(err.contains("HTTP 401"));
+        assert!(err.contains("登录状态已失效"));
+
+        // 2. HTTP 200 soft-401 JSON
+        let soft_401 = RawPayload {
+            source_url: "https://oa.example.edu.cn/api/list".to_string(),
+            final_url: "https://oa.example.edu.cn/api/list".to_string(),
+            status_code: 200,
+            content_type: "application/json".to_string(),
+            body: r#"{"code":401,"msg":"登录已过期，请重新登录","data":null}"#.to_string(),
+            ..Default::default()
+        };
+        assert!(detect_auth_expired_response(&soft_401, "").is_some());
+
+        // 3. Keycloak / OIDC / ZJU CAS login redirect URLs
+        assert!(is_sso_login_url("https://zjuam.zju.edu.cn/cas/login?service=https%3A%2F%2Fzdbk.zju.edu.cn"));
+        assert!(is_sso_login_url("https://identity.zju.edu.cn/auth/realms/zju/protocol/openid-connect/auth?client_id=molink"));
+        assert!(is_sso_login_url("https://sso.example.edu.cn/oauth2/authorize?response_type=code"));
+        assert!(!is_sso_login_url("https://news.ycombinator.com/rss"));
+
+        let cas_redir = RawPayload {
+            source_url: "https://zdbk.zju.edu.cn/jwglxt/xtgl/login_cxLoginNews.html".to_string(),
+            final_url: "https://zjuam.zju.edu.cn/cas/login?service=https%3A%2F%2Fzdbk.zju.edu.cn".to_string(),
+            status_code: 200,
+            body: "<html><form><input type=\"password\" name=\"password\"></form></html>".to_string(),
+            ..Default::default()
+        };
+        assert!(detect_auth_expired_response(&cas_redir, "").is_some());
+
+        // 4. Zero false positives on normal announcement JSON mentioning "统一身份认证" / "登录"
+        let normal_json = RawPayload {
+            source_url: "http://10.130.151.13:36003/api/notifications".to_string(),
+            final_url: "http://10.130.151.13:36003/api/notifications".to_string(),
+            status_code: 200,
+            content_type: "application/json".to_string(),
+            body: r#"{"code":0,"message":"ok","items":[{"id":"1","title":"关于统一身份认证系统升级与重新登录说明"}]}"#.to_string(),
+            ..Default::default()
+        };
+        assert!(detect_auth_expired_response(&normal_json, "").is_none());
+    }
+
+    #[test]
+    fn infers_entry_url_from_service_url_or_url_template() {
+        let mut t = sample_target();
+        t.url = "http://10.130.151.13:36003/api/notifications".to_string();
+        t.processors = vec![ComponentStep {
+            component_id: "builtin:json_extract".to_string(),
+            params: json!({ "urlTemplate": "http://10.130.151.13:36004/app/notifications" }),
+        }];
+        assert_eq!(infer_entry_url(&t), "http://10.130.151.13:36004/app/notifications");
+
+        t.fetcher.params = json!({ "serviceUrl": "https://portal.example.edu.cn/home" });
+        assert_eq!(infer_entry_url(&t), "https://portal.example.edu.cn/home");
     }
 }

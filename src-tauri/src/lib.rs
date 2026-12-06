@@ -131,6 +131,8 @@ pub fn run() {
             crawler::feed_item_delete,
             crawler::feed_items_clear,
             browser_recorder::recorder_open_browser,
+            browser_recorder::recorder_open_reauth,
+            browser_recorder::recorder_finish_reauth,
             browser_recorder::recorder_status,
             browser_recorder::recorder_close_browser,
             browser_recorder::recorder_synthesize,
