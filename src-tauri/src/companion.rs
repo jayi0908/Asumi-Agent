@@ -38,6 +38,98 @@ pub struct FocusStatus {
 static FOCUS: Mutex<Option<FocusSession>> = Mutex::new(None);
 static FOCUS_SEQ: AtomicU64 = AtomicU64::new(0);
 static FULLSCREEN_ACTIVE: AtomicBool = AtomicBool::new(false);
+static ON_BATTERY: AtomicBool = AtomicBool::new(false);
+static DISPLAY_ASLEEP: AtomicBool = AtomicBool::new(false);
+
+/// Whether the machine is currently running on battery power (cached, zero subprocesses).
+pub fn is_on_battery() -> bool {
+    ON_BATTERY.load(Ordering::Relaxed)
+}
+
+/// Whether the primary display is currently asleep/off (cached, zero subprocesses).
+pub fn is_display_asleep() -> bool {
+    DISPLAY_ASLEEP.load(Ordering::Relaxed)
+}
+
+/// Refresh cached battery & display-sleep flags using fast native OS APIs.
+pub fn refresh_power_state() {
+    ON_BATTERY.store(query_on_battery(), Ordering::Relaxed);
+    DISPLAY_ASLEEP.store(query_display_asleep(), Ordering::Relaxed);
+}
+
+#[cfg(target_os = "macos")]
+fn query_display_asleep() -> bool {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGMainDisplayID() -> u32;
+        fn CGDisplayIsAsleep(display: u32) -> u32;
+    }
+    unsafe { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn query_display_asleep() -> bool {
+    false
+}
+
+#[cfg(target_os = "macos")]
+fn query_on_battery() -> bool {
+    use core_foundation::base::{CFRelease, CFTypeRef, TCFType};
+    use core_foundation::string::{CFString, CFStringRef};
+
+    #[link(name = "IOKit", kind = "framework")]
+    extern "C" {
+        fn IOPSCopyPowerSourcesInfo() -> CFTypeRef;
+        fn IOPSGetProvidingPowerSourceType(blob: CFTypeRef) -> CFStringRef;
+    }
+
+    unsafe {
+        let blob = IOPSCopyPowerSourcesInfo();
+        if blob.is_null() {
+            return false;
+        }
+        let ps_ref = IOPSGetProvidingPowerSourceType(blob);
+        let on_batt = if ps_ref.is_null() {
+            false
+        } else {
+            let s = CFString::wrap_under_get_rule(ps_ref);
+            s.to_string() == "Battery Power"
+        };
+        CFRelease(blob);
+        on_batt
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn query_on_battery() -> bool {
+    #[repr(C)]
+    struct SystemPowerStatus {
+        ac_line_status: u8,
+        battery_flag: u8,
+        battery_life_percent: u8,
+        system_status_flag: u8,
+        battery_life_time: u32,
+        battery_full_lifetime: u32,
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetSystemPowerStatus(lp_system_power_status: *mut SystemPowerStatus) -> i32;
+    }
+    let mut st = SystemPowerStatus {
+        ac_line_status: 255,
+        battery_flag: 0,
+        battery_life_percent: 255,
+        system_status_flag: 0,
+        battery_life_time: u32::MAX,
+        battery_full_lifetime: u32::MAX,
+    };
+    unsafe { GetSystemPowerStatus(&mut st) != 0 && st.ac_line_status == 0 }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn query_on_battery() -> bool {
+    false
+}
 
 /// Whether a fullscreen app or game is currently in the foreground.
 pub fn is_fullscreen_active() -> bool {
@@ -63,18 +155,108 @@ pub fn set_quiet_mode(app: &AppHandle, enabled: bool) {
 
 #[cfg(target_os = "macos")]
 fn probe_frontmost_fullscreen() -> bool {
-    let script = r#"tell application "System Events"
-        set frontApp to first application process whose frontmost is true
-        if (count of windows of frontApp) is 0 then return "false"
-        try
-            set fs to value of attribute "AXFullScreen" of front window of frontApp
-            if fs is true then return "true"
-        end try
-        return "false"
-    end tell"#;
-    crate::mcp::run_osascript(script, Duration::from_secs(1))
-        .map(|s| s.trim() == "true")
-        .unwrap_or(false)
+    use core_foundation::base::{CFType, TCFType};
+    use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
+    use core_foundation::number::CFNumber;
+    use core_foundation::string::CFString;
+    use core_graphics::display::CGDisplay;
+    use core_graphics::geometry::CGRect;
+    use core_graphics::window::{
+        copy_window_info, kCGNullWindowID, kCGWindowAlpha, kCGWindowBounds, kCGWindowLayer,
+        kCGWindowListExcludeDesktopElements, kCGWindowListOptionOnScreenOnly, kCGWindowOwnerName,
+    };
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGRectMakeWithDictionaryRepresentation(
+            dict: CFDictionaryRef,
+            rect: *mut CGRect,
+        ) -> bool;
+    }
+
+    let screen = CGDisplay::main().bounds();
+    let sw = screen.size.width;
+    let sh = screen.size.height;
+    if sw <= 0.0 || sh <= 0.0 {
+        return false;
+    }
+
+    let Some(array) = copy_window_info(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
+        kCGNullWindowID,
+    ) else {
+        return false;
+    };
+
+    let key_layer = unsafe { CFString::wrap_under_get_rule(kCGWindowLayer) };
+    let key_alpha = unsafe { CFString::wrap_under_get_rule(kCGWindowAlpha) };
+    let key_owner = unsafe { CFString::wrap_under_get_rule(kCGWindowOwnerName) };
+    let key_bounds = unsafe { CFString::wrap_under_get_rule(kCGWindowBounds) };
+
+    for idx in 0..array.len() {
+        let Some(raw_item) = array.get(idx) else {
+            continue;
+        };
+        let dict_ptr = *raw_item as CFDictionaryRef;
+        if dict_ptr.is_null() {
+            continue;
+        }
+        let dict: CFDictionary<CFString, CFType> =
+            unsafe { CFDictionary::wrap_under_get_rule(dict_ptr) };
+
+        let layer = dict
+            .find(&key_layer)
+            .and_then(|v| v.downcast::<CFNumber>())
+            .and_then(|n| n.to_i32())
+            .unwrap_or(-1);
+        if layer != 0 {
+            continue;
+        }
+
+        let alpha = dict
+            .find(&key_alpha)
+            .and_then(|v| v.downcast::<CFNumber>())
+            .and_then(|n| n.to_f64())
+            .unwrap_or(1.0);
+        if alpha < 0.05 {
+            continue;
+        }
+
+        let owner = dict
+            .find(&key_owner)
+            .and_then(|v| v.downcast::<CFString>())
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        if matches!(
+            owner.as_str(),
+            "Window Server" | "Dock" | "Asumi Agent" | "asumi-agent"
+        ) {
+            continue;
+        }
+
+        let Some(bounds_val) = dict.find(&key_bounds) else {
+            continue;
+        };
+        let mut rect = CGRect::default();
+        let ok = unsafe {
+            CGRectMakeWithDictionaryRepresentation(
+                bounds_val.as_CFTypeRef() as CFDictionaryRef,
+                &mut rect,
+            )
+        };
+        if !ok || rect.size.width < 320.0 || rect.size.height < 240.0 {
+            continue;
+        }
+
+        // First (frontmost) normal window: fullscreen if it covers the primary screen
+        // including the menu-bar area (`origin.y <= 1.0`).
+        return rect.origin.x <= 1.0
+            && rect.origin.y <= 1.0
+            && rect.size.width >= sw - 2.0
+            && rect.size.height >= sh - 2.0;
+    }
+
+    false
 }
 
 #[cfg(target_os = "windows")]
@@ -300,6 +482,7 @@ pub fn spawn_heartbeat(app: AppHandle) {
     }
 
     std::thread::spawn(move || {
+        refresh_power_state();
         // Brief startup greeting after the pet window settles.
         std::thread::sleep(Duration::from_secs(4));
         if settings::get().companion_reminders {
@@ -323,12 +506,18 @@ pub fn spawn_heartbeat(app: AppHandle) {
         let (tick_secs, reminder_mod) = (10u64, 6u64);
 
         loop {
-            std::thread::sleep(Duration::from_secs(tick_secs));
+            let sleep_secs = if is_display_asleep() { 25 } else { tick_secs };
+            std::thread::sleep(Duration::from_secs(sleep_secs));
             ticks += 1;
 
-            // Sample frontmost fullscreen state (fast Win32 rect check every 3s
-            // on Windows so fullscreen games immediately trigger low-power mode;
-            // on macOS poll every 10s when auto-quiet is enabled).
+            refresh_power_state();
+            if is_display_asleep() {
+                pet::set_low_power(&app, true);
+                continue;
+            }
+
+            // Sample frontmost fullscreen state (in-process CoreGraphics / Win32,
+            // zero subprocesses, zero System Events wakeups).
             #[cfg(target_os = "windows")]
             let next_fs = probe_frontmost_fullscreen();
             #[cfg(not(target_os = "windows"))]
@@ -340,6 +529,8 @@ pub fn spawn_heartbeat(app: AppHandle) {
 
             if FULLSCREEN_ACTIVE.swap(next_fs, Ordering::Relaxed) != next_fs {
                 pet::set_low_power(&app, next_fs);
+            } else if !next_fs {
+                pet::set_low_power(&app, false);
             }
 
             // Run reminder checks once per minute.

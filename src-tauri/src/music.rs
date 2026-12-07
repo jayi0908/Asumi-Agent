@@ -10,7 +10,8 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
@@ -219,15 +220,102 @@ fn fmt_mmss(secs: f64) -> String {
 
 #[cfg(target_os = "macos")]
 fn is_process_running(proc_name: &str) -> bool {
-    Command::new("/usr/bin/pgrep")
-        .arg("-qx")
-        .arg(proc_name)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+    use objc2::msg_send;
+    use objc2::runtime::{AnyClass, AnyObject};
+    use objc2_foundation::NSString;
+
+    let target_bundle = match proc_name {
+        "Music" => Some("com.apple.Music"),
+        "Spotify" => Some("com.spotify.client"),
+        _ => None,
+    };
+
+    objc2::rc::autoreleasepool(|_| unsafe {
+        let Some(ws_cls) = AnyClass::get(c"NSWorkspace") else {
+            return false;
+        };
+        let ws: *mut AnyObject = msg_send![ws_cls, sharedWorkspace];
+        if ws.is_null() {
+            return false;
+        }
+        let apps: *mut AnyObject = msg_send![ws, runningApplications];
+        if apps.is_null() {
+            return false;
+        }
+        let count: usize = msg_send![apps, count];
+        for i in 0..count {
+            let app: *mut AnyObject = msg_send![apps, objectAtIndex: i];
+            if app.is_null() {
+                continue;
+            }
+            if let Some(tb) = target_bundle {
+                let bid: *mut AnyObject = msg_send![app, bundleIdentifier];
+                if !bid.is_null() {
+                    let s: &NSString = &*(bid.cast::<NSString>());
+                    if s.to_string() == tb {
+                        return true;
+                    }
+                }
+            }
+            let name: *mut AnyObject = msg_send![app, localizedName];
+            if !name.is_null() {
+                let s: &NSString = &*(name.cast::<NSString>());
+                if s.to_string() == proc_name {
+                    return true;
+                }
+            }
+        }
+        false
+    })
+}
+
+#[cfg(target_os = "macos")]
+static MUSIC_OBSERVER_INSTALLED: AtomicBool = AtomicBool::new(false);
+static MUSIC_EVENT_DIRTY: AtomicBool = AtomicBool::new(true);
+
+#[cfg(target_os = "macos")]
+fn install_macos_music_observer(app: &AppHandle, tx: mpsc::SyncSender<()>) {
+    if MUSIC_OBSERVER_INSTALLED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let _ = app.run_on_main_thread(move || {
+        use objc2::msg_send;
+        use objc2::runtime::{AnyClass, AnyObject};
+        use objc2_foundation::NSString;
+
+        let Some(center_cls) = AnyClass::get(c"NSDistributedNotificationCenter") else {
+            return;
+        };
+        unsafe {
+            let center: *mut AnyObject = msg_send![center_cls, defaultCenter];
+            if center.is_null() {
+                return;
+            }
+            let nil: *const AnyObject = std::ptr::null();
+            for notif_name in [
+                "com.apple.Music.playerInfo",
+                "com.spotify.client.PlaybackStateChanged",
+            ] {
+                let tx_clone = tx.clone();
+                let block = block2::RcBlock::new(move |_notif: *mut AnyObject| {
+                    MUSIC_EVENT_DIRTY.store(true, Ordering::SeqCst);
+                    let _ = tx_clone.try_send(());
+                });
+                let ns_name = NSString::from_str(notif_name);
+                let token: *mut AnyObject = msg_send![
+                    center,
+                    addObserverForName: &*ns_name,
+                    object: nil,
+                    queue: nil,
+                    usingBlock: &*block
+                ];
+                if !token.is_null() {
+                    let _: *mut AnyObject = msg_send![token, retain];
+                }
+                std::mem::forget(block);
+            }
+        }
+    });
 }
 
 #[cfg(target_os = "macos")]
@@ -1890,10 +1978,19 @@ fn fetch_synced_lrc(
 }
 
 /// Lightweight background music & synced-lyrics watcher:
+/// * Event-driven on macOS via `NSDistributedNotificationCenter` (`com.apple.Music.playerInfo`
+///   and `com.spotify.client.PlaybackStateChanged`) + in-process `NSWorkspace` checks,
+///   avoiding idle `pgrep` / `osascript` subprocess churn.
 /// * Drives cat-ear headphone differential (`pet::set_music_playing`) when music starts/stops.
 /// * Drives the pet's synced desktop lyrics capsule (`pet::set_lyrics`) with zero subprocess
-///   overhead between track changes, and hot-reloads within 2s when 灵动歌词 updates `.lrcx`.
+///   overhead between track changes, and hot-reloads when 灵动歌词 updates `.lrcx`.
 pub fn spawn_watcher(app: AppHandle) {
+    let (tx, rx) = mpsc::sync_channel::<()>(8);
+    #[cfg(target_os = "macos")]
+    install_macos_music_observer(&app, tx);
+    #[cfg(not(target_os = "macos"))]
+    drop(tx);
+
     std::thread::spawn(move || {
         let mut last_playing = false;
         let mut last_desktop_lyrics = settings::get().desktop_lyrics;
@@ -1906,13 +2003,34 @@ pub fn spawn_watcher(app: AppHandle) {
         let mut last_emitted_line = String::new();
         let mut anchor_pos = 0.0_f64;
         let mut anchor_at = Instant::now();
-        let mut tick: u64 = 0;
+        let mut last_poll_at = Instant::now() - Duration::from_secs(120);
+        let mut first_run = true;
 
         loop {
-            std::thread::sleep(Duration::from_millis(500));
-            tick += 1;
+            let shell = settings::get();
+            let display_asleep = crate::companion::is_display_asleep();
+
+            if !first_run {
+                let wait_dur = if !shell.music_headphones && !shell.desktop_lyrics {
+                    Duration::from_secs(10)
+                } else if display_asleep && !last_playing {
+                    Duration::from_secs(15)
+                } else if last_playing {
+                    if shell.desktop_lyrics {
+                        Duration::from_millis(500)
+                    } else {
+                        Duration::from_secs(10)
+                    }
+                } else {
+                    Duration::from_secs(10)
+                };
+                let _ = rx.recv_timeout(wait_dur);
+                while rx.try_recv().is_ok() {}
+            }
+            first_run = false;
 
             let shell = settings::get();
+            let display_asleep = crate::companion::is_display_asleep();
             let lyrics_toggled_on = shell.desktop_lyrics && !last_desktop_lyrics;
             let lyrics_toggled_off = !shell.desktop_lyrics && last_desktop_lyrics;
             last_desktop_lyrics = shell.desktop_lyrics;
@@ -1938,9 +2056,26 @@ pub fn spawn_watcher(app: AppHandle) {
                 continue;
             }
 
-            // Re-poll external players every 2s (every 4 ticks), or immediately when floating lyrics are enabled.
-            let should_poll = tick % 4 == 1 || pending_lyrics_enable;
+            if display_asleep && !last_playing {
+                continue;
+            }
+
+            let event_dirty = MUSIC_EVENT_DIRTY.swap(false, Ordering::SeqCst);
+            let poll_interval = if last_playing {
+                if shell.desktop_lyrics {
+                    Duration::from_secs(5)
+                } else {
+                    Duration::from_secs(12)
+                }
+            } else {
+                // Idle fallback only once per 60s when not playing; playback changes
+                // wake immediately via NSDistributedNotificationCenter.
+                Duration::from_secs(60)
+            };
+            let should_poll =
+                event_dirty || pending_lyrics_enable || last_poll_at.elapsed() >= poll_interval;
             if should_poll {
+                last_poll_at = Instant::now();
                 let just_enabled_lyrics = pending_lyrics_enable;
                 pending_lyrics_enable = false;
                 let mut stream_info: Option<(String, String, String, String, f64, f64, String, String)> = None;

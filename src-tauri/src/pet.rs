@@ -120,6 +120,125 @@ static CLICK_THROUGH_ENABLED_AT_MS: AtomicU64 = AtomicU64::new(0);
 /// keeps Asumi visibly on screen.
 static GHOST_VISIBLE_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
 
+/// Whether the pet OS window is currently ordered on-screen while in `ghost` mode.
+/// Unmapping (`orderOut:nil`) when faded out unlocks macOS App Nap (`App小憩 = 是`).
+static GHOST_WINDOW_MAPPED: AtomicBool = AtomicBool::new(true);
+
+/// True while a synced desktop lyrics pill is actively displayed above the pet.
+static GHOST_PILL_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Wakeup sender for `hit_test_loop` when presence or ghost visibility changes.
+static HIT_WAKE_TX: Mutex<Option<mpsc::SyncSender<()>>> = Mutex::new(None);
+
+fn wake_hit_test_loop() {
+    if let Ok(guard) = HIT_WAKE_TX.lock() {
+        if let Some(tx) = guard.as_ref() {
+            let _ = tx.try_send(());
+        }
+    }
+}
+
+fn show_non_activating_on_main(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(window) = handle.get_webview_window(LABEL) else {
+            return;
+        };
+        #[cfg(target_os = "macos")]
+        {
+            use objc2::msg_send;
+            use objc2::runtime::AnyObject;
+            use std::ffi::c_void;
+            if let Ok(ptr) = window.ns_window() {
+                let ns_win = ptr as *mut c_void as *mut AnyObject;
+                if !ns_win.is_null() {
+                    unsafe {
+                        let _: () = msg_send![ns_win, orderFrontRegardless];
+                    }
+                    return;
+                }
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+            };
+            if let Ok(hwnd_wrap) = window.hwnd() {
+                unsafe {
+                    SetWindowPos(
+                        hwnd_wrap.0 as _,
+                        std::ptr::null_mut(),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
+                    );
+                }
+                return;
+            }
+        }
+        let _ = window.show();
+    });
+}
+
+fn hide_non_activating_on_main(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(window) = handle.get_webview_window(LABEL) else {
+            return;
+        };
+        #[cfg(target_os = "macos")]
+        {
+            use objc2::msg_send;
+            use objc2::runtime::AnyObject;
+            use std::ffi::c_void;
+            if let Ok(ptr) = window.ns_window() {
+                let ns_win = ptr as *mut c_void as *mut AnyObject;
+                if !ns_win.is_null() {
+                    unsafe {
+                        let nil: *const AnyObject = std::ptr::null();
+                        let _: () = msg_send![ns_win, orderOut: nil];
+                    }
+                    return;
+                }
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                SetWindowPos, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+            };
+            if let Ok(hwnd_wrap) = window.hwnd() {
+                unsafe {
+                    SetWindowPos(
+                        hwnd_wrap.0 as _,
+                        std::ptr::null_mut(),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
+                    );
+                }
+                return;
+            }
+        }
+        let _ = window.hide();
+    });
+}
+
+fn ensure_ghost_shown(app: &AppHandle) {
+    if presence() != "ghost" {
+        return;
+    }
+    if !GHOST_WINDOW_MAPPED.swap(true, Ordering::SeqCst) {
+        show_non_activating_on_main(app);
+    }
+    wake_hit_test_loop();
+}
+
 #[cfg(target_os = "macos")]
 static MONITOR_INSTALLED: AtomicBool = AtomicBool::new(false);
 
@@ -294,6 +413,15 @@ pub fn ensure(app: &AppHandle) {
             // kernel context-switches on every 1000Hz WM_MOUSEMOVE in 3D games)
             // and use lock-free `GetAsyncKeyState` polling inside `hit_test_loop`.
             let (click_tx, click_rx) = mpsc::sync_channel::<()>(16);
+            if let Ok(mut guard) = HIT_WAKE_TX.lock() {
+                *guard = Some(click_tx.clone());
+            }
+            // Brief startup grace window so initial page load & __ASUMI_INIT finish
+            // before ghost mode unmaps the window for App Nap.
+            if current.presence == "ghost" {
+                GHOST_WINDOW_MAPPED.store(true, Ordering::SeqCst);
+                GHOST_VISIBLE_UNTIL_MS.store(now_ms().saturating_add(2_500), Ordering::SeqCst);
+            }
             #[cfg(target_os = "macos")]
             install_macos_mouse_monitors(app, click_tx);
             #[cfg(not(target_os = "macos"))]
@@ -582,6 +710,22 @@ pub fn set_music_playing(app: &AppHandle, playing: bool) {
 
 /// Update the synced desktop lyrics capsule above the pet.
 pub fn set_lyrics(app: &AppHandle, payload: &serde_json::Value) {
+    let playing = payload
+        .get("playing")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let has_line = payload
+        .get("line")
+        .and_then(|v| v.as_str())
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+    let active = playing && has_line;
+    GHOST_PILL_ACTIVE.store(active, Ordering::SeqCst);
+    if active {
+        ensure_ghost_shown(app);
+    } else {
+        wake_hit_test_loop();
+    }
     eval(
         app,
         &format!(
@@ -593,6 +737,21 @@ pub fn set_lyrics(app: &AppHandle, payload: &serde_json::Value) {
 
 /// Update the subtle DSH/DSHU Agent status pill above the pet.
 pub fn set_agent_status(app: &AppHandle, payload: &serde_json::Value) {
+    let has_text = payload
+        .get("text")
+        .and_then(|v| v.as_str())
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+    if has_text && presence() == "ghost" {
+        let ttl = payload
+            .get("ttlMs")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(3200)
+            .clamp(1000, 15_000);
+        let until = now_ms().saturating_add(ttl + 800);
+        GHOST_VISIBLE_UNTIL_MS.fetch_max(until, Ordering::SeqCst);
+        ensure_ghost_shown(app);
+    }
     eval(
         app,
         &format!(
@@ -659,12 +818,20 @@ pub fn apply_caption_style(app: &AppHandle) {
 /// Load a sprite now and show it, whatever the presence mode is — the settings
 /// window's test button, so a chosen body can be seen without waiting for a line.
 pub fn preview_sprite(app: &AppHandle) {
+    if presence() == "ghost" {
+        GHOST_VISIBLE_UNTIL_MS.fetch_max(now_ms().saturating_add(5_500), Ordering::SeqCst);
+        ensure_ghost_shown(app);
+    }
     eval(app, "window.__asumiPreviewSprite && window.__asumiPreviewSprite()");
 }
 
 /// Let the sprite form pick a body for this appearance. Random modes change
 /// body per utterance, so the shell calls this just before she speaks.
 pub fn refresh_sprite(app: &AppHandle) {
+    if presence() == "ghost" {
+        GHOST_VISIBLE_UNTIL_MS.fetch_max(now_ms().saturating_add(5_500), Ordering::SeqCst);
+        ensure_ghost_shown(app);
+    }
     eval(app, "window.__asumiRefreshSprite && window.__asumiRefreshSprite()");
 }
 
@@ -709,15 +876,23 @@ pub fn apply_presence(app: &AppHandle, mode: &str) {
     if let Some(pet) = app.get_webview_window(LABEL) {
         match mode {
             "hidden" => {
+                GHOST_WINDOW_MAPPED.store(false, Ordering::SeqCst);
                 let _ = pet.hide();
             }
-            // Ghost stays mapped but invisible: the page keeps it that way and
-            // reveals it on speech, which cannot happen while hidden.
+            "ghost" => {
+                // Keep mapped briefly for initial JS sync, then `hit_test_loop`
+                // unmaps via `orderOut:nil` once idle so macOS enables App Nap.
+                GHOST_WINDOW_MAPPED.store(true, Ordering::SeqCst);
+                GHOST_VISIBLE_UNTIL_MS.store(now_ms().saturating_add(600), Ordering::SeqCst);
+                show_non_activating_on_main(app);
+            }
             _ => {
-                let _ = pet.show();
+                GHOST_WINDOW_MAPPED.store(true, Ordering::SeqCst);
+                show_non_activating_on_main(app);
             }
         }
     }
+    wake_hit_test_loop();
     resync_click_through(app);
     eprintln!("[asumi] presence -> {mode}");
 }
@@ -957,6 +1132,53 @@ fn set_ignore_on_main(app: &AppHandle, ignore: bool) {
 ///   ignores cursor events (including the sprite area). Clicking inside the
 ///   sprite area smoothly fades Asumi transparent; clicking elsewhere restores
 ///   her opacity.
+/// Lock-free native OS cursor position in logical pet-window coordinates `(x, y)`,
+/// avoiding Tauri's `app.cursor_position()` which dispatches to the main Cocoa RunLoop
+/// via `CFRunLoopWakeUp` on every sample tick.
+fn os_cursor_in_window_logical(app: &AppHandle, window: &tauri::WebviewWindow) -> Option<(f64, f64)> {
+    let (ox, oy, scale) = cached_pet_geometry(window)?;
+    #[cfg(target_os = "macos")]
+    {
+        use core_foundation::base::{CFRelease, CFTypeRef};
+        use core_graphics::geometry::CGPoint;
+
+        #[link(name = "CoreGraphics", kind = "framework")]
+        extern "C" {
+            fn CGEventCreate(source: *const std::ffi::c_void) -> CFTypeRef;
+            fn CGEventGetLocation(event: CFTypeRef) -> CGPoint;
+        }
+
+        let _ = app;
+        let pt = unsafe {
+            let ev = CGEventCreate(std::ptr::null());
+            if ev.is_null() {
+                return None;
+            }
+            let loc = CGEventGetLocation(ev);
+            CFRelease(ev);
+            loc
+        };
+        return Some((pt.x - ox / scale, pt.y - oy / scale));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::Foundation::POINT;
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+
+        let _ = app;
+        let mut pt = POINT { x: 0, y: 0 };
+        if unsafe { GetCursorPos(&mut pt) } != 0 {
+            return Some(((pt.x as f64 - ox) / scale, (pt.y as f64 - oy) / scale));
+        }
+        return None;
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let cursor = app.cursor_position().ok()?;
+        Some(((cursor.x - ox) / scale, (cursor.y - oy) / scale))
+    }
+}
+
 fn hit_test_loop(app: AppHandle, click_rx: mpsc::Receiver<()>) {
     let mut prev_buttons: usize = 0;
     let mut last_click_ms: u64 = 0;
@@ -966,9 +1188,32 @@ fn hit_test_loop(app: AppHandle, click_rx: mpsc::Receiver<()>) {
         let monitor_clicked = click_rx.recv_timeout(next_interval).is_ok();
         while click_rx.try_recv().is_ok() {}
 
+        if crate::companion::is_display_asleep() {
+            next_interval = Duration::from_millis(1500);
+            continue;
+        }
+
         let mode = presence();
         if mode == "hidden" {
-            next_interval = Duration::from_millis(400);
+            next_interval = Duration::from_millis(1000);
+            continue;
+        }
+
+        let now = now_ms();
+        if mode == "ghost"
+            && now >= GHOST_VISIBLE_UNTIL_MS.load(Ordering::SeqCst)
+            && !GHOST_PILL_ACTIVE.load(Ordering::SeqCst)
+        {
+            if claim_ignore_transition(&LAST_IGNORE, true) {
+                set_ignore_on_main(&app, true);
+            }
+            if LAST_HOVER.swap(false, Ordering::SeqCst) {
+                eval(&app, "window.__asumiSetHover && window.__asumiSetHover(false)");
+            }
+            if GHOST_WINDOW_MAPPED.swap(false, Ordering::SeqCst) {
+                hide_non_activating_on_main(&app);
+            }
+            next_interval = Duration::from_millis(800);
             continue;
         }
 
@@ -983,7 +1228,6 @@ fn hit_test_loop(app: AppHandle, click_rx: mpsc::Receiver<()>) {
         let button_rising = prev_buttons == 0 && cur_buttons != 0;
         prev_buttons = cur_buttons;
 
-        let now = now_ms();
         let clicked_now = monitor_clicked
             || (button_rising && now.saturating_sub(last_click_ms) > 35);
         if clicked_now {
@@ -991,7 +1235,7 @@ fn hit_test_loop(app: AppHandle, click_rx: mpsc::Receiver<()>) {
         }
 
         let Some(window) = app.get_webview_window(LABEL) else {
-            next_interval = Duration::from_millis(300);
+            next_interval = Duration::from_millis(400);
             continue;
         };
         let (ignore, near_window) = if click_through {
@@ -1038,18 +1282,26 @@ fn hit_test_loop(app: AppHandle, click_rx: mpsc::Receiver<()>) {
 
         next_interval = if fullscreen {
             if click_through {
-                Duration::from_millis(55)
-            } else if near_window {
-                Duration::from_millis(40)
-            } else {
                 Duration::from_millis(120)
+            } else if near_window {
+                Duration::from_millis(45)
+            } else {
+                Duration::from_millis(250)
             }
         } else if click_through {
-            Duration::from_millis(45)
+            // Global mouse-down monitor wakes `click_rx` immediately on macOS.
+            #[cfg(target_os = "macos")]
+            {
+                Duration::from_millis(250)
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                Duration::from_millis(55)
+            }
         } else if near_window {
-            Duration::from_millis(30)
+            Duration::from_millis(35)
         } else {
-            Duration::from_millis(80)
+            Duration::from_millis(180)
         };
     }
 }
@@ -1127,13 +1379,9 @@ fn point_hits_mask_or_rect(
 /// click-through mode to decide whether a global click landed on the sprite
 /// area (`立绘区域`) or outside it.
 fn cursor_hits_sprite(app: &AppHandle, window: &tauri::WebviewWindow) -> bool {
-    let (Ok(cursor), Some((ox, oy, scale))) =
-        (app.cursor_position(), cached_pet_geometry(window))
-    else {
+    let Some((x, y)) = os_cursor_in_window_logical(app, window) else {
         return false;
     };
-    let x = (cursor.x - ox) / scale;
-    let y = (cursor.y - oy) / scale;
     let (win_w, win_h) = effective_size();
     let mask_guard = HIT_MASK.lock().ok();
     let mask = mask_guard.as_deref().and_then(|o| o.as_deref());
@@ -1146,17 +1394,13 @@ fn pointer_over_or_near_character(app: &AppHandle, window: &tauri::WebviewWindow
     if RESIZING.load(Ordering::SeqCst) {
         return (true, true);
     }
-    let (Ok(cursor), Some((ox, oy, scale))) =
-        (app.cursor_position(), cached_pet_geometry(window))
-    else {
+    let Some((x, y)) = os_cursor_in_window_logical(app, window) else {
         POINTER_ENGAGED.store(false, Ordering::SeqCst);
         return (false, false);
     };
-    let x = (cursor.x - ox) / scale;
-    let y = (cursor.y - oy) / scale;
 
     let (win_w, win_h) = effective_size();
-    let near = x >= -32.0 && y >= -32.0 && x < win_w + 32.0 && y < win_h + 32.0;
+    let near = x >= -96.0 && y >= -96.0 && x < win_w + 96.0 && y < win_h + 96.0;
     if x < 0.0 || y < 0.0 || x >= win_w || y >= win_h {
         POINTER_ENGAGED.store(false, Ordering::SeqCst);
         return (false, near);
@@ -1517,19 +1761,18 @@ pub fn say(app: &AppHandle, text: &str) {
 /// agent hands the spoken half to the voice service, and synthesis can take
 /// seconds, so "she said it" is only true once the player has stopped.
 pub fn speech_done(app: &AppHandle) {
-    GHOST_VISIBLE_UNTIL_MS.store(now_ms().saturating_add(4_200), Ordering::SeqCst);
+    // Allow full JS DWELL_MS (4000ms) + 0.32s CSS fade-out before unmapping in ghost mode.
+    GHOST_VISIBLE_UNTIL_MS.store(now_ms().saturating_add(4_800), Ordering::SeqCst);
     eval(app, "window.__asumiSpeechDone && window.__asumiSpeechDone()");
 }
 
-/// Bring the pet on screen for one utterance.
+/// Bring the pet on screen for one utterance (non-activating, never steals focus).
 pub fn reveal(app: &AppHandle) {
     if presence() != "ghost" {
         return;
     }
-    GHOST_VISIBLE_UNTIL_MS.store(now_ms().saturating_add(10_000), Ordering::SeqCst);
-    if let Some(pet) = app.get_webview_window(LABEL) {
-        let _ = pet.show();
-    }
+    GHOST_VISIBLE_UNTIL_MS.fetch_max(now_ms().saturating_add(10_000), Ordering::SeqCst);
+    ensure_ghost_shown(app);
     resync_click_through(app);
     eval(app, "window.__asumiReveal && window.__asumiReveal()");
 }

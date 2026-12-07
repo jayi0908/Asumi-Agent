@@ -34,7 +34,19 @@ struct BgRuntime {
 
 static STATE: Mutex<Option<BgRuntime>> = Mutex::new(None);
 static THUMB_CACHE: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+static ITEMS_CACHE: Mutex<Option<(PathBuf, Option<SystemTime>, Vec<BackgroundItem>)>> = Mutex::new(None);
 static RNG_COUNTER: AtomicU64 = AtomicU64::new(1);
+const MAX_THUMB_CACHE: usize = 16;
+
+fn invalidate_items_cache() {
+    if let Ok(mut guard) = ITEMS_CACHE.lock() {
+        *guard = None;
+    }
+}
+
+fn dir_mtime(dir: &Path) -> Option<SystemTime> {
+    std::fs::metadata(dir).ok().and_then(|m| m.modified().ok())
+}
 
 fn repo_assets_dir() -> PathBuf {
     crate::paths::resolve_resource("assets")
@@ -46,7 +58,9 @@ fn custom_dir(app: &AppHandle) -> PathBuf {
         .app_config_dir()
         .unwrap_or_else(|_| repo_assets_dir().join(".custom-bg"))
         .join("backgrounds");
-    let _ = std::fs::create_dir_all(&dir);
+    if !dir.is_dir() {
+        let _ = std::fs::create_dir_all(&dir);
+    }
     dir
 }
 
@@ -156,7 +170,19 @@ pub fn list_items_in(builtin_dir: &Path, custom_bg_dir: Option<&Path>) -> Vec<Ba
 
 pub fn list_items(app: &AppHandle) -> Vec<BackgroundItem> {
     let cdir = custom_dir(app);
-    list_items_in(&repo_assets_dir(), Some(&cdir))
+    let mtime = dir_mtime(&cdir);
+    if let Ok(guard) = ITEMS_CACHE.lock() {
+        if let Some((ref cached_dir, cached_mtime, ref items)) = *guard {
+            if cached_dir == &cdir && cached_mtime == mtime {
+                return items.clone();
+            }
+        }
+    }
+    let items = list_items_in(&repo_assets_dir(), Some(&cdir));
+    if let Ok(mut guard) = ITEMS_CACHE.lock() {
+        *guard = Some((cdir, mtime, items.clone()));
+    }
+    items
 }
 
 fn eligible_items(cfg: &ShellSettings, all: &[BackgroundItem]) -> Vec<BackgroundItem> {
@@ -456,6 +482,9 @@ pub fn thumbnail_data_url(app: &AppHandle, id: &str) -> Result<String, String> {
 
     if let Ok(mut guard) = THUMB_CACHE.lock() {
         let map = guard.get_or_insert_with(HashMap::new);
+        if map.len() >= MAX_THUMB_CACHE {
+            map.clear();
+        }
         map.insert(id.to_string(), url.clone());
     }
     Ok(url)
@@ -544,6 +573,7 @@ pub fn import_via_picker(app: &AppHandle) -> Result<Vec<String>, String> {
         }
     }
     if !imported.is_empty() {
+        invalidate_items_cache();
         let mut next_cfg = settings::get();
         if !next_cfg.bg_subset.is_empty() {
             for id in &imported {
@@ -570,6 +600,7 @@ pub fn remove_custom(app: &AppHandle, id: &str) -> Result<(), String> {
     if path.is_file() {
         std::fs::remove_file(&path).map_err(|e| format!("删除背景失败：{e}"))?;
     }
+    invalidate_items_cache();
     if let Ok(mut guard) = THUMB_CACHE.lock() {
         if let Some(map) = guard.as_mut() {
             map.remove(id);
@@ -625,5 +656,15 @@ mod tests {
         assert!(resolve_path(&dir, None, "custom__../secret.png").is_none());
         assert!(resolve_path(&dir, None, "asumi-sd.png").is_none());
         assert!(resolve_path(&dir, None, "bg-1.webp").is_some());
+    }
+
+    #[test]
+    fn items_cache_invalidation_clears_cached_entries() {
+        invalidate_items_cache();
+        if let Ok(mut guard) = ITEMS_CACHE.lock() {
+            *guard = Some((PathBuf::from("/tmp"), None, Vec::new()));
+        }
+        invalidate_items_cache();
+        assert!(ITEMS_CACHE.lock().unwrap().is_none());
     }
 }

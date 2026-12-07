@@ -108,6 +108,7 @@ fn compact_payload_json(app: &AppHandle) -> Option<String> {
         "activeUrl": snap.get("activeUrl").and_then(|v| v.as_str()).unwrap_or(""),
         "opacity": snap.get("opacity").and_then(|v| v.as_f64()).unwrap_or(0.36),
         "blur": snap.get("blur").and_then(|v| v.as_f64()).unwrap_or(1.5),
+        "onBattery": crate::companion::is_on_battery(),
     }))
     .ok()
 }
@@ -155,15 +156,18 @@ pub fn spawn(app: AppHandle) {
     std::thread::spawn(move || {
         let mut visible = false;
         let mut last_bounds: Option<(f64, f64, f64, f64)> = None;
-        let mut last_snap_push = Instant::now() - Duration::from_secs(10);
+        let mut last_snap_push = Instant::now() - Duration::from_secs(20);
+        let mut last_motion_at = Instant::now() - Duration::from_secs(5);
         let mut hidden_since: Option<Instant> = None;
 
         loop {
             let cfg = settings::get();
+            let display_asleep = crate::companion::is_display_asleep();
             let fullscreen = crate::companion::is_fullscreen_active();
             let enabled = cfg.bg_enabled
                 && cfg.agy_bg_overlay
                 && !fullscreen
+                && !display_asleep
                 && !SUPPRESS_FOR_CAPTURE.load(Ordering::Relaxed);
 
             let target = if enabled {
@@ -187,6 +191,7 @@ pub fn spawn(app: AppHandle) {
                     };
 
                     if !visible || bounds_changed || window_missing {
+                        last_motion_at = Instant::now();
                         if window_missing {
                             // Build on this background thread so Windows WebView2 never
                             // re-enters its message pump inside `run_on_main_thread`.
@@ -220,12 +225,18 @@ pub fn spawn(app: AppHandle) {
                         }
                         visible = true;
                         last_bounds = Some(bounds);
-                    } else if last_snap_push.elapsed() >= Duration::from_secs(3) {
+                    } else if last_snap_push.elapsed() >= Duration::from_secs(10) {
                         push_snapshot_inner(&app, false);
                         last_snap_push = Instant::now();
                     }
 
-                    std::thread::sleep(Duration::from_millis(65));
+                    // Fast 65ms tracking during active drag/resize, relaxing to 280ms once stationary.
+                    let poll_ms = if last_motion_at.elapsed() < Duration::from_millis(1500) {
+                        65
+                    } else {
+                        280
+                    };
+                    std::thread::sleep(Duration::from_millis(poll_ms));
                 }
                 None => {
                     if visible {
@@ -243,7 +254,7 @@ pub fn spawn(app: AppHandle) {
                         hidden_since = Some(Instant::now());
                     }
 
-                    let teardown_after = if fullscreen {
+                    let teardown_after = if fullscreen || display_asleep {
                         Duration::from_secs(3)
                     } else {
                         Duration::from_secs(10)
@@ -265,10 +276,12 @@ pub fn spawn(app: AppHandle) {
                         });
                     }
 
-                    std::thread::sleep(Duration::from_millis(if fullscreen || !enabled {
-                        800
+                    std::thread::sleep(Duration::from_millis(if display_asleep {
+                        2500
+                    } else if fullscreen || !enabled {
+                        1000
                     } else {
-                        400
+                        450
                     }));
                 }
             }

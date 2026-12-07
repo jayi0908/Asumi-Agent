@@ -601,15 +601,29 @@ pub(super) fn keychain_delete(account: &str) {
 // Persistence & Migration
 // ─────────────────────────────────────────────────────────────────────────────
 
+static TARGETS_STORE_CACHE: Mutex<Option<TargetsStore>> = Mutex::new(None);
+
 pub(super) fn load_targets_store(app: &AppHandle) -> TargetsStore {
+    if let Ok(guard) = TARGETS_STORE_CACHE.lock() {
+        if let Some(ref cached) = *guard {
+            return cached.clone();
+        }
+    }
     let path = targets_path(app);
-    std::fs::read_to_string(&path)
+    let loaded = std::fs::read_to_string(&path)
         .ok()
         .and_then(|s| serde_json::from_str::<TargetsStore>(&s).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if let Ok(mut guard) = TARGETS_STORE_CACHE.lock() {
+        *guard = Some(loaded.clone());
+    }
+    loaded
 }
 
 pub(super) fn save_targets_store(app: &AppHandle, store: &TargetsStore) {
+    if let Ok(mut guard) = TARGETS_STORE_CACHE.lock() {
+        *guard = Some(store.clone());
+    }
     let path = targets_path(app);
     if let Ok(text) = serde_json::to_string_pretty(store) {
         let _ = std::fs::write(path, format!("{text}\n"));

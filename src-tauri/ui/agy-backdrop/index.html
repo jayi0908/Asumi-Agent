@@ -79,10 +79,13 @@
 
   let activeLayer = 0;
   let currentUrl = '';
+  let currentBakedBlur = -1;
   let targetAlpha = 0.19;
   let enabled = false;
   let windowVisible = false;
+  let onBattery = false;
   let rafId = 0;
+  let lastDrawTs = 0;
   let flakes = [];
   let swapSeq = 0;
   let cleanupTimer = 0;
@@ -102,7 +105,9 @@
     snowCanvas.height = Math.round(h * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const desired = clamp(Math.round((w * h) / 42000), 14, 34);
+    const desired = onBattery
+      ? clamp(Math.round((w * h) / 58000), 10, 22)
+      : clamp(Math.round((w * h) / 44000), 14, 30);
     while (flakes.length < desired) {
       flakes.push({
         x: Math.random() * w,
@@ -119,20 +124,30 @@
     }
   }
 
-  function stepSnow() {
+  function stepSnow(ts) {
     rafId = 0;
     if (!windowVisible || !enabled || document.hidden) {
       return;
     }
+    const now = typeof ts === 'number' ? ts : performance.now();
+    // 20 FPS low-power mode on battery (50ms), 30 FPS on AC (33.3ms) — avoids 120Hz ProMotion waste.
+    const minFrameMs = onBattery ? 50 : 33.3;
+    if (lastDrawTs > 0 && now - lastDrawTs < minFrameMs) {
+      rafId = requestAnimationFrame(stepSnow);
+      return;
+    }
+    const dtScale = lastDrawTs > 0 ? clamp((now - lastDrawTs) / 16.67, 0.5, 4.0) : 1.0;
+    lastDrawTs = now;
+
     const w = window.innerWidth;
     const h = window.innerHeight;
     ctx.clearRect(0, 0, w, h);
     ctx.fillStyle = '#e8f1ff';
     for (let i = 0; i < flakes.length; i++) {
       const f = flakes[i];
-      f.phase += 0.012;
-      f.y += f.vy;
-      f.x += f.vx + Math.sin(f.phase) * 0.22;
+      f.phase += 0.012 * dtScale;
+      f.y += f.vy * dtScale;
+      f.x += (f.vx + Math.sin(f.phase) * 0.22) * dtScale;
       if (f.y > h + 6) {
         f.y = -6;
         f.x = Math.random() * w;
@@ -152,9 +167,11 @@
     const shouldRun = windowVisible && enabled && !document.hidden;
     snowCanvas.style.opacity = shouldRun ? '0.42' : '0';
     if (shouldRun && !rafId) {
+      lastDrawTs = 0;
       resizeSnow();
       rafId = requestAnimationFrame(stepSnow);
     } else if (!shouldRun) {
+      lastDrawTs = 0;
       if (rafId) {
         cancelAnimationFrame(rafId);
         rafId = 0;
@@ -163,6 +180,35 @@
         snowCanvas.width = 1;
         snowCanvas.height = 1;
       }
+    }
+  }
+
+  // Pre-bake wallpaper downscale + Gaussian blur once on load so WebKit/WindowServer
+  // never runs a live CSS blur shader over a Retina surface every snow frame.
+  function bakeWallpaperUrl(img, blurPx) {
+    try {
+      const nw = img.naturalWidth || 1280;
+      const nh = img.naturalHeight || 720;
+      const maxW = 960;
+      const scale = Math.min(1, maxW / Math.max(1, nw));
+      const bw = Math.max(240, Math.round(nw * scale));
+      const bh = Math.max(160, Math.round(nh * scale));
+      const off = document.createElement('canvas');
+      off.width = bw;
+      off.height = bh;
+      const octx = off.getContext('2d');
+      if (!octx) return null;
+      if (blurPx > 0.05 && 'filter' in octx) {
+        const scaledBlur = clamp(blurPx * scale, 0.4, 8);
+        octx.filter = `blur(${scaledBlur.toFixed(2)}px)`;
+      }
+      octx.drawImage(img, 0, 0, bw, bh);
+      const dataUrl = off.toDataURL('image/jpeg', 0.86);
+      off.width = 1;
+      off.height = 1;
+      return dataUrl;
+    } catch (_) {
+      return null;
     }
   }
 
@@ -180,6 +226,7 @@
     if (!snap || snap.enabled === false || !snap.activeUrl) {
       enabled = false;
       currentUrl = '';
+      currentBakedBlur = -1;
       swapSeq += 1;
       if (cleanupTimer) {
         clearTimeout(cleanupTimer);
@@ -192,6 +239,12 @@
       return;
     }
     enabled = true;
+    const prevBattery = onBattery;
+    onBattery = Boolean(snap.onBattery);
+    if (prevBattery !== onBattery && windowVisible) {
+      resizeSnow();
+    }
+
     const rawOpacity = Number(snap.opacity);
     const baseOpacity = Number.isFinite(rawOpacity) ? rawOpacity : 0.36;
     // Calibrated SrcOver alpha so dark Antigravity canvas picks up CG color
@@ -200,10 +253,9 @@
 
     const rawBlur = Number(snap.blur);
     const blurPx = Number.isFinite(rawBlur) ? clamp(rawBlur, 0, 12) : 1.5;
-    bgWrap.style.filter = blurPx > 0.05 ? `blur(${blurPx.toFixed(1)}px)` : 'none';
 
     const nextUrl = String(snap.activeUrl);
-    if (nextUrl === currentUrl) {
+    if (nextUrl === currentUrl && Math.abs(blurPx - currentBakedBlur) < 0.05) {
       applyAlpha();
       syncSnowLoop();
       return;
@@ -211,17 +263,28 @@
 
     const mySeq = ++swapSeq;
     const img = new Image();
+    img.crossOrigin = 'anonymous';
     img.onload = () => {
       img.onload = null;
       img.onerror = null;
       if (mySeq !== swapSeq || !enabled) {
+        img.src = '';
         return;
       }
+      const baked = bakeWallpaperUrl(img, blurPx);
+      img.src = '';
+      if (baked) {
+        bgWrap.style.filter = 'none';
+      } else {
+        bgWrap.style.filter = blurPx > 0.05 ? `blur(${blurPx.toFixed(1)}px)` : 'none';
+      }
+      const finalCssUrl = baked || nextUrl;
       const prevIdx = activeLayer;
       const nextIdx = 1 - activeLayer;
-      layers[nextIdx].style.backgroundImage = `url("${nextUrl.replace(/"/g, '\\"')}")`;
+      layers[nextIdx].style.backgroundImage = `url("${finalCssUrl.replace(/"/g, '\\"')}")`;
       activeLayer = nextIdx;
       currentUrl = nextUrl;
+      currentBakedBlur = blurPx;
       applyAlpha();
       syncSnowLoop();
       if (cleanupTimer) {

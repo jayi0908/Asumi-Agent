@@ -430,7 +430,7 @@ pub fn spawn_scheduler(app: AppHandle) {
                 });
             }
 
-            std::thread::sleep(Duration::from_secs(15));
+            std::thread::sleep(Duration::from_secs(30));
         }
     });
 }
