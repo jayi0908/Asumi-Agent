@@ -70,6 +70,14 @@ pub fn speech_hold_ms(zh: &str, ja: &str) -> u64 {
     (max_chars.saturating_mul(80) + 700).clamp(2400, 6500)
 }
 
+/// Duration (ms) for the pet page's `80 ms/char` typewriter stream to finish
+/// typing a silent/caption-only utterance, after which [`speech_done`] holds
+/// the completed line on screen for the 5-second `DWELL_MS`.
+pub fn speech_typing_ms(zh: &str, ja: &str) -> u64 {
+    let max_chars = zh.chars().count().max(ja.chars().count()) as u64;
+    max_chars.saturating_mul(80).clamp(800, 4800)
+}
+
 /// Downsampled alpha hit-mask resolution (1 cell = 4×4 logical pixels).
 const MASK_W: usize = 90;
 const MASK_H: usize = 105;
@@ -1299,9 +1307,9 @@ fn hit_test_loop(app: AppHandle, click_rx: mpsc::Receiver<()>) {
                 Duration::from_millis(55)
             }
         } else if near_window {
-            Duration::from_millis(35)
+            Duration::from_millis(25)
         } else {
-            Duration::from_millis(180)
+            Duration::from_millis(110)
         };
     }
 }
@@ -1400,7 +1408,7 @@ fn pointer_over_or_near_character(app: &AppHandle, window: &tauri::WebviewWindow
     };
 
     let (win_w, win_h) = effective_size();
-    let near = x >= -96.0 && y >= -96.0 && x < win_w + 96.0 && y < win_h + 96.0;
+    let near = x >= -160.0 && y >= -160.0 && x < win_w + 160.0 && y < win_h + 160.0;
     if x < 0.0 || y < 0.0 || x >= win_w || y >= win_h {
         POINTER_ENGAGED.store(false, Ordering::SeqCst);
         return (false, near);
@@ -1662,15 +1670,40 @@ pub fn pet_start_drag(window: tauri::Window) {
     }
 }
 
-/// Handle a double-click on the pet: interrupt active speech if speaking,
-/// otherwise summon DeepSeek Harness Desktop.
+/// Legacy double-click command kept as a no-op: double-clicking the pet no
+/// longer launches a workbench or interrupts active speech.
 #[tauri::command]
 pub fn pet_double_click(app: AppHandle) {
-    if crate::tts::is_speaking() {
-        crate::tts::stop(&app);
-    } else {
-        crate::menu::open_dsh(&app);
+    let _ = app;
+}
+
+/// Generation counter for silent poke caption fallback so rapid clicks never
+/// cut off the newest caption prematurely.
+static POKE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Handle a single-click poke on the pet: show bilingual caption, apply
+/// transient emotion + blush, and voice the Japanese line via `tts::say_with_blush`
+/// (leveraging persistent `voice-cache`) when not in quiet mode.
+#[tauri::command]
+pub fn pet_poke_speak(app: AppHandle, emotion: String, blush: bool, zh: String, ja: String) {
+    let seq = POKE_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+    if crate::companion::is_quiet() || ja.trim().is_empty() {
+        set_speech_differential(&app, None, &emotion, blush);
+        say_pair(&app, &zh, &ja);
+        let typing_ms = speech_typing_ms(&zh, &ja);
+        let handle = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(typing_ms));
+            if POKE_SEQ.load(Ordering::SeqCst) == seq {
+                speech_done(&handle);
+            }
+        });
+        return;
     }
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        crate::tts::say_with_blush(&handle, &[(ja, zh, emotion, Some(blush))]);
+    });
 }
 
 /// Update the pet's mood.
@@ -1761,9 +1794,14 @@ pub fn say(app: &AppHandle, text: &str) {
 /// agent hands the spoken half to the voice service, and synthesis can take
 /// seconds, so "she said it" is only true once the player has stopped.
 pub fn speech_done(app: &AppHandle) {
-    // Allow full JS DWELL_MS (4000ms) + 0.32s CSS fade-out before unmapping in ghost mode.
-    GHOST_VISIBLE_UNTIL_MS.store(now_ms().saturating_add(4_800), Ordering::SeqCst);
+    // Allow full JS DWELL_MS (5000ms) + 0.45s CSS fade-out before unmapping in ghost mode.
+    GHOST_VISIBLE_UNTIL_MS.store(now_ms().saturating_add(5_800), Ordering::SeqCst);
     eval(app, "window.__asumiSpeechDone && window.__asumiSpeechDone()");
+}
+
+/// Immediately withdraw any active caption and restore pre-utterance emotion.
+pub fn withdraw(app: &AppHandle) {
+    eval(app, "window.__asumiWithdraw && window.__asumiWithdraw()");
 }
 
 /// Bring the pet on screen for one utterance (non-activating, never steals focus).

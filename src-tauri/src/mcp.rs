@@ -1420,6 +1420,85 @@ pub(crate) fn run_osascript(script: &str, timeout: std::time::Duration) -> Resul
     }
 }
 
+/// In-process CoreGraphics fallback to get the topmost normal application & window name on macOS
+/// without requiring System Events Automation TCC permission.
+#[cfg(target_os = "macos")]
+fn macos_cg_topmost_app_and_title() -> Option<String> {
+    use core_foundation::base::{CFType, TCFType};
+    use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
+    use core_foundation::number::CFNumber;
+    use core_foundation::string::CFString;
+    use core_graphics::window::{
+        copy_window_info, kCGNullWindowID, kCGWindowAlpha, kCGWindowLayer,
+        kCGWindowListExcludeDesktopElements, kCGWindowListOptionOnScreenOnly, kCGWindowName,
+        kCGWindowOwnerName,
+    };
+
+    let array = copy_window_info(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
+        kCGNullWindowID,
+    )?;
+
+    let key_layer = unsafe { CFString::wrap_under_get_rule(kCGWindowLayer) };
+    let key_alpha = unsafe { CFString::wrap_under_get_rule(kCGWindowAlpha) };
+    let key_owner = unsafe { CFString::wrap_under_get_rule(kCGWindowOwnerName) };
+    let key_name = unsafe { CFString::wrap_under_get_rule(kCGWindowName) };
+
+    for idx in 0..array.len() {
+        let Some(raw_item) = array.get(idx) else {
+            continue;
+        };
+        let dict_ptr = *raw_item as CFDictionaryRef;
+        if dict_ptr.is_null() {
+            continue;
+        }
+        let dict: CFDictionary<CFString, CFType> =
+            unsafe { CFDictionary::wrap_under_get_rule(dict_ptr) };
+
+        let layer = dict
+            .find(&key_layer)
+            .and_then(|v| v.downcast::<CFNumber>())
+            .and_then(|n| n.to_i32())
+            .unwrap_or(-1);
+        if layer != 0 {
+            continue;
+        }
+        let alpha = dict
+            .find(&key_alpha)
+            .and_then(|v| v.downcast::<CFNumber>())
+            .and_then(|n| n.to_f64())
+            .unwrap_or(1.0);
+        if alpha < 0.05 {
+            continue;
+        }
+        let owner = dict
+            .find(&key_owner)
+            .and_then(|v| v.downcast::<CFString>())
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        let owner_trim = owner.trim();
+        if owner_trim.is_empty()
+            || matches!(
+                owner_trim,
+                "Window Server" | "Dock" | "Asumi Agent" | "asumi-agent" | "Asumi"
+            )
+        {
+            continue;
+        }
+        let win_title = dict
+            .find(&key_name)
+            .and_then(|v| v.downcast::<CFString>())
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        let title_trim = win_title.trim();
+        if title_trim.is_empty() {
+            return Some(owner_trim.to_string());
+        }
+        return Some(format!("{owner_trim} · {title_trim}"));
+    }
+    None
+}
+
 /// Return the frontmost macOS app & window title as a concise string (shared with Quick Chat).
 #[cfg(target_os = "macos")]
 pub fn frontmost_context() -> Option<String> {
@@ -1432,18 +1511,19 @@ pub fn frontmost_context() -> Option<String> {
         end try
         return appName & " || " & winTitle
     end tell"#;
-    let text = run_osascript(script, std::time::Duration::from_secs(2)).ok()?;
-    let (app_name, win_title) = text.split_once(" || ").unwrap_or((text.as_str(), ""));
-    let app_name = app_name.trim();
-    let win_title = win_title.trim();
-    if app_name.is_empty() {
-        return None;
+    if let Ok(text) = run_osascript(script, std::time::Duration::from_secs(2)) {
+        let (app_name, win_title) = text.split_once(" || ").unwrap_or((text.as_str(), ""));
+        let app_name = app_name.trim();
+        let win_title = win_title.trim();
+        if !app_name.is_empty() {
+            return Some(if win_title.is_empty() {
+                app_name.to_string()
+            } else {
+                format!("{app_name} · {win_title}")
+            });
+        }
     }
-    if win_title.is_empty() {
-        Some(app_name.to_string())
-    } else {
-        Some(format!("{app_name} · {win_title}"))
-    }
+    macos_cg_topmost_app_and_title()
 }
 
 #[cfg(target_os = "windows")]

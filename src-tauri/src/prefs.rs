@@ -164,6 +164,7 @@ pub fn shell_settings() -> Value {
     json!({
         "settings": current,
         "mcpUrl": mcp::endpoint_url(),
+        "selectableModels": settings::selectable_models(&current),
         "options": {
             "presences": PRESENCES,
             "appearances": APPEARANCES,
@@ -440,6 +441,7 @@ pub fn save_shell_settings(app: AppHandle, mut settings: ShellSettings) -> Value
         .unwrap_or_default();
     json!({
         "settings": saved,
+        "selectableModels": settings::selectable_models(&saved),
         "harnesses": settings::effective_harnesses(&saved),
         "discoveredHarnesses": settings::discovered_harnesses(),
         "resolvedHarnessPath": resolved_path,

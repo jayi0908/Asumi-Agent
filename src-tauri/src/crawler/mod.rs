@@ -74,15 +74,26 @@ fn ingest_items_and_notify(app: &AppHandle, target: &CrawlerTarget, extracted: V
             .or_default();
         let is_initial = seen.is_empty();
         let mut seen_set: HashSet<String> = seen.iter().cloned().collect();
+        let existing_titles: HashSet<String> = store
+            .items
+            .iter()
+            .filter(|existing| existing.target_id == target.id)
+            .map(|existing| existing.title.trim().to_string())
+            .collect();
         let mut newly_added = Vec::new();
+        let mut seen_changed = false;
 
         for mut item in extracted {
             item.target_id = target.id.clone();
             item.target_name = target.name.clone();
             let fp = compute_fingerprint(&item);
             if seen_set.insert(fp.clone()) {
+                seen.push(fp.clone());
+                seen_changed = true;
+                if item.url.trim().is_empty() && existing_titles.contains(item.title.trim()) {
+                    continue;
+                }
                 item.id = format!("{}:{}", sanitize_id(&target.id), fp);
-                seen.push(fp);
                 newly_added.push(item);
             }
         }
@@ -90,6 +101,7 @@ fn ingest_items_and_notify(app: &AppHandle, target: &CrawlerTarget, extracted: V
         if seen.len() > MAX_SEEN_PER_TARGET {
             let overflow = seen.len() - MAX_SEEN_PER_TARGET;
             seen.drain(0..overflow);
+            seen_changed = true;
         }
 
         if !newly_added.is_empty() {
@@ -109,6 +121,8 @@ fn ingest_items_and_notify(app: &AppHandle, target: &CrawlerTarget, extracted: V
             });
             combined.truncate(MAX_STORED_ITEMS);
             store.items = combined;
+            save_items_store(app, &store);
+        } else if seen_changed {
             save_items_store(app, &store);
         }
 
@@ -144,14 +158,13 @@ fn ingest_items_and_notify(app: &AppHandle, target: &CrawlerTarget, extracted: V
         if target.notify_pet && !is_initial && !companion::is_quiet() && !tts::is_speaking() {
             let zh = format!("先輩，「{}」有 {new_count} 条新通知哦，可在通知动态里查看！", target.name);
             let ja = format!("先輩、「{}」に新しいお知らせが{new_count}件届いていますよ！", target.name);
-            let hold_ms = pet::speech_hold_ms(&zh, &ja);
+            let typing_ms = pet::speech_typing_ms(&zh, &ja);
             pet::set_emotion(app, "glad");
             pet::say_pair(app, &zh, &ja);
             let handle = app.clone();
             std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(hold_ms));
+                std::thread::sleep(Duration::from_millis(typing_ms));
                 pet::speech_done(&handle);
-                pet::restore_emotion(&handle);
             });
         }
         emit_ui_events(app, "items-updated");

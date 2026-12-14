@@ -150,12 +150,11 @@ pub fn handle_drop(app: &AppHandle, paths: Vec<PathBuf>) {
             let ja = format!("{count}件のファイルを読み取りました！　要点をまとめましょうか、先輩？");
             (zh, ja)
         };
-        let hold_ms = pet::speech_hold_ms(&zh, &ja);
+        let typing_ms = pet::speech_typing_ms(&zh, &ja);
         pet::say_pair(&handle, &zh, &ja);
 
-        std::thread::sleep(std::time::Duration::from_millis(hold_ms));
+        std::thread::sleep(std::time::Duration::from_millis(typing_ms));
         pet::speech_done(&handle);
-        pet::restore_emotion(&handle);
     });
 }
 

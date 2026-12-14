@@ -525,10 +525,17 @@ pub(super) fn truncate_chars(text: &str, max_chars: usize) -> String {
 
 pub(super) fn resolve_url(base: &str, href: &str) -> String {
     let trimmed = href.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || trimmed == "#" {
         return String::new();
     }
-    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("javascript:")
+        || lower.starts_with("vbscript:")
+        || lower.starts_with("mailto:")
+    {
+        return String::new();
+    }
+    if lower.starts_with("http://") || lower.starts_with("https://") {
         return trimmed.to_string();
     }
     if let Ok(base_url) = Url::parse(base) {
@@ -632,10 +639,50 @@ pub(super) fn save_targets_store(app: &AppHandle, store: &TargetsStore) {
 
 pub(super) fn load_items_store(app: &AppHandle) -> FeedItemStore {
     let path = items_path(app);
-    std::fs::read_to_string(&path)
+    let existed = path.is_file();
+    let mut store = std::fs::read_to_string(&path)
         .ok()
         .and_then(|s| serde_json::from_str::<FeedItemStore>(&s).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+
+    let mut changed = false;
+    let before_len = store.items.len();
+    store
+        .items
+        .retain(|it| !super::processors::is_pagination_ui_noise(&it.title));
+    if store.items.len() != before_len {
+        changed = true;
+    }
+
+    for it in &mut store.items {
+        let lower_url = it.url.trim().to_ascii_lowercase();
+        if lower_url == "#"
+            || lower_url.starts_with("javascript:")
+            || lower_url.starts_with("vbscript:")
+        {
+            it.url.clear();
+            let filtered_content = it
+                .content
+                .split("\n\n")
+                .filter(|part| {
+                    let p = part.trim().to_ascii_lowercase();
+                    !(p.starts_with("链接：javascript:")
+                        || p.starts_with("链接：vbscript:")
+                        || p == "链接：#")
+                })
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            if filtered_content != it.content {
+                it.content = filtered_content;
+            }
+            changed = true;
+        }
+    }
+
+    if existed && changed {
+        save_items_store(app, &store);
+    }
+    store
 }
 
 pub(super) fn save_items_store(app: &AppHandle, store: &FeedItemStore) {

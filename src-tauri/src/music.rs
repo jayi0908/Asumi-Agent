@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 
 use crate::{audio, settings};
@@ -49,103 +49,6 @@ fn cache_path(app: &AppHandle) -> PathBuf {
 
 fn resolve_python() -> String {
     crate::paths::resolve_python_bin(&settings::get().tts_python)
-}
-
-fn parse_gemini_key_from_credentials_yaml(content: &str) -> Option<String> {
-    let mut in_refs = false;
-    for line in content.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        let indent = line.len() - line.trim_start().len();
-        if indent == 0 {
-            in_refs = trimmed == "refs:" || trimmed.starts_with("refs:");
-            continue;
-        }
-        if !in_refs {
-            continue;
-        }
-        if let Some((key, val)) = trimmed.split_once(':') {
-            let k = key.trim();
-            if k == "GEMINI_API_KEY" || k == "GOOGLE_API_KEY" {
-                let v = val
-                    .trim()
-                    .trim_matches('"')
-                    .trim_matches('\'')
-                    .trim()
-                    .to_string();
-                if !v.is_empty() {
-                    return Some(v);
-                }
-            }
-        }
-    }
-    None
-}
-
-fn parse_gemini_key_from_dotenv(content: &str) -> Option<String> {
-    for line in content.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        let stripped = trimmed.strip_prefix("export ").unwrap_or(trimmed).trim();
-        if let Some((key, val)) = stripped.split_once('=') {
-            let k = key.trim();
-            if k == "GEMINI_API_KEY" || k == "GOOGLE_API_KEY" {
-                let v = val
-                    .trim()
-                    .trim_matches('"')
-                    .trim_matches('\'')
-                    .trim()
-                    .to_string();
-                if !v.is_empty() {
-                    return Some(v);
-                }
-            }
-        }
-    }
-    None
-}
-
-/// Resolve an official Google Gemini API key (never reads Antigravity OAuth tokens).
-fn resolve_gemini_api_key(shell: &settings::ShellSettings) -> Option<String> {
-    let direct = shell.gemini_api_key.trim();
-    if !direct.is_empty() {
-        return Some(direct.to_string());
-    }
-    if shell.chat_provider == "gemini" {
-        let chat_key = shell.chat_api_key.trim();
-        if !chat_key.is_empty() {
-            return Some(chat_key.to_string());
-        }
-    }
-    for env_name in ["GEMINI_API_KEY", "GOOGLE_API_KEY"] {
-        if let Ok(val) = std::env::var(env_name) {
-            let clean = val.trim();
-            if !clean.is_empty() {
-                return Some(clean.to_string());
-            }
-        }
-    }
-    if let Some(h) = crate::paths::home_dir() {
-        for rel in [".dsh-uncensored/.credentials.yaml", ".dsh/.credentials.yaml"] {
-            if let Ok(text) = std::fs::read_to_string(h.join(rel)) {
-                if let Some(key) = parse_gemini_key_from_credentials_yaml(&text) {
-                    return Some(key);
-                }
-            }
-        }
-        for rel in [".dsh-uncensored/.env", ".dsh/.env"] {
-            if let Ok(text) = std::fs::read_to_string(h.join(rel)) {
-                if let Some(key) = parse_gemini_key_from_dotenv(&text) {
-                    return Some(key);
-                }
-            }
-        }
-    }
-    None
 }
 
 fn run_python_script(
@@ -761,15 +664,30 @@ pub fn now_playing(app: &AppHandle) -> String {
     now_playing_core(app, true).0
 }
 
-/// Build rich music context (+ optional compact MP3 audio clip when streaming directly to Gemini)
-/// for Quick Chat (`Cmd+E`) music conversations.
-pub fn chat_music_context(app: &AppHandle, direct_gemini_audio: bool) -> (String, Option<Vec<u8>>) {
+/// Rich music context + optional compact MP3 audio clip for Quick Chat music turns.
+pub struct MusicChatContext {
+    pub text: String,
+    pub audio_clip: Option<Vec<u8>>,
+    pub audio_attempted: bool,
+}
+
+/// Build rich music context (+ optional compact MP3 audio clip when multimodal audio listening
+/// is enabled) for Quick Chat (`Cmd+E`) music conversations.
+pub fn chat_music_context(app: &AppHandle) -> MusicChatContext {
     let (mut text, local_audio) = now_playing_core(app, false);
     if text.is_empty() {
-        return (String::new(), None);
+        return MusicChatContext {
+            text: String::new(),
+            audio_clip: None,
+            audio_attempted: false,
+        };
     }
     let Some((audio_path, pos, dur)) = local_audio else {
-        return (text, None);
+        return MusicChatContext {
+            text,
+            audio_clip: None,
+            audio_attempted: false,
+        };
     };
 
     let shell = settings::get();
@@ -781,48 +699,34 @@ pub fn chat_music_context(app: &AppHandle, direct_gemini_audio: bool) -> (String
         audio_path.to_string_lossy().to_string(),
         "--cache".to_string(),
         cache.to_string_lossy().to_string(),
-        "--gemini-model".to_string(),
-        shell.gemini_audio_model.clone(),
     ];
 
-    if direct_gemini_audio && shell.gemini_enable_audio {
-        // Fast local MIR (or instant cache hit) + direct MP3 audio clip into Gemini's streaming turn.
-        if let Ok(data) = run_python_script(&args, &[], Duration::from_secs(12)) {
-            if data.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
-                text.push_str("\n\n");
-                text.push_str(&format_analysis_report(&data));
-            }
-        }
-        let clip = build_compact_audio_clip(&audio_path, pos, dur);
-        return (text, clip);
-    }
-
-    // Non-Gemini chat backend (e.g. DeepSeek): run MIR + optional Gemini Audio analysis report.
-    let gemini_key = if shell.gemini_enable_audio {
-        resolve_gemini_api_key(&shell)
-    } else {
-        None
-    };
-    let timeout = if gemini_key.is_some() {
-        Duration::from_secs(35)
-    } else {
-        Duration::from_secs(15)
-    };
-    let res = if let Some(ref key) = gemini_key {
-        run_python_script(&args, &[("ASUMI_GEMINI_API_KEY", key.as_str())], timeout)
-    } else {
-        run_python_script(&args, &[], timeout)
-    };
-    if let Ok(data) = res {
+    if let Ok(data) = run_python_script(&args, &[], Duration::from_secs(12)) {
         if data.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
             text.push_str("\n\n");
             text.push_str(&format_analysis_report(&data));
         }
     }
-    (text, None)
+
+    if shell.enable_audio_model {
+        let clip = build_compact_audio_clip(&audio_path, pos, dur);
+        let attempted = clip.is_some();
+        return MusicChatContext {
+            text,
+            audio_clip: clip,
+            audio_attempted: attempted,
+        };
+    }
+
+    MusicChatContext {
+        text,
+        audio_clip: None,
+        audio_attempted: false,
+    }
 }
 
-/// Run local MIR + optional fingerprint + lyrics + memory analysis on a local audio file.
+/// Run local MIR + optional fingerprint + lyrics + memory analysis + model-agnostic multimodal
+/// audio listening on a local audio file.
 pub fn analyze(
     app: &AppHandle,
     target: Option<&str>,
@@ -853,7 +757,7 @@ pub fn analyze(
                     local_path
                 } else if !info.is_empty() && !info.contains("没有在 Apple Music") {
                     return Ok(format!(
-                        "{info}\n\n【说明】当前曲目为云端流媒体音源（无未加密本地音频文件可供 ffmpeg / Gemini 音频采样），已为你返回实时曲目信息与同步歌词。"
+                        "{info}\n\n【说明】当前曲目为云端流媒体音源（无未加密本地音频文件可供 ffmpeg / 多模态模型音频采样），已为你返回实时曲目信息与同步歌词。"
                     ));
                 } else {
                     return Err("当前没有正在播放的音频，请传入 `name`（来自 `asumi_audio_list`）或音频文件绝对路径。".to_string());
@@ -871,8 +775,6 @@ pub fn analyze(
         resolved_path.to_string_lossy().to_string(),
         "--cache".to_string(),
         cache.to_string_lossy().to_string(),
-        "--gemini-model".to_string(),
-        shell.gemini_audio_model.clone(),
     ];
     if refresh {
         args.push("--refresh".to_string());
@@ -882,27 +784,91 @@ pub fn analyze(
         args.push(note.to_string());
     }
 
-    let gemini_key = if shell.gemini_enable_audio {
-        resolve_gemini_api_key(&shell)
-    } else {
-        None
-    };
-    let timeout = if gemini_key.is_some() {
-        Duration::from_secs(75)
-    } else {
-        Duration::from_secs(45)
-    };
-    let data = if let Some(ref key) = gemini_key {
-        run_python_script(&args, &[("ASUMI_GEMINI_API_KEY", key.as_str())], timeout)?
-    } else {
-        run_python_script(&args, &[], timeout)?
-    };
+    let mut data = run_python_script(&args, &[], Duration::from_secs(45))?;
     if !data.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
         let err = data
             .get("error")
             .and_then(|v| v.as_str())
             .unwrap_or("音乐分析失败");
         return Err(err.to_string());
+    }
+
+    if shell.enable_audio_model {
+        let total_dur = data
+            .get("metadata")
+            .and_then(|m| m.get("duration_sec"))
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
+        if let Some(clip) = build_compact_audio_clip(&resolved_path, 0.0, total_dur) {
+            let title = data.get("title").and_then(|v| v.as_str()).unwrap_or("");
+            let artist = data.get("artist").and_then(|v| v.as_str()).unwrap_or("");
+            let mir_bpm = data
+                .get("mir")
+                .and_then(|m| m.get("bpm"))
+                .and_then(|v| v.as_f64());
+            let mir_key = data
+                .get("mir")
+                .and_then(|m| m.get("key"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let mut hints = Vec::new();
+            if !title.is_empty() {
+                hints.push(format!("曲名：{title}"));
+            }
+            if !artist.is_empty() {
+                hints.push(format!("艺人：{artist}"));
+            }
+            if let Some(bpm) = mir_bpm {
+                hints.push(format!("估测 BPM：{bpm:.1}"));
+            }
+            if !mir_key.is_empty() {
+                hints.push(format!("估测调性：{mir_key}"));
+            }
+            let hint_line = if hints.is_empty() {
+                String::new()
+            } else {
+                format!("已知参考信息：{}\n", hints.join("；"))
+            };
+            let prompt = format!(
+                "请认真聆听这段音频片段，并结合听到的真实声音给出准确、细腻、具体、不编造的中文听感分析。\n\
+                 {hint_line}\
+                 请严格输出一个 JSON 对象，包含以下 5 个字符串字段（每项 1–3 句简洁中文）：\n\
+                 1. mood_atmosphere：整体情绪氛围、画面感与听感基调\n\
+                 2. instrumentation：实际听到的主奏与伴奏乐器、音色质感与空间混响特点\n\
+                 3. melody_and_vocal：旋律线条特点；若有人声请描述声线、唱腔与情绪表达，若为纯音乐则说明器乐表现力\n\
+                 4. arrangement_progression：从前奏、主歌、副歌到尾奏的编曲层次变化与最抓耳的亮点\n\
+                 5. lyrics_heard：若有人声且能听清代表性词句，摘录 1–3 句原词；若为纯音乐或听不清请返回空字符串 \"\"，绝不编造。"
+            );
+            match crate::chat::analyze_audio_clip_oneshot(&clip, &prompt) {
+                Ok((parsed_audio, model_label)) => {
+                    if let Some(obj) = data.as_object_mut() {
+                        obj.insert(
+                            "multimodal_audio".to_string(),
+                            json!({
+                                "available": true,
+                                "model": model_label,
+                                "mood_atmosphere": parsed_audio.get("mood_atmosphere").and_then(|v| v.as_str()).unwrap_or(""),
+                                "instrumentation": parsed_audio.get("instrumentation").and_then(|v| v.as_str()).unwrap_or(""),
+                                "melody_and_vocal": parsed_audio.get("melody_and_vocal").and_then(|v| v.as_str()).unwrap_or(""),
+                                "arrangement_progression": parsed_audio.get("arrangement_progression").and_then(|v| v.as_str()).unwrap_or(""),
+                                "lyrics_heard": parsed_audio.get("lyrics_heard").and_then(|v| v.as_str()).unwrap_or(""),
+                            }),
+                        );
+                    }
+                }
+                Err(_) => {
+                    if let Some(obj) = data.as_object_mut() {
+                        obj.insert(
+                            "multimodal_audio".to_string(),
+                            json!({
+                                "available": false,
+                                "intercepted": crate::chat::AUDIO_FALLBACK_ZH,
+                            }),
+                        );
+                    }
+                }
+            }
+        }
     }
 
     Ok(format_analysis_report(&data))
@@ -927,10 +893,14 @@ fn format_analysis_report(data: &Value) -> String {
         if cached { " [已命中听感缓存]" } else { "" }
     ));
 
-    if let Some(gem) = data.get("gemini").and_then(|v| v.as_object()) {
-        if gem.get("available").and_then(|v| v.as_bool()).unwrap_or(false) {
-            let model = gem.get("model").and_then(|v| v.as_str()).unwrap_or("gemini");
-            lines.push(format!("\n【Gemini 原生多模态听感（{model}）】"));
+    if let Some(mm) = data
+        .get("multimodal_audio")
+        .or_else(|| data.get("gemini"))
+        .and_then(|v| v.as_object())
+    {
+        if mm.get("available").and_then(|v| v.as_bool()).unwrap_or(false) {
+            let model = mm.get("model").and_then(|v| v.as_str()).unwrap_or("多模态模型");
+            lines.push(format!("\n【多模态音频听感分析（{model}）】"));
             for (field, label) in [
                 ("mood_atmosphere", "曲风与画面氛围"),
                 ("instrumentation", "配器与音色细节"),
@@ -938,7 +908,7 @@ fn format_analysis_report(data: &Value) -> String {
                 ("arrangement_progression", "编曲推进与高潮亮点"),
                 ("lyrics_heard", "听辨词句线索"),
             ] {
-                if let Some(text) = gem.get(field).and_then(|v| v.as_str()) {
+                if let Some(text) = mm.get(field).and_then(|v| v.as_str()) {
                     let clean = text.trim();
                     if !clean.is_empty() {
                         lines.push(format!("- {label}：{clean}"));
@@ -946,10 +916,10 @@ fn format_analysis_report(data: &Value) -> String {
                 }
             }
             lines.push(String::new());
-        } else if let Some(err) = gem.get("error").and_then(|v| v.as_str()) {
-            let clean = err.trim();
+        } else if let Some(msg) = mm.get("intercepted").and_then(|v| v.as_str()) {
+            let clean = msg.trim();
             if !clean.is_empty() {
-                lines.push(format!("- Gemini 多模态听感暂不可用（已回退本地 MIR）：{clean}"));
+                lines.push(format!("\n【多模态音频听感】{clean}\n"));
             }
         }
     }
@@ -2246,31 +2216,6 @@ pub fn spawn_watcher(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn parses_gemini_key_from_dsh_credentials_yaml() {
-        let sample = r#"version: 1
-refs:
-  DEEPSEEK_API_KEY: "sk-ds-123"
-  GEMINI_API_KEY: "AIzaTestKey12345"
-records:
-  client-connection/browser-session:
-    kind: token
-"#;
-        assert_eq!(
-            parse_gemini_key_from_credentials_yaml(sample).as_deref(),
-            Some("AIzaTestKey12345")
-        );
-    }
-
-    #[test]
-    fn parses_gemini_key_from_dotenv() {
-        let sample = "# comment\nexport GEMINI_API_KEY='AIzaEnvKey999'\n";
-        assert_eq!(
-            parse_gemini_key_from_dotenv(sample).as_deref(),
-            Some("AIzaEnvKey999")
-        );
-    }
 
     #[test]
     fn parses_full_lrc_and_advances_past_fourth_line() {

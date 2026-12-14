@@ -182,8 +182,9 @@
         max-width: 600px;
       }
 
-      .tab-panel[data-panel="crawler"] {
-        max-width: 680px;
+      .tab-panel[data-panel="crawler"],
+      .tab-panel[data-panel="models"] {
+        max-width: 720px;
       }
 
       .tab-panel.active {
@@ -1182,6 +1183,144 @@
         text-decoration: underline;
         text-align: left;
       }
+
+      /* ── Cherry-Studio Unified Model Manager ──────────────────────── */
+      .model-studio {
+        display: flex;
+        gap: 14px;
+        margin-top: 12px;
+        min-height: 360px;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--surface-elev);
+        overflow: hidden;
+      }
+      .provider-sidebar {
+        width: 192px;
+        flex-shrink: 0;
+        border-right: 1px solid var(--divider);
+        display: flex;
+        flex-direction: column;
+        background: var(--bg);
+      }
+      .provider-list {
+        flex: 1;
+        overflow-y: auto;
+        padding: 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        max-height: 380px;
+      }
+      .provider-item {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        padding: 7px 9px;
+        border-radius: 8px;
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--text-dim);
+        font: inherit;
+        font-size: 12.5px;
+        text-align: left;
+        cursor: pointer;
+        transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+      }
+      .provider-item:hover {
+        background: var(--nav-hover);
+        color: var(--text);
+      }
+      .provider-item.active {
+        background: var(--nav-active);
+        color: var(--text);
+        border-color: var(--border);
+        font-weight: 500;
+      }
+      .provider-item-name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        flex: 1;
+      }
+      .provider-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 999px;
+        background: var(--switch-off);
+        flex-shrink: 0;
+      }
+      .provider-dot.on {
+        background: var(--success);
+      }
+      .provider-sidebar-foot {
+        padding: 8px;
+        border-top: 1px solid var(--divider);
+      }
+      .provider-detail {
+        flex: 1;
+        min-width: 0;
+        padding: 14px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .provider-detail-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding-bottom: 10px;
+        border-bottom: 1px solid var(--divider);
+      }
+      .model-entry-list {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        max-height: 175px;
+        overflow-y: auto;
+      }
+      .model-entry-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 6px 9px;
+        border-radius: 8px;
+        background: var(--ctrl-bg);
+        border: 1px solid var(--border);
+        font-size: 12px;
+      }
+      .model-entry-id {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11.5px;
+        color: var(--text);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .model-suggest-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+        margin-top: 4px;
+      }
+      .mini-chip {
+        padding: 2px 8px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: var(--ctrl-bg);
+        color: var(--text-dim);
+        font: inherit;
+        font-size: 11px;
+        cursor: pointer;
+      }
+      .mini-chip:hover {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
     </style>
   </head>
   <body>
@@ -1198,6 +1337,14 @@
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
           </svg>
           通用
+        </button>
+        <button class="nav-item" data-tab="models">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2 2 7l10 5 10-5-10-5z" />
+            <path d="m2 17 10 5 10-5" />
+            <path d="m2 12 10 5 10-5" />
+          </svg>
+          模型服务
         </button>
         <button class="nav-item" data-tab="chat">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
@@ -1277,7 +1424,7 @@
                   </button>
                 </div>
               </div>
-              <div class="section-head-desc">双击桌宠、左键点击托盘图标或快捷对话转交时默认唤起；右键「打开工作台」子菜单可随时选择任意已添加的工作台</div>
+              <div class="section-head-desc">左键点击托盘图标或快捷对话转交时默认唤起；右键「打开工作台」子菜单可随时选择任意已添加的工作台</div>
               <div id="dshAppPathHint" class="crawler-url" style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;opacity:0.85"></div>
             </div>
             <div id="harnessList" class="list"></div>
@@ -1333,8 +1480,8 @@
 
           <div class="setting-row">
             <div class="row-info">
-              <div class="row-title">时段问候与久坐提醒</div>
-              <div class="row-desc">本地零 Token 心跳：启动问候、整点喝水与深夜早睡提醒</div>
+              <div class="row-title">启动问候与深夜休息提醒</div>
+              <div class="row-desc">本地零 Token 心跳：启动时段问候与深夜早睡提醒（久坐提醒与定时截屏可在「陪伴」页独立配置）</div>
             </div>
             <div class="row-control">
               <label class="switch"><input id="companionReminders" type="checkbox" /><span class="track"></span></label>
@@ -1348,6 +1495,107 @@
             </div>
             <div class="row-control">
               <label class="switch"><input id="inboxAutoCopy" type="checkbox" /><span class="track"></span></label>
+            </div>
+          </div>
+        </section>
+
+        <!-- 1.2 模型服务（统一模型管理） -->
+        <section class="tab-panel" data-panel="models">
+          <div class="setting-row block">
+            <div class="row-info">
+              <div class="row-title">统一模型服务管理</div>
+              <div class="row-desc">在这里集中配置服务商、API Key 与模型列表；快捷对话、图像/截屏解读、音频听歌鉴赏均直接从已启用模型中选择。</div>
+            </div>
+
+            <div class="model-studio">
+              <div class="provider-sidebar">
+                <div class="provider-list" id="providerSidebarList"></div>
+                <div class="provider-sidebar-foot">
+                  <button id="addCustomProviderBtn" type="button" class="btn" style="width:100%">+ 添加自定义服务商</button>
+                </div>
+              </div>
+
+              <div class="provider-detail" id="providerDetailPane">
+                <div class="provider-detail-head">
+                  <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1">
+                    <span id="provTitleStatic" style="font-size:14px;font-weight:600"></span>
+                    <input id="provNameInput" type="text" class="hidden" style="width:170px" placeholder="服务商名称" />
+                    <button id="deleteCustomProviderBtn" type="button" class="btn btn-danger hidden" style="padding:3px 8px;font-size:11.5px">删除</button>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:8px">
+                    <span style="font-size:12px;color:var(--muted)">启用</span>
+                    <label class="switch"><input id="provEnabledSwitch" type="checkbox" /><span class="track"></span></label>
+                  </div>
+                </div>
+
+                <div class="sub-row" style="padding:2px 0">
+                  <span class="sub-label">接口协议</span>
+                  <select id="provProtocolSelect" class="w-md">
+                    <option value="openai">OpenAI 兼容接口</option>
+                    <option value="gemini">Google Gemini 接口</option>
+                  </select>
+                </div>
+
+                <div class="sub-row" style="padding:2px 0">
+                  <span class="sub-label">API 地址</span>
+                  <input id="provBaseUrlInput" type="text" class="w-full" placeholder="https://api.example.com/v1（末尾加 # 可原样请求）" />
+                </div>
+
+                <div class="sub-row" style="padding:2px 0">
+                  <span class="sub-label">API Key</span>
+                  <div style="display:flex;gap:6px;flex:1;min-width:0">
+                    <input id="provApiKeyInput" type="password" class="w-full" autocomplete="off" placeholder="留空自动读取环境变量或工作台凭据（本地模型可留空）" />
+                    <button id="provTestBtn" type="button" class="btn" style="flex-shrink:0">测试</button>
+                  </div>
+                </div>
+                <div id="provTestStatus" class="row-desc" style="margin-top:-6px"></div>
+
+                <div>
+                  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+                    <span style="font-size:12.5px;font-weight:500;color:var(--text)">已添加模型</span>
+                    <button id="provFetchModelsBtn" type="button" class="btn" style="padding:3px 9px;font-size:11.5px">从服务端获取模型</button>
+                  </div>
+                  <div class="model-entry-list" id="provModelsList"></div>
+                  <div style="display:flex;gap:6px;margin-top:8px">
+                    <input id="provNewModelInput" type="text" class="w-full" placeholder="输入模型 ID（如 deepseek-chat / gpt-4o / qwen-omni-turbo）" />
+                    <button id="provAddModelBtn" type="button" class="btn btn-accent" style="flex-shrink:0">添加</button>
+                  </div>
+                  <div id="provSuggestedWrap" class="hidden" style="margin-top:8px">
+                    <div style="font-size:11px;color:var(--muted)">快捷添加：</div>
+                    <div class="model-suggest-chips" id="provSuggestedChips"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">默认对话模型</div>
+              <div class="row-desc">快捷对话窗默认使用的模型（也可在快捷对话窗右下角随时切换）</div>
+            </div>
+            <div class="row-control">
+              <select id="modelsTabChatModel" class="w-md"></select>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">图像与截屏分析模型</div>
+              <div class="row-desc">用于截图提问、图片附件解读与定时截屏互动；不限制具体模型类型</div>
+            </div>
+            <div class="row-control">
+              <select id="modelsTabVisionModel" class="w-md"></select>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">音频与音乐分析模型</div>
+              <div class="row-desc">用于听歌鉴赏与音频片段分析；不限制具体模型类型</div>
+            </div>
+            <div class="row-control">
+              <select id="modelsTabAudioModel" class="w-md"></select>
             </div>
           </div>
         </section>
@@ -1409,30 +1657,23 @@
 
           <div class="setting-row">
             <div class="row-info">
-              <div class="row-title">快捷对话模型来源</div>
-              <div class="row-desc" id="chatProviderHint">默认自动复用本机 DSH / DSHU 的凭据，也可一键切换主流服务商预设或本地模型</div>
+              <div class="row-title">默认对话模型</div>
+              <div class="row-desc">从统一模型列表中选择（快捷对话窗内也可随时切换不同模型）</div>
             </div>
             <div class="row-control">
-              <select id="chatProvider" class="w-md"></select>
+              <select id="activeChatModel" class="w-md"></select>
+              <button type="button" class="btn jump-models-btn">管理模型</button>
             </div>
           </div>
 
-          <div class="sub-group">
-            <div class="sub-row">
-              <span class="sub-label">API 地址</span>
-              <input id="chatApiBase" type="text" class="w-full" placeholder="留空按服务商默认（如 https://api.deepseek.com）" />
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">图像与截屏分析模型</div>
+              <div class="row-desc">用于截图提问、图片附件解读与定时截屏互动；若所选模型不支持视觉，あすみ会提示配置合适的后端模型</div>
             </div>
-            <div class="sub-row">
-              <span class="sub-label">模型名称</span>
-              <input id="chatModel" type="text" class="w-full" placeholder="留空按服务商默认模型" />
-            </div>
-            <div class="sub-row hidden" id="chatModelSuggestRow">
-              <span class="sub-label">常用模型</span>
-              <div id="chatModelSuggestions" style="display:flex;flex-wrap:wrap;gap:6px;flex:1;"></div>
-            </div>
-            <div class="sub-row">
-              <span class="sub-label">API Key</span>
-              <input id="chatApiKey" type="password" class="w-full" placeholder="留空自动读取环境变量或工作台凭据" />
+            <div class="row-control">
+              <select id="visionModel" class="w-md"></select>
+              <button type="button" class="btn jump-models-btn">管理模型</button>
             </div>
           </div>
         </section>
@@ -1780,6 +2021,71 @@
             </div>
           </div>
 
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">定时久坐提醒</div>
+              <div class="row-desc">独立开关：按设定间隔提醒先輩活动肩膀、喝口水（免打扰或专注期间自动跳过）</div>
+            </div>
+            <div class="row-control">
+              <label class="switch"><input id="stretchReminderEnabled" type="checkbox" /><span class="track"></span></label>
+            </div>
+          </div>
+
+          <div id="stretchGroup" class="sub-group">
+            <div class="sub-row">
+              <span class="sub-label">提醒间隔（分钟）</span>
+              <div style="display:flex;align-items:center;gap:6px">
+                <input id="stretchIntervalMins" type="number" class="w-sm" min="5" max="720" step="5" />
+                <button type="button" class="mini-chip stretch-preset" data-mins="45">45分</button>
+                <button type="button" class="mini-chip stretch-preset" data-mins="60">1小时</button>
+                <button type="button" class="mini-chip stretch-preset" data-mins="90">1.5小时</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">定时截屏互动（asumi_look）</div>
+              <div class="row-desc">后端模型可用时，按设定间隔调用系统截屏工具截取全屏，重点分析最顶部活动应用并与先輩自然互动（免打扰、专注或锁屏时自动跳过）</div>
+            </div>
+            <div class="row-control">
+              <label class="switch"><input id="autoLookEnabled" type="checkbox" /><span class="track"></span></label>
+            </div>
+          </div>
+
+          <div id="autoLookGroup" class="sub-group">
+            <div class="sub-row">
+              <span class="sub-label">截屏间隔（分钟）</span>
+              <div style="display:flex;align-items:center;gap:6px">
+                <input id="autoLookIntervalMins" type="number" class="w-sm" min="5" max="1440" step="5" />
+                <button type="button" class="mini-chip look-preset" data-mins="60">1小时</button>
+                <button type="button" class="mini-chip look-preset" data-mins="120">2小时</button>
+                <button type="button" class="mini-chip look-preset" data-mins="180">3小时</button>
+              </div>
+            </div>
+            <div class="sub-row">
+              <span class="sub-label">随机时间偏移</span>
+              <label class="switch"><input id="autoLookJitterEnabled" type="checkbox" /><span class="track"></span></label>
+            </div>
+            <div class="sub-row" id="autoLookJitterRow">
+              <span class="sub-label">随机跨度（± 分钟）</span>
+              <div style="display:flex;align-items:center;gap:6px">
+                <input id="autoLookJitterMins" type="number" class="w-sm" min="0" max="360" step="1" />
+                <button type="button" class="mini-chip jitter-preset" data-mins="5">±5分</button>
+                <button type="button" class="mini-chip jitter-preset" data-mins="10">±10分</button>
+                <button type="button" class="mini-chip jitter-preset" data-mins="20">±20分</button>
+              </div>
+            </div>
+            <div class="row-desc" id="autoLookRangeHint" style="padding:2px 0 6px"></div>
+            <div class="sub-row">
+              <span class="sub-label">截屏分析模型</span>
+              <div style="display:flex;align-items:center;gap:6px">
+                <select id="autoLookVisionModel" class="w-md"></select>
+                <button type="button" class="btn jump-models-btn">管理模型</button>
+              </div>
+            </div>
+          </div>
+
           <div class="setting-row block">
             <div class="row-info">
               <div class="row-title">番茄钟专注陪伴</div>
@@ -1902,22 +2208,21 @@
 
           <div class="setting-row">
             <div class="row-info">
-              <div class="row-title">Gemini 多模态听歌分析</div>
-              <div class="row-desc">仅使用正规 Gemini API Key 将压缩音频片段送给官方 API 听辨配器、旋律与唱腔；留空自动回退本地 MIR</div>
+              <div class="row-title">多模态音频听歌分析</div>
+              <div class="row-desc">开启后将压缩音频采样发送给所选后端模型听辨配器、旋律与唱腔；若所选模型不支持音频，あすみ会提示配置合适的后端模型；关闭时仅使用本地乐理特征分析（MIR）</div>
             </div>
             <div class="row-control">
-              <label class="switch"><input id="geminiEnableAudio" type="checkbox" /><span class="track"></span></label>
+              <label class="switch"><input id="enableAudioModel" type="checkbox" /><span class="track"></span></label>
             </div>
           </div>
 
-          <div id="geminiAudioGroup" class="sub-group">
+          <div id="audioModelGroup" class="sub-group">
             <div class="sub-row">
-              <span class="sub-label">API Key</span>
-              <input id="geminiApiKey" type="password" class="w-full" autocomplete="off" placeholder="留空自动读取环境变量或 DSH/DSHU 保存的 GEMINI_API_KEY" />
-            </div>
-            <div class="sub-row">
-              <span class="sub-label">多模态模型</span>
-              <input id="geminiAudioModel" type="text" class="w-full" placeholder="gemini-2.5-flash" />
+              <span class="sub-label">音频分析模型</span>
+              <div style="display:flex;align-items:center;gap:6px">
+                <select id="audioModelSelect" class="w-md"></select>
+                <button type="button" class="btn jump-models-btn">管理模型</button>
+              </div>
             </div>
           </div>
 
@@ -2563,7 +2868,7 @@
           if (resolved) {
             dshPathHint.textContent = `当前默认路径：${resolved}`
           } else if (harnesses.length > 0) {
-            dshPathHint.textContent = '当前未指定默认优先工作台（双击桌宠将打开本设置页，仍可在右键菜单中逐个打开）'
+            dshPathHint.textContent = '当前未指定默认优先工作台（左键点击托盘图标将打开本设置页，仍可在右键菜单中逐个打开）'
           } else {
             dshPathHint.textContent = '未检测到已安装工作台，可点击右侧「添加…」手动指定程序位置'
           }
@@ -2675,28 +2980,14 @@
         document.getElementById('companionReminders').checked = state.companionReminders !== false
         document.getElementById('inboxAutoCopy').checked = state.inboxAutoCopy !== false
 
-        // Chat & Hotkeys
+        // Chat & Hotkeys + Unified Model Role Selectors
         document.getElementById('hotkeyQuickChat').value = state.hotkeyQuickChat || ''
         document.getElementById('hotkeyLookScreen').value = state.hotkeyLookScreen || ''
         document.getElementById('quickChatLayout').value = state.quickChatLayout || 'beside-pet'
         document.getElementById('quickChatVoice').checked = state.quickChatVoice !== false
         document.getElementById('chatAutoTitle').checked = state.chatAutoTitle !== false
-        const provSelect = document.getElementById('chatProvider')
-        const presets = (options && options.providerPresets) || []
-        if (presets.length > 0 && provSelect.options.length !== presets.length) {
-          provSelect.replaceChildren()
-          for (const p of presets) {
-            const opt = document.createElement('option')
-            opt.value = p.id
-            opt.textContent = p.name
-            provSelect.append(opt)
-          }
-        }
-        provSelect.value = state.chatProvider || 'auto'
-        document.getElementById('chatApiBase').value = state.chatApiBase || ''
-        document.getElementById('chatModel').value = state.chatModel || ''
-        document.getElementById('chatApiKey').value = state.chatApiKey || ''
-        syncProviderPresetUi()
+        renderModelStudio()
+        syncAllModelRoleSelects()
 
         // Backup & WebDAV
         document.getElementById('backupIncludeWallpapers').checked = !!state.backupIncludeWallpapers
@@ -2753,6 +3044,22 @@
         document.getElementById('agentLinkEnabled').checked = state.agentLinkEnabled !== false
         document.getElementById('dropToChat').checked = state.dropToChat !== false
 
+        // Stretch Reminder & Scheduled Screen Look
+        const stretchOn = state.stretchReminderEnabled !== false
+        document.getElementById('stretchReminderEnabled').checked = stretchOn
+        document.getElementById('stretchGroup').classList.toggle('hidden', !stretchOn)
+        document.getElementById('stretchIntervalMins').value = String(state.stretchIntervalMins ?? 60)
+
+        const autoLookOn = !!state.autoLookEnabled
+        const jitterOn = state.autoLookJitterEnabled !== false
+        document.getElementById('autoLookEnabled').checked = autoLookOn
+        document.getElementById('autoLookGroup').classList.toggle('hidden', !autoLookOn)
+        document.getElementById('autoLookIntervalMins').value = String(state.autoLookIntervalMins ?? 120)
+        document.getElementById('autoLookJitterEnabled').checked = jitterOn
+        document.getElementById('autoLookJitterRow').classList.toggle('hidden', !jitterOn)
+        document.getElementById('autoLookJitterMins').value = String(state.autoLookJitterMins ?? 10)
+        updateAutoLookRangeHint()
+
         // Voice
         document.getElementById('voiceBackend').value = state.voiceBackend || 'asumi'
         const isAsumiVoice = (state.voiceBackend || 'asumi') === 'asumi'
@@ -2772,10 +3079,9 @@
         // Music
         document.getElementById('musicHeadphones').checked = state.musicHeadphones !== false
         document.getElementById('desktopLyrics').checked = state.desktopLyrics !== false
-        document.getElementById('geminiEnableAudio').checked = state.geminiEnableAudio !== false
-        document.getElementById('geminiAudioGroup').classList.toggle('hidden', state.geminiEnableAudio === false)
-        document.getElementById('geminiApiKey').value = state.geminiApiKey || ''
-        document.getElementById('geminiAudioModel').value = state.geminiAudioModel || 'gemini-2.5-flash'
+        const audioModelOn = state.enableAudioModel !== false
+        document.getElementById('enableAudioModel').checked = audioModelOn
+        document.getElementById('audioModelGroup').classList.toggle('hidden', !audioModelOn)
         document.getElementById('audioDir').value = state.audioDir || ''
         document.getElementById('audioVolume').value = state.audioVolume ?? 0.8
 
@@ -4289,10 +4595,13 @@
         'autoQuietFullscreen',
         'agentLinkEnabled',
         'dropToChat',
+        'stretchReminderEnabled',
+        'autoLookEnabled',
+        'autoLookJitterEnabled',
         'ttsLazyStart',
         'musicHeadphones',
         'desktopLyrics',
-        'geminiEnableAudio',
+        'enableAudioModel',
         'chatAutoTitle',
         'backupIncludeWallpapers'
       ]) {
@@ -4309,7 +4618,6 @@
       for (const id of [
         'dshApp',
         'quickChatLayout',
-        'chatProvider',
         'petForm',
         'spriteMode',
         'bgMode',
@@ -4331,16 +4639,11 @@
         'agyProxyPort',
         'hotkeyQuickChat',
         'hotkeyLookScreen',
-        'chatApiBase',
-        'chatModel',
-        'chatApiKey',
         'spriteRoot',
         'ttsRepo',
         'ttsUrl',
         'ttsPython',
         'audioDir',
-        'geminiApiKey',
-        'geminiAudioModel',
         'webdavUrl',
         'webdavUser',
         'webdavPath'
@@ -4348,6 +4651,59 @@
         document.getElementById(id).addEventListener('change', (e) => {
           update({ [id]: e.target.value.trim() })
         })
+      }
+
+      // Stretch & Auto-Look interval controls
+      document.getElementById('stretchIntervalMins').addEventListener('change', (e) => {
+        const v = Number.parseInt(e.target.value, 10)
+        if (Number.isFinite(v) && v >= 5) update({ stretchIntervalMins: Math.min(720, v) })
+      })
+      document.querySelectorAll('.stretch-preset').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const mins = Number.parseInt(btn.dataset.mins, 10)
+          if (Number.isFinite(mins)) update({ stretchIntervalMins: mins })
+        })
+      })
+      document.getElementById('autoLookIntervalMins').addEventListener('change', (e) => {
+        const v = Number.parseInt(e.target.value, 10)
+        if (Number.isFinite(v) && v >= 5) update({ autoLookIntervalMins: Math.min(1440, v) })
+      })
+      document.querySelectorAll('.look-preset').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const mins = Number.parseInt(btn.dataset.mins, 10)
+          if (Number.isFinite(mins)) update({ autoLookIntervalMins: mins })
+        })
+      })
+      document.getElementById('autoLookJitterMins').addEventListener('change', (e) => {
+        const v = Number.parseInt(e.target.value, 10)
+        if (Number.isFinite(v) && v >= 0) update({ autoLookJitterMins: Math.min(360, v) })
+      })
+      document.querySelectorAll('.jitter-preset').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const mins = Number.parseInt(btn.dataset.mins, 10)
+          if (Number.isFinite(mins)) update({ autoLookJitterMins: mins })
+        })
+      })
+      document.querySelectorAll('.jump-models-btn').forEach((btn) => {
+        btn.addEventListener('click', () => selectTab('models'))
+      })
+
+      // Synced role model selects across tabs
+      for (const [elId, key] of [
+        ['modelsTabChatModel', 'activeChatModel'],
+        ['activeChatModel', 'activeChatModel'],
+        ['modelsTabVisionModel', 'visionModel'],
+        ['visionModel', 'visionModel'],
+        ['autoLookVisionModel', 'visionModel'],
+        ['modelsTabAudioModel', 'audioModel'],
+        ['audioModelSelect', 'audioModel']
+      ]) {
+        const el = document.getElementById(elId)
+        if (el) {
+          el.addEventListener('change', (e) => {
+            update({ [key]: e.target.value })
+          })
+        }
       }
 
       document.getElementById('bgIntervalSecs').addEventListener('change', (e) => {
@@ -4724,44 +5080,329 @@
       document.getElementById('openComponentsDirBtn').addEventListener('click', () => invoke('crawler_open_components_dir'))
       document.getElementById('refreshComponentsBtn').addEventListener('click', refreshCrawler)
 
-      function syncProviderPresetUi() {
-        const presets = (options && options.providerPresets) || []
-        const activeId = document.getElementById('chatProvider').value || 'auto'
-        const preset = presets.find((p) => p.id === activeId)
-        const hintEl = document.getElementById('chatProviderHint')
-        const baseInput = document.getElementById('chatApiBase')
-        const modelInput = document.getElementById('chatModel')
-        const keyInput = document.getElementById('chatApiKey')
-        const suggestRow = document.getElementById('chatModelSuggestRow')
-        const suggestBox = document.getElementById('chatModelSuggestions')
-        if (!preset) return
-        if (hintEl && preset.hint) hintEl.textContent = preset.hint
-        baseInput.placeholder = preset.defaultBaseUrl
-          ? `留空使用默认：${preset.defaultBaseUrl}`
-          : '请输入兼容 OpenAI 的接口地址（末尾加 # 可原样请求）'
-        modelInput.placeholder = preset.defaultModel
-          ? `留空使用默认：${preset.defaultModel}`
-          : '请输入模型名称'
-        keyInput.placeholder = preset.allowEmptyKey
-          ? '本地模型无需填写 API Key（可留空）'
-          : '留空自动读取环境变量或工作台凭据'
-        const models = preset.models || []
-        suggestRow.classList.toggle('hidden', models.length === 0)
-        suggestBox.replaceChildren()
-        for (const m of models) {
-          const chip = document.createElement('button')
-          chip.type = 'button'
-          chip.className = 'btn'
-          chip.style.padding = '3px 9px'
-          chip.style.fontSize = '11.5px'
-          chip.textContent = m
-          chip.addEventListener('click', () => {
-            modelInput.value = m
-            update({ chatModel: m })
-          })
-          suggestBox.append(chip)
+      // ── Cherry-Studio Unified Model Management ──────────────────────
+      let selectedProviderId = ''
+      let fetchedRemoteModels = []
+
+      function updateAutoLookRangeHint() {
+        const hint = document.getElementById('autoLookRangeHint')
+        if (!hint || !state) return
+        const base = Number(state.autoLookIntervalMins ?? 120)
+        const jitterOn = state.autoLookJitterEnabled !== false
+        const jitter = Number(state.autoLookJitterMins ?? 10)
+        if (!jitterOn || jitter <= 0) {
+          hint.textContent = `将在上次截屏后的第 ${base} 分钟固定触发（约 ${(base / 60).toFixed(1)} 小时）。`
+        } else {
+          const lo = Math.max(1, base - jitter)
+          const hi = base + jitter
+          hint.textContent = `将在上次截屏后的 ${base} ± ${jitter} 分钟（即 ${lo} – ${hi} 分钟）内随机触发一次。`
         }
       }
+
+      function populateModelRoleSelect(selectEl, specialValue, specialLabel, currentValue) {
+        if (!selectEl) return
+        selectEl.replaceChildren()
+        const defOpt = document.createElement('option')
+        defOpt.value = specialValue
+        defOpt.textContent = specialLabel
+        selectEl.append(defOpt)
+
+        const providers = (state && Array.isArray(state.modelProviders)) ? state.modelProviders : []
+        for (const p of providers) {
+          if (!p.enabled || !Array.isArray(p.models) || p.models.length === 0) continue
+          const grp = document.createElement('optgroup')
+          grp.label = p.name || p.id
+          for (const m of p.models) {
+            if (!m || !m.id) continue
+            const opt = document.createElement('option')
+            opt.value = `${p.id}::${m.id}`
+            opt.textContent = `${p.name || p.id} · ${m.name || m.id}`
+            grp.append(opt)
+          }
+          selectEl.append(grp)
+        }
+        const target = currentValue || specialValue
+        selectEl.value = target
+        if (selectEl.value !== target) selectEl.value = specialValue
+      }
+
+      function syncAllModelRoleSelects() {
+        if (!state) return
+        const chatVal = state.activeChatModel || 'auto'
+        const visionVal = state.visionModel || 'follow_chat'
+        const audioVal = state.audioModel || 'follow_chat'
+
+        populateModelRoleSelect(document.getElementById('modelsTabChatModel'), 'auto', '自动选择（首个已就绪模型）', chatVal)
+        populateModelRoleSelect(document.getElementById('activeChatModel'), 'auto', '自动选择（首个已就绪模型）', chatVal)
+        populateModelRoleSelect(document.getElementById('modelsTabVisionModel'), 'follow_chat', '跟随当前对话模型', visionVal)
+        populateModelRoleSelect(document.getElementById('visionModel'), 'follow_chat', '跟随当前对话模型', visionVal)
+        populateModelRoleSelect(document.getElementById('autoLookVisionModel'), 'follow_chat', '跟随当前对话模型', visionVal)
+        populateModelRoleSelect(document.getElementById('modelsTabAudioModel'), 'follow_chat', '跟随当前对话模型', audioVal)
+        populateModelRoleSelect(document.getElementById('audioModelSelect'), 'follow_chat', '跟随当前对话模型', audioVal)
+      }
+
+      function saveProvidersMutation(mutator) {
+        const nextList = JSON.parse(JSON.stringify((state && state.modelProviders) || []))
+        mutator(nextList)
+        update({ modelProviders: nextList })
+      }
+
+      function renderModelStudio() {
+        const listEl = document.getElementById('providerSidebarList')
+        if (!listEl || !state) return
+        const providers = Array.isArray(state.modelProviders) ? state.modelProviders : []
+        if (!providers.some((p) => p.id === selectedProviderId)) {
+          const firstEnabled = providers.find((p) => p.enabled)
+          selectedProviderId = (firstEnabled && firstEnabled.id) || (providers[0] && providers[0].id) || ''
+          fetchedRemoteModels = []
+        }
+
+        listEl.replaceChildren()
+        for (const p of providers) {
+          const btn = document.createElement('button')
+          btn.type = 'button'
+          btn.className = 'provider-item' + (p.id === selectedProviderId ? ' active' : '')
+          const nameSpan = document.createElement('span')
+          nameSpan.className = 'provider-item-name'
+          nameSpan.textContent = p.name || p.id
+          const dot = document.createElement('span')
+          dot.className = 'provider-dot' + (p.enabled ? ' on' : '')
+          btn.append(nameSpan, dot)
+          btn.addEventListener('click', () => {
+            if (selectedProviderId !== p.id) {
+              selectedProviderId = p.id
+              fetchedRemoteModels = []
+              document.getElementById('provTestStatus').textContent = ''
+              renderModelStudio()
+            }
+          })
+          listEl.append(btn)
+        }
+
+        const active = providers.find((p) => p.id === selectedProviderId)
+        if (!active) return
+
+        const isCustom = !active.isBuiltin
+        document.getElementById('provTitleStatic').textContent = active.name || active.id
+        document.getElementById('provTitleStatic').classList.toggle('hidden', isCustom)
+        const nameInput = document.getElementById('provNameInput')
+        nameInput.value = active.name || ''
+        nameInput.classList.toggle('hidden', !isCustom)
+        document.getElementById('deleteCustomProviderBtn').classList.toggle('hidden', !isCustom)
+        document.getElementById('provEnabledSwitch').checked = !!active.enabled
+        const protoSel = document.getElementById('provProtocolSelect')
+        protoSel.value = active.protocol === 'gemini' ? 'gemini' : 'openai'
+        protoSel.disabled = !isCustom
+        document.getElementById('provBaseUrlInput').value = active.baseUrl || ''
+        document.getElementById('provApiKeyInput').value = active.apiKey || ''
+
+        const modelsListEl = document.getElementById('provModelsList')
+        modelsListEl.replaceChildren()
+        const models = Array.isArray(active.models) ? active.models : []
+        if (models.length === 0) {
+          const empty = document.createElement('div')
+          empty.style.fontSize = '12px'
+          empty.style.color = 'var(--muted)'
+          empty.style.padding = '6px 2px'
+          empty.textContent = '暂无模型，请在下方手动输入模型 ID 或点击「从服务端获取模型」。'
+          modelsListEl.append(empty)
+        } else {
+          for (const m of models) {
+            const row = document.createElement('div')
+            row.className = 'model-entry-row'
+            const idEl = document.createElement('span')
+            idEl.className = 'model-entry-id'
+            idEl.textContent = m.id
+            const rmBtn = document.createElement('button')
+            rmBtn.type = 'button'
+            rmBtn.className = 'btn btn-danger'
+            rmBtn.style.padding = '2px 7px'
+            rmBtn.style.fontSize = '11px'
+            rmBtn.textContent = '移除'
+            rmBtn.addEventListener('click', () => {
+              saveProvidersMutation((arr) => {
+                const target = arr.find((x) => x.id === active.id)
+                if (target) target.models = (target.models || []).filter((x) => x.id !== m.id)
+              })
+            })
+            row.append(idEl, rmBtn)
+            modelsListEl.append(row)
+          }
+        }
+
+        // Suggested chips (remote fetched models + missing preset defaults)
+        const existingSet = new Set(models.map((m) => m.id))
+        const presetMeta = ((options && options.providerPresets) || []).find((pr) => pr.id === active.id)
+        const presetModels = (presetMeta && presetMeta.models) || []
+        const suggestions = [...new Set([...fetchedRemoteModels, ...presetModels])]
+          .filter((id) => id && !existingSet.has(id))
+          .slice(0, 24)
+        const sugWrap = document.getElementById('provSuggestedWrap')
+        const sugBox = document.getElementById('provSuggestedChips')
+        sugWrap.classList.toggle('hidden', suggestions.length === 0)
+        sugBox.replaceChildren()
+        for (const mid of suggestions) {
+          const chip = document.createElement('button')
+          chip.type = 'button'
+          chip.className = 'mini-chip'
+          chip.textContent = `+ ${mid}`
+          chip.addEventListener('click', () => {
+            saveProvidersMutation((arr) => {
+              const target = arr.find((x) => x.id === active.id)
+              if (target && !(target.models || []).some((x) => x.id === mid)) {
+                target.models.push({ id: mid, name: mid })
+              }
+            })
+          })
+          sugBox.append(chip)
+        }
+      }
+
+      document.getElementById('addCustomProviderBtn').addEventListener('click', () => {
+        const newId = 'custom_' + Date.now()
+        selectedProviderId = newId
+        fetchedRemoteModels = []
+        saveProvidersMutation((arr) => {
+          arr.push({
+            id: newId,
+            name: '自定义服务商',
+            protocol: 'openai',
+            baseUrl: '',
+            apiKey: '',
+            enabled: true,
+            isBuiltin: false,
+            models: []
+          })
+        })
+      })
+
+      document.getElementById('deleteCustomProviderBtn').addEventListener('click', () => {
+        if (!selectedProviderId) return
+        const targetId = selectedProviderId
+        selectedProviderId = ''
+        saveProvidersMutation((arr) => {
+          const idx = arr.findIndex((x) => x.id === targetId && !x.isBuiltin)
+          if (idx >= 0) arr.splice(idx, 1)
+        })
+      })
+
+      document.getElementById('provEnabledSwitch').addEventListener('change', (e) => {
+        const checked = e.target.checked
+        saveProvidersMutation((arr) => {
+          const target = arr.find((x) => x.id === selectedProviderId)
+          if (target) target.enabled = checked
+        })
+      })
+
+      document.getElementById('provNameInput').addEventListener('change', (e) => {
+        const val = e.target.value.trim()
+        saveProvidersMutation((arr) => {
+          const target = arr.find((x) => x.id === selectedProviderId && !x.isBuiltin)
+          if (target && val) target.name = val
+        })
+      })
+
+      document.getElementById('provProtocolSelect').addEventListener('change', (e) => {
+        const val = e.target.value === 'gemini' ? 'gemini' : 'openai'
+        saveProvidersMutation((arr) => {
+          const target = arr.find((x) => x.id === selectedProviderId && !x.isBuiltin)
+          if (target) target.protocol = val
+        })
+      })
+
+      document.getElementById('provBaseUrlInput').addEventListener('change', (e) => {
+        const val = e.target.value.trim()
+        saveProvidersMutation((arr) => {
+          const target = arr.find((x) => x.id === selectedProviderId)
+          if (target) target.baseUrl = val
+        })
+      })
+
+      document.getElementById('provApiKeyInput').addEventListener('change', (e) => {
+        const val = e.target.value.trim()
+        saveProvidersMutation((arr) => {
+          const target = arr.find((x) => x.id === selectedProviderId)
+          if (target) target.apiKey = val
+        })
+      })
+
+      const addModelFromInput = () => {
+        const input = document.getElementById('provNewModelInput')
+        const mid = input.value.trim()
+        if (!mid || !selectedProviderId) return
+        input.value = ''
+        saveProvidersMutation((arr) => {
+          const target = arr.find((x) => x.id === selectedProviderId)
+          if (target && !(target.models || []).some((x) => x.id === mid)) {
+            target.models.push({ id: mid, name: mid })
+          }
+        })
+      }
+      document.getElementById('provAddModelBtn').addEventListener('click', addModelFromInput)
+      document.getElementById('provNewModelInput').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault()
+          addModelFromInput()
+        }
+      })
+
+      document.getElementById('provTestBtn').addEventListener('click', (e) => {
+        const btn = e.currentTarget
+        const statusEl = document.getElementById('provTestStatus')
+        const active = ((state && state.modelProviders) || []).find((p) => p.id === selectedProviderId)
+        if (!active) return
+        const firstModel = (active.models && active.models[0] && active.models[0].id) || ''
+        if (!firstModel) {
+          statusEl.textContent = '请先添加至少一个模型再测试。'
+          return
+        }
+        btn.disabled = true
+        statusEl.textContent = `正在测试 ${firstModel} 连接…`
+        invoke('test_model_provider', {
+          providerId: active.id,
+          protocol: document.getElementById('provProtocolSelect').value,
+          baseUrl: document.getElementById('provBaseUrlInput').value.trim(),
+          apiKey: document.getElementById('provApiKeyInput').value.trim(),
+          model: firstModel
+        })
+          .then((res) => {
+            statusEl.textContent = `连接成功（${res.latencyMs || 0} ms）：${res.reply || 'OK'}`
+            showToast('模型服务连接正常')
+          })
+          .catch((err) => {
+            statusEl.textContent = `测试失败：${err}`
+          })
+          .finally(() => { btn.disabled = false })
+      })
+
+      document.getElementById('provFetchModelsBtn').addEventListener('click', (e) => {
+        const btn = e.currentTarget
+        const statusEl = document.getElementById('provTestStatus')
+        const active = ((state && state.modelProviders) || []).find((p) => p.id === selectedProviderId)
+        if (!active) return
+        btn.disabled = true
+        btn.textContent = '获取中…'
+        invoke('fetch_provider_models', {
+          providerId: active.id,
+          protocol: document.getElementById('provProtocolSelect').value,
+          baseUrl: document.getElementById('provBaseUrlInput').value.trim(),
+          apiKey: document.getElementById('provApiKeyInput').value.trim()
+        })
+          .then((res) => {
+            fetchedRemoteModels = Array.isArray(res && res.models) ? res.models : []
+            statusEl.textContent = fetchedRemoteModels.length > 0
+              ? `已获取 ${fetchedRemoteModels.length} 个模型，点击下方「快捷添加」加入列表。`
+              : '服务端返回了空的模型列表。'
+            renderModelStudio()
+          })
+          .catch((err) => {
+            statusEl.textContent = `获取失败：${err}`
+          })
+          .finally(() => {
+            btn.disabled = false
+            btn.textContent = '从服务端获取模型'
+          })
+      })
 
       function formatBytes(n) {
         const num = Number(n || 0)
@@ -4862,9 +5503,6 @@
         }
       }
 
-      document.getElementById('chatProvider').addEventListener('change', () => {
-        syncProviderPresetUi()
-      })
       document.getElementById('webdavMaxBackups').addEventListener('change', (e) => {
         const v = Number.parseInt(e.target.value, 10)
         if (Number.isFinite(v) && v >= 0) update({ webdavMaxBackups: v })

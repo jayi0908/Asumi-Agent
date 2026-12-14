@@ -594,6 +594,51 @@ pub struct FeedSource {
     pub note: String,
 }
 
+/// One model entry inside a managed provider (Cherry Studio style).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ManagedModel {
+    /// Model ID sent to the backend API (e.g. `deepseek-chat`, `gpt-4o`, `gemini-2.5-flash`).
+    pub id: String,
+    /// Human-friendly display name (defaults to `id` when empty).
+    pub name: String,
+}
+
+/// One provider entry in the Unified Model Management list (Cherry Studio style).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ManagedProvider {
+    /// Unique provider ID (e.g. `deepseek`, `gemini`, `openai`, ..., or `custom_<slug>`).
+    pub id: String,
+    /// Display name shown in the provider list.
+    pub name: String,
+    /// Wire protocol: `"openai"` (OpenAI-compatible) or `"gemini"` (Google generateContent).
+    pub protocol: String,
+    /// API base URL (trailing `#` sends exact URL without appending `/chat/completions`).
+    pub base_url: String,
+    /// Explicit API key (if empty on built-in presets, env/DSH credential discovery still applies).
+    pub api_key: String,
+    /// Whether this provider is active in model selectors across Settings & Quick Chat.
+    pub enabled: bool,
+    /// True for built-in presets from `providers::PRESETS`; false for user-added custom providers.
+    pub is_builtin: bool,
+    /// Configured models under this provider.
+    pub models: Vec<ManagedModel>,
+}
+
+/// Flattened selectable model item returned to Settings & Quick Chat dropdowns.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SelectableModelOption {
+    /// Canonical reference `<provider_id>::<model_id>`.
+    pub model_ref: String,
+    pub provider_id: String,
+    pub provider_name: String,
+    pub protocol: String,
+    pub model_id: String,
+    pub model_name: String,
+}
+
 /// Persisted shell settings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -670,8 +715,20 @@ pub struct ShellSettings {
     pub audio_volume: f32,
     /// Configured information sources for Asumi's digest skill.
     pub feeds: Vec<FeedSource>,
-    /// Enable gentle local startup greetings, hourly stretch & late-night reminders.
+    /// Enable gentle local startup greetings & late-night rest reminders.
     pub companion_reminders: bool,
+    /// Independently toggle periodic stretch / water reminders.
+    pub stretch_reminder_enabled: bool,
+    /// Interval in minutes for stretch reminders (`5..=720`, default `60`).
+    pub stretch_interval_mins: u64,
+    /// Independently toggle scheduled fullscreen `asumi_look` interaction.
+    pub auto_look_enabled: bool,
+    /// Base interval in minutes for scheduled `asumi_look` (`5..=1440`, default `120` = 2h).
+    pub auto_look_interval_mins: u64,
+    /// Enable uniform random offset around `auto_look_interval_mins`.
+    pub auto_look_jitter_enabled: bool,
+    /// Random offset span (± minutes) for scheduled `asumi_look` (`0..=360`, default `10`).
+    pub auto_look_jitter_mins: u64,
     /// Copy a ready-to-paste DSH prompt when files are dropped onto Asumi.
     pub inbox_auto_copy: bool,
     /// Unix day (`secs / 86400`) when Asumi first met the user, for companionship day count.
@@ -730,6 +787,18 @@ pub struct ShellSettings {
     pub chat_model: String,
     /// Automatically generate a concise session title after the first Quick Chat reply.
     pub chat_auto_title: bool,
+    /// Cherry-Studio-style unified provider & model registry.
+    pub model_providers: Vec<ManagedProvider>,
+    /// Internal one-time migration marker for legacy `v0.2.0` chat/audio model fields.
+    pub models_migrated_v1: bool,
+    /// Active Quick Chat model reference (`"auto"` or `"<provider_id>::<model_id>"`).
+    pub active_chat_model: String,
+    /// Vision / screen-look model reference (`"follow_chat"` or `"<provider_id>::<model_id>"`).
+    pub vision_model: String,
+    /// Audio / music appreciation model reference (`"follow_chat"` or `"<provider_id>::<model_id>"`).
+    pub audio_model: String,
+    /// Enable sending compressed audio clips to the selected backend model for music appreciation.
+    pub enable_audio_model: bool,
     /// WebDAV server base URL (e.g. `https://dav.jianguoyun.com/dav/`).
     pub webdav_url: String,
     /// WebDAV login username / email.
@@ -803,6 +872,12 @@ impl Default for ShellSettings {
             audio_volume: 0.8,
             feeds: Vec::new(),
             companion_reminders: true,
+            stretch_reminder_enabled: true,
+            stretch_interval_mins: 60,
+            auto_look_enabled: false,
+            auto_look_interval_mins: 120,
+            auto_look_jitter_enabled: true,
+            auto_look_jitter_mins: 10,
             inbox_auto_copy: true,
             first_met_day: 0,
             caption_bg_color: "#180c2e".to_string(),
@@ -832,6 +907,12 @@ impl Default for ShellSettings {
             chat_api_key: String::new(),
             chat_model: String::new(),
             chat_auto_title: true,
+            model_providers: Vec::new(),
+            models_migrated_v1: false,
+            active_chat_model: "auto".to_string(),
+            vision_model: "follow_chat".to_string(),
+            audio_model: "follow_chat".to_string(),
+            enable_audio_model: true,
             webdav_url: String::new(),
             webdav_user: String::new(),
             webdav_path: "/Asumi-Agent".to_string(),
@@ -1022,8 +1103,279 @@ impl ShellSettings {
         self.chat_model = self.chat_model.trim().to_string();
         self.agy_proxy_port = self.agy_proxy_port.trim().to_string();
         self.feeds.retain(|f| !f.url.trim().is_empty());
+        self.stretch_interval_mins = if self.stretch_interval_mins == 0 {
+            60
+        } else {
+            self.stretch_interval_mins.clamp(5, 720)
+        };
+        self.auto_look_interval_mins = if self.auto_look_interval_mins == 0 {
+            120
+        } else {
+            self.auto_look_interval_mins.clamp(5, 1440)
+        };
+        self.auto_look_jitter_mins = self.auto_look_jitter_mins.min(360);
+        self.normalize_and_migrate_models();
         self
     }
+
+    fn normalize_and_migrate_models(&mut self) {
+        if !self.models_migrated_v1 && self.model_providers.is_empty() {
+            // Seed built-in presets (excluding `"auto"` and `"custom"`).
+            for preset in crate::providers::PRESETS {
+                if preset.id == "auto" || preset.id == "custom" {
+                    continue;
+                }
+                let models = preset
+                    .models
+                    .iter()
+                    .map(|m| ManagedModel {
+                        id: (*m).to_string(),
+                        name: (*m).to_string(),
+                    })
+                    .collect();
+                let default_enabled = matches!(preset.id, "deepseek" | "gemini" | "openai");
+                self.model_providers.push(ManagedProvider {
+                    id: preset.id.to_string(),
+                    name: preset.name.to_string(),
+                    protocol: preset.protocol.to_string(),
+                    base_url: preset.default_base_url.to_string(),
+                    api_key: String::new(),
+                    enabled: default_enabled,
+                    is_builtin: true,
+                    models,
+                });
+            }
+
+            // Migrate legacy audio toggle & key/model if present.
+            self.enable_audio_model = self.gemini_enable_audio;
+            let legacy_gem_key = self.gemini_api_key.trim().to_string();
+            let legacy_gem_model = self.gemini_audio_model.trim().to_string();
+            if !legacy_gem_key.is_empty() {
+                if let Some(gem) = self.model_providers.iter_mut().find(|p| p.id == "gemini") {
+                    gem.api_key = legacy_gem_key;
+                    gem.enabled = true;
+                    if !legacy_gem_model.is_empty()
+                        && !gem.models.iter().any(|m| m.id == legacy_gem_model)
+                    {
+                        gem.models.insert(
+                            0,
+                            ManagedModel {
+                                id: legacy_gem_model.clone(),
+                                name: legacy_gem_model.clone(),
+                            },
+                        );
+                    }
+                    if self.audio_model.trim().is_empty() || self.audio_model == "follow_chat" {
+                        let target_m = if !legacy_gem_model.is_empty() {
+                            legacy_gem_model
+                        } else {
+                            "gemini-2.5-flash".to_string()
+                        };
+                        self.audio_model = format!("gemini::{target_m}");
+                    }
+                }
+            }
+
+            // Migrate legacy chat provider/key/base/model if configured.
+            let legacy_prov = self.chat_provider.trim().to_string();
+            let legacy_base = self.chat_api_base.trim().to_string();
+            let legacy_key = self.chat_api_key.trim().to_string();
+            let legacy_model = self.chat_model.trim().to_string();
+            if legacy_prov != "auto" && legacy_prov != "custom" && !legacy_prov.is_empty() {
+                if let Some(p) = self
+                    .model_providers
+                    .iter_mut()
+                    .find(|item| item.id == legacy_prov)
+                {
+                    p.enabled = true;
+                    if !legacy_base.is_empty() {
+                        p.base_url = legacy_base;
+                    }
+                    if !legacy_key.is_empty() {
+                        p.api_key = legacy_key;
+                    }
+                    let chosen_model = if !legacy_model.is_empty() {
+                        if !p.models.iter().any(|m| m.id == legacy_model) {
+                            p.models.insert(
+                                0,
+                                ManagedModel {
+                                    id: legacy_model.clone(),
+                                    name: legacy_model.clone(),
+                                },
+                            );
+                        }
+                        legacy_model
+                    } else {
+                        p.models
+                            .first()
+                            .map(|m| m.id.clone())
+                            .unwrap_or_default()
+                    };
+                    if !chosen_model.is_empty()
+                        && (self.active_chat_model.trim().is_empty()
+                            || self.active_chat_model == "auto")
+                    {
+                        self.active_chat_model = format!("{}::{chosen_model}", p.id);
+                    }
+                }
+            } else if legacy_prov == "custom" || !legacy_key.is_empty() || !legacy_base.is_empty() {
+                let chosen_model = if !legacy_model.is_empty() {
+                    legacy_model
+                } else {
+                    "deepseek-chat".to_string()
+                };
+                let chosen_base = if !legacy_base.is_empty() {
+                    legacy_base
+                } else {
+                    "https://api.deepseek.com".to_string()
+                };
+                self.model_providers.push(ManagedProvider {
+                    id: "custom_migrated".to_string(),
+                    name: "自定义服务".to_string(),
+                    protocol: "openai".to_string(),
+                    base_url: chosen_base,
+                    api_key: legacy_key,
+                    enabled: true,
+                    is_builtin: false,
+                    models: vec![ManagedModel {
+                        id: chosen_model.clone(),
+                        name: chosen_model.clone(),
+                    }],
+                });
+                if self.active_chat_model.trim().is_empty() || self.active_chat_model == "auto" {
+                    self.active_chat_model = format!("custom_migrated::{chosen_model}");
+                }
+            }
+
+            self.models_migrated_v1 = true;
+        }
+
+        // Ensure all built-in presets exist in `model_providers` (appending missing ones disabled).
+        for preset in crate::providers::PRESETS {
+            if preset.id == "auto" || preset.id == "custom" {
+                continue;
+            }
+            if !self.model_providers.iter().any(|p| p.id == preset.id) {
+                self.model_providers.push(ManagedProvider {
+                    id: preset.id.to_string(),
+                    name: preset.name.to_string(),
+                    protocol: preset.protocol.to_string(),
+                    base_url: preset.default_base_url.to_string(),
+                    api_key: String::new(),
+                    enabled: false,
+                    is_builtin: true,
+                    models: preset
+                        .models
+                        .iter()
+                        .map(|m| ManagedModel {
+                            id: (*m).to_string(),
+                            name: (*m).to_string(),
+                        })
+                        .collect(),
+                });
+            }
+        }
+
+        // Sanitize all providers & deduplicate models.
+        let mut seen_ids = std::collections::HashSet::new();
+        let mut clean_providers = Vec::with_capacity(self.model_providers.len());
+        for mut p in std::mem::take(&mut self.model_providers) {
+            p.id = p.id.trim().to_string();
+            if p.id.is_empty() || !seen_ids.insert(p.id.clone()) {
+                continue;
+            }
+            p.name = p.name.trim().to_string();
+            if p.name.is_empty() {
+                p.name = p.id.clone();
+            }
+            p.protocol = if p.protocol.trim().eq_ignore_ascii_case("gemini") {
+                "gemini".to_string()
+            } else {
+                "openai".to_string()
+            };
+            p.base_url = p.base_url.trim().to_string();
+            p.api_key = p.api_key.trim().to_string();
+
+            let mut seen_models = std::collections::HashSet::new();
+            let mut clean_models = Vec::new();
+            for mut m in p.models {
+                m.id = m.id.trim().to_string();
+                if m.id.is_empty() || !seen_models.insert(m.id.clone()) {
+                    continue;
+                }
+                m.name = m.name.trim().to_string();
+                if m.name.is_empty() {
+                    m.name = m.id.clone();
+                }
+                clean_models.push(m);
+            }
+            p.models = clean_models;
+            clean_providers.push(p);
+        }
+        self.model_providers = clean_providers;
+
+        // Validate role model refs against current `model_providers`.
+        let ref_exists = |r: &str, providers: &[ManagedProvider]| -> bool {
+            let Some((pid, mid)) = r.split_once("::") else {
+                return false;
+            };
+            providers
+                .iter()
+                .any(|p| p.id == pid && p.models.iter().any(|m| m.id == mid))
+        };
+
+        self.active_chat_model = self.active_chat_model.trim().to_string();
+        if self.active_chat_model.is_empty()
+            || (self.active_chat_model != "auto"
+                && !ref_exists(&self.active_chat_model, &self.model_providers))
+        {
+            self.active_chat_model = "auto".to_string();
+        }
+
+        self.vision_model = self.vision_model.trim().to_string();
+        if self.vision_model.is_empty()
+            || (self.vision_model != "follow_chat"
+                && !ref_exists(&self.vision_model, &self.model_providers))
+        {
+            self.vision_model = "follow_chat".to_string();
+        }
+
+        self.audio_model = self.audio_model.trim().to_string();
+        if self.audio_model.is_empty()
+            || (self.audio_model != "follow_chat"
+                && !ref_exists(&self.audio_model, &self.model_providers))
+        {
+            self.audio_model = "follow_chat".to_string();
+        }
+    }
+}
+
+/// Flatten all models belonging to enabled providers in the unified registry.
+pub fn selectable_models(current: &ShellSettings) -> Vec<SelectableModelOption> {
+    let mut out = Vec::new();
+    for p in &current.model_providers {
+        if !p.enabled {
+            continue;
+        }
+        for m in &p.models {
+            if m.id.trim().is_empty() {
+                continue;
+            }
+            out.push(SelectableModelOption {
+                model_ref: format!("{}::{}", p.id, m.id),
+                provider_id: p.id.clone(),
+                provider_name: p.name.clone(),
+                protocol: p.protocol.clone(),
+                model_id: m.id.clone(),
+                model_name: if m.name.trim().is_empty() {
+                    m.id.clone()
+                } else {
+                    m.name.clone()
+                },
+            });
+        }
+    }
+    out
 }
 
 fn migrate_builtin_bg_id(id: &str) -> String {
@@ -1238,5 +1590,72 @@ mod tests {
             .any(|h| h.name == "CustomA" && h.path == p1_s));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migrates_legacy_model_config_and_clamps_companion_intervals() {
+        let mut legacy = ShellSettings::default();
+        legacy.chat_provider = "siliconflow".to_string();
+        legacy.chat_api_key = "sk-sf-test".to_string();
+        legacy.chat_model = "Qwen/Qwen2.5-VL-72B-Instruct".to_string();
+        legacy.gemini_api_key = "gem-key-test".to_string();
+        legacy.gemini_audio_model = "gemini-2.5-pro".to_string();
+        legacy.gemini_enable_audio = false;
+        legacy.stretch_interval_mins = 2;
+        legacy.auto_look_interval_mins = 5000;
+        legacy.auto_look_jitter_mins = 999;
+
+        let norm = legacy.normalized();
+        assert!(norm.models_migrated_v1);
+        assert!(!norm.enable_audio_model);
+        assert_eq!(norm.active_chat_model, "siliconflow::Qwen/Qwen2.5-VL-72B-Instruct");
+        assert_eq!(norm.audio_model, "gemini::gemini-2.5-pro");
+        assert_eq!(norm.stretch_interval_mins, 5);
+        assert_eq!(norm.auto_look_interval_mins, 1440);
+        assert_eq!(norm.auto_look_jitter_mins, 360);
+
+        let sf = norm
+            .model_providers
+            .iter()
+            .find(|p| p.id == "siliconflow")
+            .expect("siliconflow provider");
+        assert!(sf.enabled);
+        assert_eq!(sf.api_key, "sk-sf-test");
+        assert!(sf.models.iter().any(|m| m.id == "Qwen/Qwen2.5-VL-72B-Instruct"));
+
+        let gem = norm
+            .model_providers
+            .iter()
+            .find(|p| p.id == "gemini")
+            .expect("gemini provider");
+        assert!(gem.enabled);
+        assert_eq!(gem.api_key, "gem-key-test");
+        assert!(gem.models.iter().any(|m| m.id == "gemini-2.5-pro"));
+
+        // Re-normalizing is idempotent and preserves custom edits.
+        let again = norm.clone().normalized();
+        assert_eq!(again.active_chat_model, norm.active_chat_model);
+        assert_eq!(again.audio_model, norm.audio_model);
+    }
+
+    #[test]
+    fn migrates_custom_openai_provider_from_legacy_fields() {
+        let mut legacy = ShellSettings::default();
+        legacy.chat_provider = "custom".to_string();
+        legacy.chat_api_base = "https://relay.example.com/v1".to_string();
+        legacy.chat_api_key = "sk-custom-123".to_string();
+        legacy.chat_model = "my-custom-model".to_string();
+
+        let norm = legacy.normalized();
+        assert_eq!(norm.active_chat_model, "custom_migrated::my-custom-model");
+        let custom = norm
+            .model_providers
+            .iter()
+            .find(|p| p.id == "custom_migrated")
+            .expect("custom_migrated provider");
+        assert!(!custom.is_builtin);
+        assert!(custom.enabled);
+        assert_eq!(custom.base_url, "https://relay.example.com/v1");
+        assert_eq!(custom.api_key, "sk-custom-123");
     }
 }

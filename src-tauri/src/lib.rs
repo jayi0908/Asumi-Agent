@@ -95,6 +95,9 @@ pub fn run() {
             chat::chat_open_url,
             chat::chat_toggle_layout,
             chat::chat_toggle_voice,
+            chat::chat_set_model,
+            chat::test_model_provider,
+            chat::fetch_provider_models,
             chat::chat_new_session,
             chat::chat_switch_session,
             chat::chat_clear_session,
@@ -106,6 +109,7 @@ pub fn run() {
             chat::chat_send,
             pet::pet_start_drag,
             pet::pet_double_click,
+            pet::pet_poke_speak,
             pet::pet_set_hit_rect,
             pet::pet_set_sd_mask,
             pet::pet_set_sprite_mask,
@@ -156,6 +160,7 @@ pub fn run() {
 
             // Settings first: the pet, tray, hotkeys, and MCP server all read them.
             settings::load(&handle);
+            tts::init_cache(&handle);
             crawler::init(&handle);
             notify::init(&handle);
 

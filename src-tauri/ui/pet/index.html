@@ -382,7 +382,7 @@
       </div>
       <div class="caption" id="caption"><div class="lines" id="lines"></div></div>
       <canvas class="tachie" id="tachie"></canvas>
-      <img class="asumi" id="asumi" src="./asumi.png" alt="Asumi" />
+      <img class="asumi" id="asumi" src="./asumi.png" alt="Asumi" draggable="false" />
       <div class="resize-grip tl" id="resizeGripTl" title="拖拽等比缩放桌宠">
         <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
           <path d="M2 7V2h5" />
@@ -404,7 +404,7 @@
       const agentPill = document.getElementById('agentPill')
 
       // 说完之后还留多久（壳侧的「开口，停留后收回」）。
-      const DWELL_MS = 4000
+      const DWELL_MS = 5000
       // 一直收不到「说完了」信号时的兜底，避免字幕永久停住。
       const SAFETY_MS = 180000
       // 一行字幕逐字浮现的基础节奏；长的那行按这个速度走，短的那行放慢，
@@ -585,7 +585,9 @@
           savedBeforeSpeech = { emotion, blush: preferBlush }
         }
         emotion = state && EMOTIONS[state] ? state : 'default'
-        preferBlush = typeof optBlush === 'boolean' ? optBlush : false
+        if (typeof optBlush === 'boolean') {
+          preferBlush = optBlush
+        }
         applyCurrentEmotionFace()
         if (transientSafetyTimer) clearTimeout(transientSafetyTimer)
         if (!caption.classList.contains('show')) {
@@ -636,6 +638,7 @@
         caption.classList.remove('show')
         window.__asumiRestoreEmotion()
       }
+      window.__asumiWithdraw = withdraw
 
       // 只现身、不说话时（例如换情绪）也能看到人：停留一个 dwell 后收回。
       window.__asumiReveal = () => {
@@ -644,7 +647,7 @@
         scheduleHide(DWELL_MS)
       }
 
-      // 说完了：把还没打出的字一次补全，然后开始停留计时。
+      // 说完了：把还没打出的字一次补全，停止说话微动，然后开始 5 秒停留计时。
       window.__asumiSpeechDone = () => {
         for (const stream of streams) {
           if (stream.timer) {
@@ -653,6 +656,7 @@
           }
           stream.node.textContent = stream.glyphs.join('')
         }
+        document.body.classList.remove('asumi-speaking')
         scheduleHide(DWELL_MS)
       }
 
@@ -1187,60 +1191,81 @@
         }
       })
 
-      // 零 Token 本地轻触互动台词（一行中文、一行日文，优先搭配 g 脸红差分）。
+      // 零 Token 本地轻触互动台词（一行中文、一行日文，优先搭配 g 脸红差分，联动本地 voice-cache 语音播报）。
       const POKE_REACTIONS = [
         {
           emotion: 'embarrassed',
           blush: true,
-          text: '「呀……那个、先輩，突然戳我我会吓一跳的啦……」\n「はひ……っ、あの、先輩……急につつかれるとびっくりします……」'
+          zh: '呀……那个、先輩，突然戳我我会吓一跳的啦……',
+          ja: 'はひ……っ、あの、先輩……急につつかれるとびっくりします……'
         },
         {
           emotion: 'glad',
           blush: true,
-          text: '「诶嘿……如果是先輩的话，摸摸头也没关系哦。」\n「えへ……先輩でしたら、頭をなでられても大丈夫ですよ」'
+          zh: '诶嘿……如果是先輩的话，摸摸头也没关系哦。',
+          ja: 'えへ……先輩でしたら、頭をなでられても大丈夫ですよ'
         },
         {
           emotion: 'surprised',
           blush: false,
-          text: '「啊、先輩！那个，有什么需要我帮忙整理的吗？」\n「あっ、先輩！　あの、何かお手伝いできることはありますか？」'
+          zh: '啊、先輩！那个，有什么需要我帮忙整理的吗？',
+          ja: 'あっ、先輩！　あの、何かお手伝いできることはありますか？'
         },
         {
           emotion: 'relieved',
           blush: true,
-          text: '「有先輩在身边……感觉特别安心呢。」\n「先輩がそばにいてくれて……すごく安心できます」'
+          zh: '有先輩在身边……感觉特别安心呢。',
+          ja: '先輩がそばにいてくれて……すごく安心できます'
         },
         {
           emotion: 'pout',
           blush: true,
-          text: '「那个……虽然很开心，但再戳的话书記的工作要做不完了哦。」\n「その……嬉しいんですけど、書記のお仕事が終わらなくなってしまいますよ？」'
+          zh: '那个……虽然很开心，但再戳的话书記的工作要做不完了哦。',
+          ja: 'その……嬉しいんですけど、書記のお仕事が終わらなくなってしまいますよ？'
         },
         {
           emotion: 'grin',
           blush: true,
-          text: '「先輩，等下休息的时候……要不要一起去买肉包呢？」\n「先輩、休憩のときに……一緒に肉まんを買いに行きませんか？」'
+          zh: '先輩，等下休息的时候……要不要一起去买肉包呢？',
+          ja: '先輩、休憩のときに……一緒に肉まんを買いに行きませんか？'
         },
         {
           emotion: 'confident',
           blush: false,
-          text: '「先輩肩膀酸了吗？我的按摩技术可是很拿手的哦。」\n「先輩、肩が凝っていませんか？　私、マッサージは得意なんですよ」'
+          zh: '先輩肩膀酸了吗？我的按摩技术可是很拿手的哦。',
+          ja: '先輩、肩が凝っていませんか？　私、マッサージは得意なんですよ'
         }
       ]
       let lastPokeIndex = -1
-      let clickTimer = null
       let dragOrigin = null
       let dragging = false
+      let lastPokeAt = 0
+      let lastDragEndAt = 0
 
       function triggerPoke() {
         let idx = Math.floor(Math.random() * POKE_REACTIONS.length)
         if (idx === lastPokeIndex) idx = (idx + 1) % POKE_REACTIONS.length
         lastPokeIndex = idx
         const reaction = POKE_REACTIONS[idx]
+        if (pokeResetTimer) {
+          clearTimeout(pokeResetTimer)
+          pokeResetTimer = null
+        }
+        if (window.asumi && window.asumi.invoke) {
+          window.asumi
+            .invoke('pet_poke_speak', {
+              emotion: reaction.emotion,
+              blush: reaction.blush,
+              zh: reaction.zh,
+              ja: reaction.ja
+            })
+            .catch(() => {})
+          return
+        }
         window.__asumiSetTransientEmotion(reaction.emotion, reaction.blush)
-        window.__asumiSay(reaction.text)
-        if (pokeResetTimer) clearTimeout(pokeResetTimer)
+        window.__asumiSay(`「${reaction.zh}」\n「${reaction.ja}」`)
         pokeResetTimer = setTimeout(() => {
           window.__asumiSpeechDone()
-          window.__asumiRestoreEmotion()
         }, 2600)
       }
 
@@ -1389,27 +1414,23 @@
         })
       })
 
-      // 左键：移动 ≥ 5px 触发拖窗；单击触发轻触互动；双击打断朗读或唤起 DSH。
+      // 左键：未锁定且移动 ≥ 12px 触发拖窗；轻点立即触发交互对话与语音（已关闭双击唤起工作台）。
       document.addEventListener('mousedown', (event) => {
         if (event.button !== 0 || resizeState) return
         if (event.target && event.target.closest && event.target.closest('.resize-grip')) return
-        event.preventDefault()
         dragOrigin = { x: event.screenX, y: event.screenY }
         dragging = false
       })
 
       document.addEventListener('mousemove', (event) => {
-        if (!dragOrigin || dragging) return
+        if (!dragOrigin || dragging || noMove) return
         if (shiftDrag && !event.shiftKey) return
         const dx = event.screenX - dragOrigin.x
         const dy = event.screenY - dragOrigin.y
-        if (Math.hypot(dx, dy) >= 5) {
+        if (Math.hypot(dx, dy) >= 12) {
           dragging = true
           dragOrigin = null
-          if (clickTimer) {
-            clearTimeout(clickTimer)
-            clickTimer = null
-          }
+          lastDragEndAt = performance.now()
           if (window.asumi && window.asumi.invoke) {
             window.asumi.invoke('pet_start_drag')
           }
@@ -1421,22 +1442,23 @@
         if (dragging) {
           dragging = false
           dragOrigin = null
+          lastDragEndAt = performance.now()
           return
         }
         if (!dragOrigin) return
         dragOrigin = null
-        if (clickTimer) {
-          clearTimeout(clickTimer)
-          clickTimer = null
-          if (window.asumi && window.asumi.invoke) {
-            window.asumi.invoke('pet_double_click')
-          }
-        } else {
-          clickTimer = setTimeout(() => {
-            clickTimer = null
-            triggerPoke()
-          }, 230)
-        }
+        lastPokeAt = performance.now()
+        triggerPoke()
+      })
+
+      // 兜底捕获：非聚焦窗口首次点击若 mousedown 被系统激活消耗，仍通过 click 稳定触发轻触互动。
+      document.addEventListener('click', (event) => {
+        if (event.button !== 0 || resizeState || dragging) return
+        if (event.target && event.target.closest && event.target.closest('.resize-grip')) return
+        const now = performance.now()
+        if (now - lastPokeAt < 180 || now - lastDragEndAt < 260) return
+        lastPokeAt = now
+        triggerPoke()
       })
 
       // SD 贴纸加载完后把命中框报出去（立绘在 drawBust 完成后报）。

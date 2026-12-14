@@ -232,6 +232,139 @@ pub(super) fn process_rss_atom(target: &CrawlerTarget, raw: &RawPayload, params:
     Ok(items)
 }
 
+/// Returns `true` when an extracted title is clearly a web pagination/page-size
+/// UI bar (e.g. `"1 2 ... 25 下一页 > 5 5102050100 项/页"`) rather than a real
+/// notification or article title.
+pub(crate) fn is_pagination_ui_noise(title: &str) -> bool {
+    let norm = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    if norm.is_empty() || norm.chars().count() > 140 {
+        return false;
+    }
+    let lower = norm.to_ascii_lowercase();
+
+    let has_pager_signal = [
+        "项/页",
+        "条/页",
+        "页/条",
+        "items/page",
+        "items / page",
+        "per page",
+        "下一页",
+        "上一页",
+        "下页",
+        "上页",
+        "尾页",
+        "末页",
+        "跳至",
+        "前往第",
+        "next page",
+        "prev page",
+        "previous page",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw));
+
+    if !has_pager_signal {
+        return false;
+    }
+
+    let mut stripped = lower;
+    for token in [
+        "最后一页",
+        "第一页",
+        "每页显示",
+        "跳转到",
+        "前往第",
+        "上一页",
+        "下一页",
+        "items / page",
+        "items/page",
+        "per page",
+        "previous",
+        "项/页",
+        "条/页",
+        "页/条",
+        "上页",
+        "下页",
+        "首页",
+        "尾页",
+        "末页",
+        "每页",
+        "当前",
+        "显示",
+        "跳至",
+        "前往",
+        "到第",
+        "确定",
+        "转到",
+        "记录",
+        "total",
+        "items",
+        "first",
+        "last",
+        "prev",
+        "next",
+        "page",
+        "of",
+        "go",
+        "共",
+        "第",
+        "页",
+        "条",
+        "项",
+    ] {
+        stripped = stripped.replace(token, " ");
+    }
+
+    let remaining_content_chars = stripped
+        .chars()
+        .filter(|c| c.is_alphanumeric() && !c.is_ascii_digit())
+        .count();
+
+    remaining_content_chars <= 2
+}
+
+fn is_pagination_dom_node(node_sel: &dom_query::Selection) -> bool {
+    let class_attr = node_sel
+        .attr("class")
+        .map(|s| s.to_string())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let id_attr = node_sel
+        .attr("id")
+        .map(|s| s.to_string())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let aria_label = node_sel
+        .attr("aria-label")
+        .map(|s| s.to_string())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+
+    if aria_label.contains("pagination") || aria_label.contains("分页") {
+        return true;
+    }
+
+    let combined = format!("{class_attr} {id_attr}");
+    if combined.contains("el-pagination")
+        || combined.contains("ant-pagination")
+        || combined.contains("ng-table-pager")
+        || combined.contains("datatables_paginate")
+        || combined.contains("turn-page")
+    {
+        return true;
+    }
+
+    combined
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|tok| {
+            matches!(
+                tok,
+                "pagination" | "paginator" | "pager" | "pagebar" | "pagenav" | "laypage"
+            )
+        })
+}
+
 pub(super) fn process_html_selector(
     target: &CrawlerTarget,
     raw: &RawPayload,
@@ -299,6 +432,9 @@ pub(super) fn process_html_selector(
     let mut items = Vec::new();
 
     for node_sel in doc.select_matcher(&item_matcher).iter() {
+        if is_pagination_dom_node(&node_sel) {
+            continue;
+        }
         let title = if let Some(ref tm) = title_matcher {
             let t = node_sel.select_matcher(tm).formatted_text().to_string();
             if t.trim().is_empty() {
@@ -313,7 +449,7 @@ pub(super) fn process_html_selector(
         .collect::<Vec<_>>()
         .join(" ");
 
-        if title.is_empty() {
+        if title.is_empty() || is_pagination_ui_noise(&title) {
             continue;
         }
 
@@ -1646,4 +1782,82 @@ pub(super) fn run_processors(
 
     Ok(items)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filters_pagination_ui_noise_in_html_selector() {
+        assert!(is_pagination_ui_noise("1 2 ... 25 下一页 > 5 5102050100 项/页"));
+        assert!(is_pagination_ui_noise("1 2 ... 26 下一页 > 5 5102050100 项/页"));
+        assert!(is_pagination_ui_noise("首页 上一页 1 2 3 下一页 尾页 共 42 条"));
+
+        assert!(!is_pagination_ui_noise(
+            "作业即将截止 2026.12.14 00:03 课程《量子计算理论基础与软件系统》的作业「Lab#3」"
+        ));
+        assert!(!is_pagination_ui_noise(
+            "关于第 10 条/页码排版勘误及下一页练习题的通知"
+        ));
+
+        let html = r#"
+            <div class="notification-list ng-scope">
+                <div class="notification-item">
+                    <a href="javascript:void(0)">作业即将截止 2026.12.14 00:03 课程《量子计算理论基础与软件系统》的作业「Lab#3」</a>
+                </div>
+                <div class="notification-item">
+                    <a href="/course/123/homework">关于第 10 条/页码排版勘误及下一页练习题的通知</a>
+                </div>
+                <div class="pagination-wrapper">
+                    <span>1</span><span>2</span><span>...</span><span>25</span>
+                    <a href="javascript:void(0)">下一页 &gt;</a>
+                    <select><option>5</option><option>10</option><option>20</option><option>50</option><option>100</option></select>
+                    <span>项/页</span>
+                </div>
+            </div>
+        "#;
+
+        let target = CrawlerTarget {
+            id: "target-zju".to_string(),
+            name: "学在浙大".to_string(),
+            url: "https://courses.zju.edu.cn/user/index#/".to_string(),
+            ..Default::default()
+        };
+        let raw = RawPayload {
+            target_id: target.id.clone(),
+            source_url: target.url.clone(),
+            final_url: target.url.clone(),
+            body: html.to_string(),
+            ..Default::default()
+        };
+        let params = json!({
+            "itemSelector": "div.notification-list.ng-scope > div",
+            "titleSelector": ""
+        });
+
+        let items = process_html_selector(&target, &raw, &params).expect("html selector should succeed");
+        assert_eq!(items.len(), 2);
+        assert!(items[0].title.contains("作业即将截止"));
+        assert_eq!(items[0].url, "");
+        assert!(items[1].title.contains("勘误"));
+        assert_eq!(items[1].url, "https://courses.zju.edu.cn/course/123/homework");
+    }
+
+    #[test]
+    fn resolve_url_ignores_javascript_pseudo_links() {
+        let base = "https://courses.zju.edu.cn/user/index#/";
+        assert_eq!(resolve_url(base, "javascript:void(0)"), "");
+        assert_eq!(resolve_url(base, "JavaScript:;"), "");
+        assert_eq!(resolve_url(base, "#"), "");
+        assert_eq!(
+            resolve_url(base, "/course/123"),
+            "https://courses.zju.edu.cn/course/123"
+        );
+        assert_eq!(
+            resolve_url(base, "https://example.com/notice/1"),
+            "https://example.com/notice/1"
+        );
+    }
+}
+
 

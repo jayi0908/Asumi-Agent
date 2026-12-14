@@ -374,14 +374,9 @@ pub fn start_focus(
 
     let zh = format!("好的，{label}开始！接下来的 {mins} 分钟，我会安静陪先輩一起专注的。");
     let ja = format!("はい、{label}ですね。これからの{mins}分間、静かに先輩のそばで見守っていますね。");
-    let hold_ms = pet::speech_hold_ms(&zh, &ja);
-    pet::set_emotion(app, "serious");
-    pet::say_pair(app, &zh, &ja);
     let done_handle = app.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(hold_ms));
-        pet::speech_done(&done_handle);
-        pet::restore_emotion(&done_handle);
+        crate::tts::say(&done_handle, &[(ja, zh, "serious".to_string())]);
     });
 
     tray::refresh(app);
@@ -420,9 +415,6 @@ pub fn start_focus(
 
         let zh = format!("先輩辛苦啦！{mins} 分钟的{label}完成了，起来活动一下肩膀休息会吧。");
         let ja = format!("先輩、お疲れ様でした！　{mins}分間の{label}が終わりましたね、少し休憩しましょう。");
-        let hold_ms = pet::speech_hold_ms(&zh, &ja);
-        pet::set_emotion(&handle, "glad");
-        pet::say_pair(&handle, &zh, &ja);
         let _ = crate::notify::send(
             &handle,
             "专注完成",
@@ -430,9 +422,7 @@ pub fn start_focus(
         );
         tray::refresh(&handle);
 
-        std::thread::sleep(Duration::from_millis(hold_ms));
-        pet::speech_done(&handle);
-        pet::restore_emotion(&handle);
+        crate::tts::say(&handle, &[(ja, zh, "glad".to_string())]);
     });
 
     focus_status()
@@ -453,14 +443,9 @@ pub fn stop_focus(app: &AppHandle) -> bool {
         }
         let zh = "好～先休息一下吧，先輩。";
         let ja = "はい、少し休憩しましょうね、先輩。";
-        let hold_ms = pet::speech_hold_ms(zh, ja);
-        pet::set_emotion(app, "relieved");
-        pet::say_pair(app, zh, ja);
         let handle = app.clone();
         std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(hold_ms));
-            pet::speech_done(&handle);
-            pet::restore_emotion(&handle);
+            crate::tts::say(&handle, &[(ja.to_string(), zh.to_string(), "relieved".to_string())]);
         });
         tray::refresh(app);
         true
@@ -469,8 +454,75 @@ pub fn stop_focus(app: &AppHandle) -> bool {
     }
 }
 
-/// Start the gentle local companionship heartbeat (startup greeting + hourly
-/// stretch & late-night rest reminders when enabled in settings).
+static AUTO_LOOK_BUSY: AtomicBool = AtomicBool::new(false);
+static JITTER_RNG_SEQ: AtomicU64 = AtomicU64::new(1);
+
+struct AutoLookBusyGuard;
+impl Drop for AutoLookBusyGuard {
+    fn drop(&mut self) {
+        AUTO_LOOK_BUSY.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Deterministic pure helper for testing uniform random jitter `[max(60, base - delta), base + delta]`.
+pub fn compute_jittered_delay_secs_with_ratio(
+    interval_mins: u64,
+    jitter_enabled: bool,
+    jitter_mins: u64,
+    ratio_mille: u64,
+) -> u64 {
+    let base = interval_mins.max(1).saturating_mul(60);
+    if !jitter_enabled || jitter_mins == 0 {
+        return base;
+    }
+    let delta = jitter_mins.saturating_mul(60);
+    let min_s = base.saturating_sub(delta).max(60);
+    let max_s = base.saturating_add(delta).max(min_s);
+    let span = max_s - min_s;
+    min_s + (span.saturating_mul(ratio_mille.min(1000)) / 1000)
+}
+
+/// Sample the next scheduled `asumi_look` delay in seconds (`interval ± jitter`).
+pub fn compute_next_auto_look_delay_secs(
+    interval_mins: u64,
+    jitter_enabled: bool,
+    jitter_mins: u64,
+) -> u64 {
+    if !jitter_enabled || jitter_mins == 0 {
+        return interval_mins.max(1).saturating_mul(60);
+    }
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0x9E37_79B9_7F4A_7C15);
+    let seq = JITTER_RNG_SEQ.fetch_add(1, Ordering::Relaxed);
+    // SplitMix64 mixing for well-distributed uniform sample in 0..=1000.
+    let mut z = nanos ^ seq.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    let ratio_mille = z % 1001;
+    compute_jittered_delay_secs_with_ratio(interval_mins, jitter_enabled, jitter_mins, ratio_mille)
+}
+
+fn format_stretch_lines(mins: u64) -> (String, String) {
+    let (zh_dur, ja_dur) = match mins {
+        60 => ("一个小时".to_string(), "一時間".to_string()),
+        90 => ("一个半小时".to_string(), "一時間半".to_string()),
+        120 => ("两个小时".to_string(), "二時間".to_string()),
+        m if m % 60 == 0 => {
+            let h = m / 60;
+            (format!("{h} 个小时"), format!("{h}時間"))
+        }
+        m => (format!("{m} 分钟"), format!("{m}分")),
+    };
+    let zh = format!("先輩已经忙了{zh_dur}呢……肩膀僵硬了吧？起来活动一下、喝口水吧。");
+    let ja = format!("先輩、もう{ja_dur}経ちましたよ……肩が凝っていませんか？　少し体を伸ばしてお水を飲んでくださいね。");
+    (zh, ja)
+}
+
+/// Start the gentle local companionship heartbeat (startup greeting, late-night rest
+/// reminder, independent stretch timer, and independent scheduled `asumi_look` with ±jitter).
 pub fn spawn_heartbeat(app: AppHandle) {
     // Record the first day we met if unset.
     let today = unix_day();
@@ -485,18 +537,37 @@ pub fn spawn_heartbeat(app: AppHandle) {
         refresh_power_state();
         // Brief startup greeting after the pet window settles.
         std::thread::sleep(Duration::from_secs(4));
-        if settings::get().companion_reminders {
+        if settings::get().companion_reminders && !is_quiet() && !crate::tts::is_speaking() {
             if let Some((emotion, zh, ja)) = startup_greeting() {
-                let hold_ms = pet::speech_hold_ms(zh, ja);
-                pet::set_emotion(&app, emotion);
-                pet::say_pair(&app, zh, ja);
-                std::thread::sleep(Duration::from_millis(hold_ms));
-                pet::speech_done(&app);
-                pet::restore_emotion(&app);
+                let handle = app.clone();
+                std::thread::spawn(move || {
+                    crate::tts::say(
+                        &handle,
+                        &[(ja.to_string(), zh.to_string(), emotion.to_string())],
+                    );
+                });
             }
         }
 
+        let init_s = settings::get();
         let mut last_stretch = Instant::now();
+        let mut prev_stretch_cfg = (init_s.stretch_reminder_enabled, init_s.stretch_interval_mins);
+        let mut prev_look_cfg = (
+            init_s.auto_look_enabled,
+            init_s.auto_look_interval_mins,
+            init_s.auto_look_jitter_enabled,
+            init_s.auto_look_jitter_mins,
+        );
+        let mut next_auto_look_at: Option<Instant> = if init_s.auto_look_enabled {
+            let d = compute_next_auto_look_delay_secs(
+                init_s.auto_look_interval_mins,
+                init_s.auto_look_jitter_enabled,
+                init_s.auto_look_jitter_mins,
+            );
+            Some(Instant::now() + Duration::from_secs(d))
+        } else {
+            None
+        };
         let mut last_late_night_day: u64 = 0;
         let mut ticks: u64 = 0;
 
@@ -516,12 +587,14 @@ pub fn spawn_heartbeat(app: AppHandle) {
                 continue;
             }
 
+            let cur_s = settings::get();
+
             // Sample frontmost fullscreen state (in-process CoreGraphics / Win32,
             // zero subprocesses, zero System Events wakeups).
             #[cfg(target_os = "windows")]
             let next_fs = probe_frontmost_fullscreen();
             #[cfg(not(target_os = "windows"))]
-            let next_fs = if settings::get().auto_quiet_fullscreen {
+            let next_fs = if cur_s.auto_quiet_fullscreen {
                 probe_frontmost_fullscreen()
             } else {
                 false
@@ -533,48 +606,95 @@ pub fn spawn_heartbeat(app: AppHandle) {
                 pet::set_low_power(&app, false);
             }
 
-            // Run reminder checks once per minute.
+            // Re-sync stretch timer when toggled on or interval changed.
+            let cur_stretch_cfg = (cur_s.stretch_reminder_enabled, cur_s.stretch_interval_mins);
+            if cur_stretch_cfg != prev_stretch_cfg {
+                if !prev_stretch_cfg.0 && cur_stretch_cfg.0 {
+                    last_stretch = Instant::now();
+                }
+                prev_stretch_cfg = cur_stretch_cfg;
+            }
+
+            // Re-sync scheduled `asumi_look` deadline when toggled or interval/jitter edited.
+            let cur_look_cfg = (
+                cur_s.auto_look_enabled,
+                cur_s.auto_look_interval_mins,
+                cur_s.auto_look_jitter_enabled,
+                cur_s.auto_look_jitter_mins,
+            );
+            if !cur_s.auto_look_enabled {
+                next_auto_look_at = None;
+                prev_look_cfg = cur_look_cfg;
+            } else if next_auto_look_at.is_none() || cur_look_cfg != prev_look_cfg {
+                let d = compute_next_auto_look_delay_secs(
+                    cur_s.auto_look_interval_mins,
+                    cur_s.auto_look_jitter_enabled,
+                    cur_s.auto_look_jitter_mins,
+                );
+                next_auto_look_at = Some(Instant::now() + Duration::from_secs(d));
+                prev_look_cfg = cur_look_cfg;
+            }
+
+            // 1. Independent scheduled fullscreen `asumi_look` check (second-level accuracy).
+            if let Some(deadline) = next_auto_look_at {
+                if Instant::now() >= deadline {
+                    if is_quiet()
+                        || focus_status().active
+                        || crate::tts::is_speaking()
+                        || AUTO_LOOK_BUSY.load(Ordering::SeqCst)
+                        || !crate::chat::has_available_model(crate::chat::ModelRole::Vision)
+                    {
+                        // Quiet / busy / model not configured yet: re-check after 60s.
+                        next_auto_look_at = Some(Instant::now() + Duration::from_secs(60));
+                    } else {
+                        AUTO_LOOK_BUSY.store(true, Ordering::SeqCst);
+                        let next_delay = compute_next_auto_look_delay_secs(
+                            cur_s.auto_look_interval_mins,
+                            cur_s.auto_look_jitter_enabled,
+                            cur_s.auto_look_jitter_mins,
+                        );
+                        next_auto_look_at = Some(Instant::now() + Duration::from_secs(next_delay));
+                        let handle = app.clone();
+                        std::thread::spawn(move || {
+                            let _guard = AutoLookBusyGuard;
+                            crate::chat::run_scheduled_screen_look(&handle);
+                        });
+                    }
+                }
+            }
+
+            // 2. Independent stretch reminder check.
+            if !cur_s.stretch_reminder_enabled || is_quiet() {
+                last_stretch = Instant::now();
+            } else if !focus_status().active
+                && last_stretch.elapsed() >= Duration::from_secs(cur_s.stretch_interval_mins.max(5) * 60)
+            {
+                last_stretch = Instant::now();
+                let (zh, ja) = format_stretch_lines(cur_s.stretch_interval_mins);
+                let handle = app.clone();
+                std::thread::spawn(move || {
+                    crate::tts::say(&handle, &[(ja, zh, "relieved".to_string())]);
+                });
+            }
+
+            // 3. Gentle late-night rest reminder once per night (00:00..03:59), checked once per minute.
             if ticks % reminder_mod != 0 {
                 continue;
             }
-            if !settings::get().companion_reminders || is_quiet() {
-                last_stretch = Instant::now();
-                continue;
-            }
-            // Don't interrupt an active focus session with idle reminders.
-            if focus_status().active {
+            if !cur_s.companion_reminders || is_quiet() || focus_status().active {
                 continue;
             }
 
             let hour = local_hour();
             let day = unix_day();
-
-            // Gentle late-night reminder once per night between 00:00 and 03:59.
             if hour < 4 && last_late_night_day != day {
                 last_late_night_day = day;
                 let zh = "那个，先輩……已经很晚了，请不要硬撑，早点休息吧。晚安！";
                 let ja = "あの、先輩……もう遅いですよ。無理はしないで、早く休んでくださいね。おやすみなしゃい！";
-                let hold_ms = pet::speech_hold_ms(zh, ja);
-                pet::set_emotion(&app, "helpless");
-                pet::say_pair(&app, zh, ja);
-                std::thread::sleep(Duration::from_millis(hold_ms));
-                pet::speech_done(&app);
-                pet::restore_emotion(&app);
-                last_stretch = Instant::now();
-                continue;
-            }
-
-            // Hourly stretch / massage reminder.
-            if last_stretch.elapsed() >= Duration::from_secs(60 * 60) {
-                last_stretch = Instant::now();
-                let zh = "先輩已经忙了一个小时呢……肩膀僵硬了吧？起来活动一下、喝口水吧。";
-                let ja = "先輩、もう一時間経ちましたよ……肩が凝っていませんか？　少し体を伸ばしてお水を飲んでくださいね。";
-                let hold_ms = pet::speech_hold_ms(zh, ja);
-                pet::set_emotion(&app, "relieved");
-                pet::say_pair(&app, zh, ja);
-                std::thread::sleep(Duration::from_millis(hold_ms));
-                pet::speech_done(&app);
-                pet::restore_emotion(&app);
+                let handle = app.clone();
+                std::thread::spawn(move || {
+                    crate::tts::say(&handle, &[(ja.to_string(), zh.to_string(), "helpless".to_string())]);
+                });
             }
         }
     });
@@ -651,28 +771,16 @@ fn unix_day() -> u64 {
         .unwrap_or(0)
 }
 
-/// Best-effort local hour (0..23) using macOS `date +%H` without adding chrono.
+/// Cross-platform local hour (0..23) via `chrono::Local` with zero subprocesses.
 fn local_hour() -> u32 {
-    std::process::Command::new("/bin/date")
-        .arg("+%H")
-        .output()
-        .ok()
-        .and_then(|out| String::from_utf8(out.stdout).ok())
-        .and_then(|s| s.trim().parse::<u32>().ok())
-        .unwrap_or(12)
+    use chrono::Timelike;
+    chrono::Local::now().hour()
 }
 
 fn local_month_day() -> (u32, u32) {
-    let out = std::process::Command::new("/bin/date")
-        .arg("+%m %d")
-        .output()
-        .ok()
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .unwrap_or_default();
-    let mut parts = out.split_whitespace();
-    let m = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(1);
-    let d = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(1);
-    (m, d)
+    use chrono::Datelike;
+    let now = chrono::Local::now();
+    (now.month(), now.day())
 }
 
 #[tauri::command]
@@ -688,4 +796,30 @@ pub fn focus_begin(app: AppHandle, minutes: u64, label: Option<String>, bgm: Opt
 #[tauri::command]
 pub fn focus_cancel(app: AppHandle) -> Value {
     json!({ "stopped": stop_focus(&app), "status": focus_status() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn computes_auto_look_jitter_bounds_correctly() {
+        // 2h ± 10min => [110 min, 130 min] = [6600s, 7800s]
+        assert_eq!(compute_jittered_delay_secs_with_ratio(120, true, 10, 0), 110 * 60);
+        assert_eq!(compute_jittered_delay_secs_with_ratio(120, true, 10, 500), 120 * 60);
+        assert_eq!(compute_jittered_delay_secs_with_ratio(120, true, 10, 1000), 130 * 60);
+
+        // Disabled jitter returns exact base interval.
+        assert_eq!(compute_jittered_delay_secs_with_ratio(120, false, 10, 0), 120 * 60);
+        assert_eq!(compute_jittered_delay_secs_with_ratio(120, false, 10, 1000), 120 * 60);
+
+        // Large jitter clamps lower bound safely to >= 60s.
+        assert_eq!(compute_jittered_delay_secs_with_ratio(5, true, 30, 0), 60);
+
+        // Random samples always stay within [110min, 130min].
+        for _ in 0..32 {
+            let d = compute_next_auto_look_delay_secs(120, true, 10);
+            assert!((110 * 60..=130 * 60).contains(&d), "unexpected delay {d}");
+        }
+    }
 }

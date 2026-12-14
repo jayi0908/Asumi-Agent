@@ -872,6 +872,8 @@ fn build_recorder_init_script(token: &str, reauth_mode: bool) -> String {
       const children = Array.from(box.children).filter((c) => c.tagName && !/^(SCRIPT|STYLE|TEMPLATE)$/i.test(c.tagName) && isVisible(c));
       if (children.length < 2 || children.length > 200) continue;
       const renderedChildren = children.filter((c) => {{
+        const marker = ((c.className && typeof c.className === 'string' ? c.className : '') + ' ' + (c.id || '')).trim();
+        if (/\b(pagination|paginator|pager|laypage)\b/i.test(marker)) return false;
         const txt = (c.innerText || '').replace(/\s+/g, ' ').trim();
         return txt.length > 4 && !TPL_RE.test(txt);
       }});
