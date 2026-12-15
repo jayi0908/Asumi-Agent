@@ -1,6 +1,28 @@
 
 
 
+## [0.3.0](https://github.com/jayi0908/Asumi-Agent/compare/v0.2.0...v0.3.0) (2026-12-15)
+
+### ⚙️ Miscellaneous Tasks
+
+- Update CHANGELOG.md for v0.2.0 ([3d80305](https://github.com/jayi0908/Asumi-Agent/commit/3d80305cf9da01b3ddfb6c6685c84c7a19f8ec34))
+
+### ✨ Features
+
+- Add unified model registry, 6-style TTS, auto-look companion, and chat/crawler UX fixes ([05081c1](https://github.com/jayi0908/Asumi-Agent/commit/05081c1f10b320b751b9c7bd28566d4169538748))
+- *(sing)* Add Asumi-RVC song cover studio, M4A library compression, UI polish, and updated docs ([b069a3e](https://github.com/jayi0908/Asumi-Agent/commit/b069a3ec13681b36ee599b60e5ba7a33ae0edfe1))
+
+### 🐛 Bug Fixes
+
+- *(crawler)* Detect unified SSO/CAS auth, auto-renew expired sessions, and surface 401 auth errors ([e9e6605](https://github.com/jayi0908/Asumi-Agent/commit/e9e6605aa66e41c211a5ea7b93062c3222d25612))
+
+### 🚀 Performance
+
+- Eliminate idle subprocess churn, unlock macOS App Nap, and throttle battery backdrop ([83ca518](https://github.com/jayi0908/Asumi-Agent/commit/83ca518796aeeb2c908eea347a64c87904bd2dea))
+
+
+
+
 ## [0.2.0](https://github.com/jayi0908/Asumi-Agent/compare/v0.1.0...v0.2.0) (2026-12-03)
 
 ### ⚙️ Miscellaneous Tasks
