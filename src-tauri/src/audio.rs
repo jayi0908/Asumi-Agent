@@ -237,6 +237,7 @@ pub fn play(name: &str, volume: Option<f32>, looping: bool) -> Result<AudioTrack
     let vol = volume
         .unwrap_or_else(|| settings::get().audio_volume)
         .clamp(0.05, 2.0);
+    crate::sing::stop_quiet();
     let generation = PLAY_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
     kill_active();
     if let Ok(mut guard) = ACTIVE.lock() {

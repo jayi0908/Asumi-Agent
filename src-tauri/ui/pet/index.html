@@ -292,6 +292,16 @@
         animation: float 3.4s ease-in-out infinite;
       }
 
+      @keyframes sing-sway {
+        0%, 100% { transform: translateY(0) rotate(-0.8deg); }
+        50% { transform: translateY(-4px) rotate(0.8deg); }
+      }
+
+      body.asumi-singing .asumi,
+      body.asumi-singing .tachie {
+        animation: sing-sway 2.6s ease-in-out infinite;
+      }
+
       /* 全屏游戏/应用在前台时彻底暂停一切动画与过渡，实现 0 FPS 零 DWM 脏帧提交。 */
       body.asumi-low-power .asumi,
       body.asumi-low-power .tachie {
@@ -861,6 +871,8 @@
       }
 
       // 音乐播放状态变化：开启听歌耳机且未手动锁定服装时自动换上/摘下猫耳耳机。
+      let isSinging = false
+
       window.__asumiSetMusicPlaying = (playing) => {
         const next = Boolean(playing)
         if (next === musicPlaying) return
@@ -869,6 +881,29 @@
           refreshSprite(true, false)
         }
       }
+
+      // AI 翻唱模式：戴上猫耳耳机并保持轻摇摆态，不改动当前表情，避免视觉眼花缭乱。
+      window.__asumiSetSinging = (singing, _title) => {
+        const next = Boolean(singing)
+        if (next === isSinging) return
+        isSinging = next
+        document.body.classList.toggle('asumi-singing', next)
+        if (next) {
+          if (!musicPlaying) {
+            musicPlaying = true
+            if (form === 'tachie' && sprite && sprite.musicHeadphones !== false && !manualOutfit) {
+              refreshSprite(true, false)
+            }
+          }
+        } else if (musicPlaying) {
+          musicPlaying = false
+          if (form === 'tachie' && sprite && sprite.musicHeadphones !== false && !manualOutfit) {
+            refreshSprite(true, false)
+          }
+        }
+      }
+
+      window.__asumiSetSingMouth = (_level) => {}
 
       // 兼容旧钩子名，等价于显式刷新立绘。
       window.__asumiPreviewSprite = () => {
@@ -973,7 +1008,7 @@
         return pool[Math.floor(Math.random() * pool.length)]
       }
 
-      const MAX_IMAGE_CACHE = 2
+      const MAX_IMAGE_CACHE = 6
       const imageCache = new Map()
 
       function putImageCache(key, image) {

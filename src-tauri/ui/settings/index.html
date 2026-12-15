@@ -179,7 +179,7 @@
 
       .tab-panel {
         display: none;
-        max-width: 600px;
+        max-width: 640px;
       }
 
       .tab-panel[data-panel="crawler"],
@@ -193,10 +193,11 @@
 
       /* Flat setting row separated by hairline divider */
       .setting-row {
-        display: flex;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
         align-items: center;
-        justify-content: space-between;
-        gap: 18px;
+        column-gap: 16px;
+        row-gap: 6px;
         padding: 15px 0;
         border-bottom: 1px solid var(--divider);
       }
@@ -214,10 +215,20 @@
         flex: 1;
       }
 
+      .setting-row:not(.block) > .row-info {
+        display: contents;
+      }
+
       .row-title {
         font-size: 13.5px;
         font-weight: 500;
         color: var(--text);
+        min-width: 0;
+      }
+
+      .setting-row:not(.block) .row-title {
+        grid-column: 1;
+        grid-row: 1;
       }
 
       .row-desc {
@@ -227,11 +238,23 @@
         line-height: 1.5;
       }
 
+      .setting-row:not(.block) .row-desc {
+        grid-column: 1 / -1;
+        grid-row: 2;
+        margin-top: 0;
+      }
+
       .row-control {
         display: flex;
         align-items: center;
         gap: 8px;
         flex-shrink: 0;
+      }
+
+      .setting-row:not(.block) > .row-control {
+        grid-column: 2;
+        grid-row: 1;
+        justify-self: end;
       }
 
       .sub-group {
@@ -253,6 +276,7 @@
         color: var(--text-dim);
         flex-shrink: 0;
         min-width: 84px;
+        line-height: 1.4;
       }
 
       .section-caption {
@@ -2228,6 +2252,85 @@
 
           <div class="setting-row">
             <div class="row-info">
+              <div class="row-title">AI 翻唱服务地址（Asumi-RVC）</div>
+              <div class="row-desc" id="rvcStatusHint">支持本机 <code>http://127.0.0.1:5050</code> 或局域网主机（如 <code>http://os-cw-pc:5050</code>）</div>
+            </div>
+            <div class="row-control" style="gap:6px">
+              <input id="rvcUrl" type="text" style="width:176px" placeholder="http://127.0.0.1:5050" />
+              <button id="testRvcBtn" type="button" class="btn">测试连接</button>
+              <button id="openSingStudioBtn" type="button" class="btn">打开翻唱台</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">默认 RVC 声线模型</div>
+              <div class="row-desc">Asumi-RVC 服务端 <code>assets/weights/</code> 下的 <code>.pth</code> 文件名</div>
+            </div>
+            <div class="row-control">
+              <input id="rvcModel" type="text" class="w-md" placeholder="asumi.pth" />
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">默认翻唱质量</div>
+              <div class="row-desc">快速模式适合日常整曲翻唱；精修模式会追加音高校准与原唱细节修补</div>
+            </div>
+            <div class="row-control">
+              <select id="rvcQuality" class="w-lg">
+                <option value="fast">快速翻唱（分离 + 混音直出）</option>
+                <option value="hq">精修校准（含音高校准与原唱细节修补）</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">翻唱曲库存储格式</div>
+              <div class="row-desc">推荐使用 M4A（AAC 256k 成品 / 160k 纯人声），音质几乎无损且体积缩小约 85%，macOS 与 Windows 原生直放</div>
+            </div>
+            <div class="row-control">
+              <select id="rvcAudioFormat" class="w-lg">
+                <option value="m4a">M4A 高码率（AAC 256k，推荐 · 省空间约 85%）</option>
+                <option value="flac">FLAC 无损压缩（需本机 ffmpeg · 省空间约 45%）</option>
+                <option value="wav">原始 WAV（无损未压缩 · 约 75 MB/首）</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">默认音色还原度 (Index Rate)</div>
+              <div class="row-desc">范围 0.0 – 1.0，越高越贴近あすみ音色特征（推荐 0.75）</div>
+            </div>
+            <div class="row-control">
+              <input id="rvcIndexRate" type="number" class="w-sm" step="0.05" min="0" max="1" />
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">自动适配あすみ歌唱音域</div>
+              <div class="row-desc">开启后根据原曲男女声与音高分布自动八度对齐</div>
+            </div>
+            <div class="row-control">
+              <label class="switch"><input id="rvcAutoPitch" type="checkbox" /><span class="track"></span></label>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">拖入音频自动打开翻唱台</div>
+              <div class="row-desc">把 <code>.mp3 / .m4a / .flac / .wav</code> 拖到桌宠身上时直接载入「あすみ翻唱台」</div>
+            </div>
+            <div class="row-control">
+              <label class="switch"><input id="dropAudioToSing" type="checkbox" /><span class="track"></span></label>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="row-info">
               <div class="row-title">本地音频目录</div>
               <div class="row-desc">留空使用 <code>&lt;repo&gt;/assets/audio</code></div>
             </div>
@@ -2247,15 +2350,15 @@
           </div>
 
           <div class="setting-row block">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
-              <div class="row-info">
+            <div class="section-head">
+              <div class="section-head-top">
                 <div class="row-title">已发现的本地音频素材</div>
-                <div class="row-desc">支持 mp3 / wav / m4a / flac，可通过 MCP 或托盘播放</div>
+                <div class="row-control">
+                  <button id="refreshAudio" type="button" class="btn">刷新</button>
+                  <button id="stopAudio" type="button" class="btn btn-danger">停止</button>
+                </div>
               </div>
-              <div class="row-control">
-                <button id="refreshAudio" type="button" class="btn">刷新</button>
-                <button id="stopAudio" type="button" class="btn btn-danger">停止</button>
-              </div>
+              <div class="section-head-desc">支持 mp3 / wav / m4a / flac，可通过 MCP 或托盘播放</div>
             </div>
             <div class="list" id="audioList"></div>
           </div>
@@ -2264,41 +2367,41 @@
         <!-- 6. 扩展 -->
         <section class="tab-panel" data-panel="extensions">
           <div class="setting-row block">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
-              <div class="row-info">
+            <div class="section-head">
+              <div class="section-head-top">
                 <div class="row-title">工作台插件、人设与 MCP 集成</div>
-                <div class="row-desc">自动将冬雪主题插件、重生成插件、MCP 桥、Skills 与「錦 あすみ」常驻人设同步到 DSHU / DSH / Antigravity（同步后重启工作台生效）</div>
+                <div class="row-control">
+                  <button id="syncWorkbenchBtn" type="button" class="btn btn-accent">立即同步</button>
+                </div>
               </div>
-              <div class="row-control">
-                <button id="syncWorkbenchBtn" type="button" class="btn btn-accent">立即同步</button>
-              </div>
+              <div class="section-head-desc">自动将冬雪主题插件、重生成插件、MCP 桥、Skills 与「錦 あすみ」常驻人设同步到 DSHU / DSH / Antigravity（同步后重启工作台生效）</div>
             </div>
             <div class="list" id="workbenchSyncStatus"></div>
           </div>
 
           <div class="setting-row block">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
-              <div class="row-info">
+            <div class="section-head">
+              <div class="section-head-top">
                 <div class="row-title">已安装的 Skills</div>
-                <div class="row-desc">扫描 <code>~/.dsh-uncensored/skills</code>、<code>~/.dsh/skills</code>、<code>~/.gemini/config/skills</code> 与 <code>~/.agents/skills</code></div>
+                <div class="row-control">
+                  <button id="openSkillsDir" type="button" class="btn">打开目录</button>
+                  <button id="refreshSkills" type="button" class="btn">刷新</button>
+                </div>
               </div>
-              <div class="row-control">
-                <button id="openSkillsDir" type="button" class="btn">打开目录</button>
-                <button id="refreshSkills" type="button" class="btn">刷新</button>
-              </div>
+              <div class="section-head-desc">扫描 <code>~/.dsh-uncensored/skills</code>、<code>~/.dsh/skills</code>、<code>~/.gemini/config/skills</code> 与 <code>~/.agents/skills</code></div>
             </div>
             <div class="list" id="skillsList"></div>
           </div>
 
           <div class="setting-row block">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
-              <div class="row-info">
+            <div class="section-head">
+              <div class="section-head-top">
                 <div class="row-title">macOS 快捷指令白名单</div>
-                <div class="row-desc">仅勾选后的快捷指令允许通过 <code>asumi_run</code> 调用</div>
+                <div class="row-control">
+                  <button id="refreshShortcuts" type="button" class="btn">刷新列表</button>
+                </div>
               </div>
-              <div class="row-control">
-                <button id="refreshShortcuts" type="button" class="btn">刷新列表</button>
-              </div>
+              <div class="section-head-desc">仅勾选后的快捷指令允许通过 <code>asumi_run</code> 调用</div>
             </div>
             <div class="list" id="shortcutsList"></div>
           </div>
@@ -2608,12 +2711,12 @@
           </div>
 
           <div class="setting-row block">
-            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;">
-              <div class="row-info">
+            <div class="section-head">
+              <div class="section-head-top">
                 <div class="row-title">WebDAV / 坚果云同步</div>
-                <div class="row-desc">支持坚果云、Nextcloud、Alist 等标准 WebDAV 服务；应用密码加密保存于 macOS 钥匙串，不写入明文配置文件</div>
+                <button id="webdavNutstorePresetBtn" type="button" class="btn">填入坚果云预设</button>
               </div>
-              <button id="webdavNutstorePresetBtn" type="button" class="btn">填入坚果云预设</button>
+              <div class="section-head-desc">支持坚果云、Nextcloud、Alist 等标准 WebDAV 服务；应用密码加密保存于 macOS 钥匙串，不写入明文配置文件</div>
             </div>
 
             <div class="sub-group" style="margin-top:12px;">
@@ -3084,6 +3187,13 @@
         document.getElementById('audioModelGroup').classList.toggle('hidden', !audioModelOn)
         document.getElementById('audioDir').value = state.audioDir || ''
         document.getElementById('audioVolume').value = state.audioVolume ?? 0.8
+        document.getElementById('rvcUrl').value = state.rvcUrl || ''
+        document.getElementById('rvcModel').value = state.rvcModel || 'asumi.pth'
+        document.getElementById('rvcQuality').value = state.rvcQuality || 'fast'
+        document.getElementById('rvcAudioFormat').value = state.rvcAudioFormat || 'm4a'
+        document.getElementById('rvcIndexRate').value = state.rvcIndexRate ?? 0.75
+        document.getElementById('rvcAutoPitch').checked = state.rvcAutoPitch !== false
+        document.getElementById('dropAudioToSing').checked = state.dropAudioToSing !== false
 
         renderBodies()
         renderBackgrounds()
@@ -4602,6 +4712,8 @@
         'musicHeadphones',
         'desktopLyrics',
         'enableAudioModel',
+        'rvcAutoPitch',
+        'dropAudioToSing',
         'chatAutoTitle',
         'backupIncludeWallpapers'
       ]) {
@@ -4627,7 +4739,9 @@
         'voice',
         'voiceJa',
         'voiceZh',
-        'voiceEn'
+        'voiceEn',
+        'rvcQuality',
+        'rvcAudioFormat'
       ]) {
         document.getElementById(id).addEventListener('change', (e) => {
           update({ [id]: e.target.value })
@@ -4643,6 +4757,8 @@
         'ttsRepo',
         'ttsUrl',
         'ttsPython',
+        'rvcUrl',
+        'rvcModel',
         'audioDir',
         'webdavUrl',
         'webdavUser',
@@ -4654,6 +4770,25 @@
       }
 
       // Stretch & Auto-Look interval controls
+      document.getElementById('rvcIndexRate').addEventListener('change', (e) => {
+        const v = Number.parseFloat(e.target.value)
+        if (Number.isFinite(v)) update({ rvcIndexRate: Math.max(0, Math.min(1, v)) })
+      })
+      document.getElementById('testRvcBtn').addEventListener('click', async () => {
+        const hint = document.getElementById('rvcStatusHint')
+        const url = document.getElementById('rvcUrl').value.trim()
+        hint.textContent = '正在检测 Asumi-RVC 服务…'
+        try {
+          const res = await invoke('sing_probe_backend', { url: url || null })
+          hint.textContent = res.ok ? `✓ ${res.message}（${res.url}）` : `✕ ${res.message}`
+        } catch (err) {
+          hint.textContent = `✕ 检测失败：${err}`
+        }
+      })
+      document.getElementById('openSingStudioBtn').addEventListener('click', () => {
+        invoke('sing_open_studio', { path: null })
+      })
+
       document.getElementById('stretchIntervalMins').addEventListener('change', (e) => {
         const v = Number.parseInt(e.target.value, 10)
         if (Number.isFinite(v) && v >= 5) update({ stretchIntervalMins: Math.min(720, v) })

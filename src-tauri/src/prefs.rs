@@ -400,6 +400,8 @@ pub fn apply_runtime_settings(app: &AppHandle, saved: &ShellSettings) {
     backgrounds::on_settings_changed(app);
     hotkeys::reload(app);
     chat::apply_settings(app);
+    crate::sing_win::apply_theme(app, &saved.settings_theme);
+    crate::sing_win::notify_update(app);
     // Voice settings are read at each utterance, so nothing to apply here.
     let sync_port = saved.mcp_port;
     std::thread::spawn(move || {

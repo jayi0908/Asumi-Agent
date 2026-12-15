@@ -114,6 +114,30 @@ pub fn handle_drop(app: &AppHandle, paths: Vec<PathBuf>) {
 
         eprintln!("[asumi] inbox <- {count} dropped item(s) inspected (read-only)");
 
+        // Audio drop fast-path: open「あすみ翻唱台」pre-loaded with the dropped song.
+        if settings::get().drop_audio_to_sing {
+            if let Some(audio_path) = inspections
+                .iter()
+                .find(|info| !info.is_dir && crate::sing::is_audio_path(&info.path))
+                .map(|info| info.path.clone())
+            {
+                let song_name = std::path::Path::new(&audio_path)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .map(crate::audio::normalize_nfc)
+                    .unwrap_or_else(|| first_name.clone());
+                crate::sing_win::open_with_file(&handle, Some(&audio_path));
+                pet::set_emotion(&handle, "excited");
+                pet::say_pair(
+                    &handle,
+                    &format!("收到歌曲「{song_name}」啦！已在翻唱台载入，先輩点一下开始就能听我唱哦……♪"),
+                    &format!("「{song_name}」を受け取りました！カバー台にセットしたよ、先輩……♪"),
+                );
+                pet::speech_done(&handle);
+                return;
+            }
+        }
+
         if settings::get().drop_to_chat {
             crate::chat::open_with_inspections(&handle, inspections);
         }

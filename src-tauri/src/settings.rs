@@ -682,6 +682,25 @@ pub struct ShellSettings {
     pub tts_python: String,
     /// Speech rate: the service's `length`, where >1 is slower.
     pub tts_length: f64,
+    /// Base URL of the Asumi-RVC AI singing backend (e.g. `http://127.0.0.1:5050` or `http://os-cw-pc:5050`).
+    /// When empty on upgrade from an older settings file, automatically derives the host from `tts_url`.
+    pub rvc_url: String,
+    /// Default RVC `.pth` voice model filename (e.g. `asumi.pth`).
+    pub rvc_model: String,
+    /// Default FAISS feature retrieval strength (`0.0..=1.0`).
+    pub rvc_index_rate: f32,
+    /// Automatically adapt octave/pitch to Asumi's singing comfort range.
+    pub rvc_auto_pitch: bool,
+    /// Manual semitone pitch shift (`-24..=24`) when `rvc_auto_pitch` is false.
+    pub rvc_pitch: i32,
+    /// Automatically separate lead vocals and instrumental before conversion.
+    pub rvc_separate: bool,
+    /// Conversion quality preset: `fast` (DirectML MDX-Net + RVC) or `hq` (+ QC Auto + GAME Pitchfix + Orig Patch).
+    pub rvc_quality: String,
+    /// Persistent cover library storage format: `m4a` (AAC 256k/160k, default), `flac` (lossless), or `wav` (uncompressed).
+    pub rvc_audio_format: String,
+    /// When dragging audio files onto the pet, open the Singing Studio pre-loaded with the track.
+    pub drop_audio_to_sing: bool,
     /// Which form the pet wears: `sd` (the chibi sticker) or `tachie` (the
     /// layered game sprite).
     pub pet_form: String,
@@ -855,6 +874,15 @@ impl Default for ShellSettings {
             tts_lazy_start: true,
             tts_python: "python3".to_string(),
             tts_length: 1.0,
+            rvc_url: String::new(),
+            rvc_model: "asumi.pth".to_string(),
+            rvc_index_rate: 0.75,
+            rvc_auto_pitch: true,
+            rvc_pitch: 0,
+            rvc_separate: true,
+            rvc_quality: "fast".to_string(),
+            rvc_audio_format: "m4a".to_string(),
+            drop_audio_to_sing: true,
             pet_form: "sd".to_string(),
             sprite_root: String::new(),
             sprite_pack: "z1".to_string(),
@@ -956,6 +984,28 @@ impl ShellSettings {
         // A rate outside this range is a hand-edit mistake; clamp rather than
         // let it reach the model.
         self.tts_length = self.tts_length.clamp(0.5, 2.0);
+        self.rvc_url = self.rvc_url.trim().trim_end_matches('/').to_string();
+        if self.rvc_url.is_empty() {
+            self.rvc_url = derive_rvc_url_from_tts(&self.tts_url);
+        }
+        self.rvc_model = self.rvc_model.trim().to_string();
+        if self.rvc_model.is_empty() {
+            self.rvc_model = "asumi.pth".to_string();
+        }
+        self.rvc_index_rate = if self.rvc_index_rate.is_finite() {
+            self.rvc_index_rate.clamp(0.0, 1.0)
+        } else {
+            0.75
+        };
+        self.rvc_pitch = self.rvc_pitch.clamp(-24, 24);
+        if !matches!(self.rvc_quality.as_str(), "fast" | "hq") {
+            self.rvc_quality = "fast".to_string();
+        }
+        let fmt_lower = self.rvc_audio_format.trim().to_ascii_lowercase();
+        self.rvc_audio_format = match fmt_lower.as_str() {
+            "m4a" | "flac" | "wav" => fmt_lower,
+            _ => "m4a".to_string(),
+        };
         if self.mcp_port == 0 {
             self.mcp_port = crate::mcp::DEFAULT_PORT;
         }
@@ -1396,6 +1446,22 @@ fn is_hex_color(value: &str) -> bool {
     bytes.len() == 7 && bytes[0] == b'#' && bytes[1..].iter().all(u8::is_ascii_hexdigit)
 }
 
+fn derive_rvc_url_from_tts(tts_url: &str) -> String {
+    let trimmed = tts_url.trim();
+    if let Ok(parsed) = url::Url::parse(trimmed) {
+        let scheme = match parsed.scheme() {
+            "https" => "https",
+            _ => "http",
+        };
+        if let Some(host) = parsed.host_str() {
+            if !host.is_empty() {
+                return format!("{scheme}://{host}:5050");
+            }
+        }
+    }
+    "http://127.0.0.1:5050".to_string()
+}
+
 static SETTINGS: Mutex<Option<ShellSettings>> = Mutex::new(None);
 
 fn path(app: &AppHandle) -> Option<PathBuf> {
@@ -1657,5 +1723,29 @@ mod tests {
         assert!(custom.enabled);
         assert_eq!(custom.base_url, "https://relay.example.com/v1");
         assert_eq!(custom.api_key, "sk-custom-123");
+    }
+
+    #[test]
+    fn derives_rvc_url_from_tts_url_and_clamps_rvc_fields() {
+        let mut s = ShellSettings::default();
+        s.tts_url = "http://os-cw-pc:8077".to_string();
+        s.rvc_url = String::new();
+        s.rvc_model = String::new();
+        s.rvc_index_rate = 3.5;
+        s.rvc_pitch = -40;
+        s.rvc_quality = "unknown".to_string();
+        s.rvc_audio_format = "ogg".to_string();
+        let norm = s.normalized();
+        assert_eq!(norm.rvc_url, "http://os-cw-pc:5050");
+        assert_eq!(norm.rvc_model, "asumi.pth");
+        assert!((norm.rvc_index_rate - 1.0).abs() < f32::EPSILON);
+        assert_eq!(norm.rvc_pitch, -24);
+        assert_eq!(norm.rvc_quality, "fast");
+        assert_eq!(norm.rvc_audio_format, "m4a");
+
+        let mut local = ShellSettings::default();
+        local.tts_url = "http://127.0.0.1:8077".to_string();
+        local.rvc_url = String::new();
+        assert_eq!(local.normalized().rvc_url, "http://127.0.0.1:5050");
     }
 }

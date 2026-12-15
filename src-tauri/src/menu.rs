@@ -22,7 +22,7 @@ use tauri::menu::{
 use tauri::{AppHandle, LogicalPosition, Manager, Wry};
 
 use crate::settings::{self, APPEARANCES, PET_FORMS, PRESENCES};
-use crate::{audio, companion, crawler, feeds_win, pet, prefs, tray};
+use crate::{audio, companion, crawler, feeds_win, pet, prefs, sing, sing_win, tray};
 
 /// Open or focus the default primary external agent workbench app.
 pub const ITEM_OPEN_DSH: &str = "asumi.open-dsh";
@@ -32,6 +32,10 @@ pub const ITEM_MANAGE_HARNESSES: &str = "asumi.harness.manage";
 pub const PREFIX_OPEN_HARNESS: &str = "asumi.open-harness.";
 /// Open the standalone「通知动态」crawled notification reader window.
 pub const ITEM_OPEN_FEEDS: &str = "asumi.open-feeds";
+/// Open the standalone「あすみ翻唱台」AI singing studio window.
+pub const ITEM_OPEN_SING: &str = "asumi.open-sing";
+/// Stop active AI cover singing playback.
+pub const ITEM_SING_STOP: &str = "asumi.sing.stop";
 /// Trigger an immediate crawl across all enabled crawler targets.
 pub const ITEM_CRAWL_ALL: &str = "asumi.crawl-all";
 /// Toggle the standalone Quick Chat popup (`Cmd+E`).
@@ -140,6 +144,10 @@ pub fn dispatch(app: &AppHandle, id: &str) {
         open_harness_by_name(app, target_name);
     } else if id == ITEM_OPEN_FEEDS {
         feeds_win::open(app, None);
+    } else if id == ITEM_OPEN_SING {
+        sing_win::open(app);
+    } else if id == ITEM_SING_STOP {
+        sing::stop(app);
     } else if id == ITEM_CRAWL_ALL {
         let handle = app.clone();
         std::thread::spawn(move || {
@@ -795,6 +803,17 @@ pub fn force_speak_item(app: &AppHandle) -> tauri::Result<CheckMenuItem<Wry>> {
         .build(app)
 }
 
+/// Build the AI singing submenu items (`AI 翻唱台…` + optional `停止演唱`).
+pub fn sing_items(
+    app: &AppHandle,
+) -> tauri::Result<(tauri::menu::MenuItem<Wry>, tauri::menu::MenuItem<Wry>)> {
+    let open = MenuItemBuilder::with_id(ITEM_OPEN_SING, "AI 翻唱台…").build(app)?;
+    let stop = MenuItemBuilder::with_id(ITEM_SING_STOP, "停止演唱")
+        .enabled(sing::is_singing())
+        .build(app)?;
+    Ok((open, stop))
+}
+
 /// Build the audio playback submenu from discovered local tracks.
 pub fn audio_submenu(app: &AppHandle) -> tauri::Result<Submenu<Wry>> {
     let tracks = audio::list_tracks();
@@ -1036,6 +1055,7 @@ fn popup(window: tauri::Window, x: f64, y: f64) -> tauri::Result<()> {
     let refresh_sprite = refresh_sprite_item(app)?;
     let controls = pet_controls_submenu(app)?;
     let audio_menu = audio_submenu(app)?;
+    let (open_sing, stop_sing) = sing_items(app)?;
     let focus_menu = focus_submenu(app)?;
     let settings_item = MenuItemBuilder::with_id(ITEM_SETTINGS, "设置…").build(app)?;
     let quit = MenuItemBuilder::with_id(ITEM_QUIT, "退出 Asumi").build(app)?;
@@ -1059,6 +1079,8 @@ fn popup(window: tauri::Window, x: f64, y: f64) -> tauri::Result<()> {
         .item(&form)
         .item(&controls)
         .item(&audio_menu)
+        .item(&open_sing)
+        .item(&stop_sing)
         .item(&focus_menu)
         .item(&separator()?)
         .item(&settings_item)

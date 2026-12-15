@@ -32,6 +32,8 @@ pub mod pet;
 pub mod prefs;
 pub mod providers;
 pub mod settings;
+pub mod sing;
+pub mod sing_win;
 pub mod skills;
 pub mod sprite;
 pub mod tray;
@@ -116,6 +118,18 @@ pub fn run() {
             pet::pet_set_scale,
             pet::pet_set_resizing,
             menu::pet_context_menu,
+            sing_win::sing_open_studio,
+            sing::sing_bootstrap,
+            sing::sing_probe_backend,
+            sing::sing_pick_audio,
+            sing::sing_start_convert,
+            sing::sing_cancel_job,
+            sing::sing_play,
+            sing::sing_stop,
+            sing::sing_delete_cover,
+            sing::sing_export_cover,
+            sing::sing_compress_library,
+            sing::sing_open_covers_dir,
             feeds_win::crawler_open_feeds,
             crawler::crawler_catalog,
             crawler::crawler_targets,
@@ -161,6 +175,7 @@ pub fn run() {
             // Settings first: the pet, tray, hotkeys, and MCP server all read them.
             settings::load(&handle);
             tts::init_cache(&handle);
+            sing::init(&handle);
             crawler::init(&handle);
             notify::init(&handle);
 
@@ -244,6 +259,7 @@ pub fn run() {
             RunEvent::Exit => {
                 menu::APP_EXITING.store(true, std::sync::atomic::Ordering::SeqCst);
                 audio::shutdown();
+                sing::shutdown();
                 tts::shutdown();
             }
             _ => {}

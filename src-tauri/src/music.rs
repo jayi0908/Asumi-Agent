@@ -428,6 +428,14 @@ pub fn build_compact_audio_clip(path: &Path, pos_sec: f64, dur_sec: f64) -> Opti
 
 /// Fast, zero-latency summary of currently playing (or paused) music for Quick Chat's system prompt.
 pub fn brief_now_playing_hint() -> String {
+    if let Some(singing) = crate::sing::current_playback_state() {
+        return format!(
+            "当前音乐状态：あすみ正在桌面为先輩 AI 翻唱《{}》（进度 {} / {}）",
+            singing.title,
+            fmt_mmss(singing.elapsed_secs),
+            fmt_mmss(singing.duration_secs)
+        );
+    }
     if let Ok(guard) = LIVE_SNAPSHOT.lock() {
         if let Some(ref snap) = *guard {
             let mut s = format!(
@@ -1072,7 +1080,7 @@ pub fn remember_note(app: &AppHandle, target: &str, note: &str) -> Result<String
 }
 
 #[derive(Debug, Clone)]
-struct LrcLine {
+pub(crate) struct LrcLine {
     sec: f64,
     text: String,
 }
@@ -1123,6 +1131,23 @@ fn active_lrc_line(lines: &[LrcLine], pos_sec: f64) -> Option<String> {
         }
     }
     chosen.map(str::to_string)
+}
+
+pub(crate) fn resolve_ffmpeg_bin() -> Option<PathBuf> {
+    resolve_ffmpeg()
+}
+
+pub(crate) fn lookup_synced_lyrics_for_sing(
+    app: &AppHandle,
+    title: &str,
+    source_path: &str,
+    dur: f64,
+) -> Vec<LrcLine> {
+    fetch_synced_lrc(app, title, "", "", dur, "", source_path, false).lines
+}
+
+pub(crate) fn active_lyric_at(lines: &[LrcLine], pos_sec: f64) -> Option<String> {
+    active_lrc_line(lines, pos_sec)
 }
 
 #[derive(Clone, Debug, Default)]
@@ -2000,6 +2025,11 @@ pub fn spawn_watcher(app: AppHandle) {
             first_run = false;
 
             let shell = settings::get();
+            // When Asumi is actively singing an AI cover, `sing.rs` owns the pet
+            // headphones, mouth lip-sync, and desktop lyrics capsule.
+            if crate::sing::is_singing() {
+                continue;
+            }
             let display_asleep = crate::companion::is_display_asleep();
             let lyrics_toggled_on = shell.desktop_lyrics && !last_desktop_lyrics;
             let lyrics_toggled_off = !shell.desktop_lyrics && last_desktop_lyrics;

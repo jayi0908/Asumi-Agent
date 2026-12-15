@@ -716,6 +716,38 @@ pub fn set_music_playing(app: &AppHandle, playing: bool) {
     );
 }
 
+/// Toggle AI singing mode on the pet (cat-ear headphones, gentle sway, and
+/// transition-only vocal-RMS lip-sync).
+pub fn set_singing(app: &AppHandle, singing: bool, title: &str) {
+    if singing {
+        GHOST_PILL_ACTIVE.store(true, Ordering::SeqCst);
+        ensure_ghost_shown(app);
+    } else {
+        GHOST_PILL_ACTIVE.store(false, Ordering::SeqCst);
+        wake_hit_test_loop();
+    }
+    eval(
+        app,
+        &format!(
+            "window.__asumiSetSinging && window.__asumiSetSinging({}, {})",
+            singing,
+            literal(title)
+        ),
+    );
+}
+
+/// Update vocal-RMS singing mouth level (`0` closed/idle, `1` open singing,
+/// `2` sustained high note) — only called on state transitions.
+pub fn set_sing_mouth(app: &AppHandle, level: u8) {
+    eval(
+        app,
+        &format!(
+            "window.__asumiSetSingMouth && window.__asumiSetSingMouth({})",
+            level.min(2)
+        ),
+    );
+}
+
 /// Update the synced desktop lyrics capsule above the pet.
 pub fn set_lyrics(app: &AppHandle, payload: &serde_json::Value) {
     let playing = payload

@@ -1,0 +1,1004 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="initial-scale=1, width=device-width" />
+    <title>あすみ翻唱台 — Asumi</title>
+    <style>
+      :root,
+      html[data-theme="dark"] {
+        color-scheme: dark;
+        --bg: #141926;
+        --surface: #181f30;
+        --surface-elev: #1e273c;
+        --ctrl-bg: #192031;
+        --ctrl-hover: #212a3e;
+        --hover: rgba(148, 163, 184, 0.09);
+        --active: #25314a;
+        --border: rgba(148, 163, 184, 0.16);
+        --border-strong: rgba(148, 163, 184, 0.24);
+        --divider: rgba(148, 163, 184, 0.1);
+        --text: #e6ebf5;
+        --text-dim: #b4c0d4;
+        --muted: #7f8ea6;
+        --accent: #4c8bf5;
+        --accent-soft: rgba(76, 139, 245, 0.16);
+        --accent-ring: rgba(76, 139, 245, 0.34);
+        --ok: #34d399;
+        --ok-soft: rgba(52, 211, 153, 0.14);
+        --warn: #fbbf24;
+        --danger: #f87171;
+        --danger-border: rgba(248, 113, 113, 0.35);
+      }
+
+      html[data-theme="light"] {
+        color-scheme: light;
+        --bg: #ffffff;
+        --surface: #f7f9fc;
+        --surface-elev: #eef2f8;
+        --ctrl-bg: #f6f8fb;
+        --ctrl-hover: #edf2f9;
+        --hover: rgba(15, 23, 42, 0.05);
+        --active: #e6eefb;
+        --border: rgba(15, 23, 42, 0.12);
+        --border-strong: rgba(15, 23, 42, 0.18);
+        --divider: rgba(15, 23, 42, 0.08);
+        --text: #0f172a;
+        --text-dim: #334155;
+        --muted: #64748b;
+        --accent: #2563eb;
+        --accent-soft: rgba(37, 99, 235, 0.11);
+        --accent-ring: rgba(37, 99, 235, 0.25);
+        --ok: #059669;
+        --ok-soft: rgba(5, 150, 105, 0.12);
+        --warn: #d97706;
+        --danger: #dc2626;
+        --danger-border: rgba(220, 38, 38, 0.3);
+      }
+
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; overflow: hidden; }
+      body {
+        background: var(--bg);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", system-ui, sans-serif;
+        font-size: 13px;
+        line-height: 1.5;
+        display: flex;
+        flex-direction: column;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .app-shell {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+      }
+
+      /* Left pane: Conversion studio */
+      aside.studio-pane {
+        width: 370px;
+        flex-shrink: 0;
+        background: var(--surface);
+        border-right: 1px solid var(--divider);
+        display: flex;
+        flex-direction: column;
+      }
+      .pane-head {
+        height: 48px;
+        padding: 0 16px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        border-bottom: 1px solid var(--divider);
+        flex-shrink: 0;
+      }
+      .pane-head h1, .pane-head h2 {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 600;
+      }
+      .studio-scroll {
+        flex: 1;
+        overflow-y: auto;
+        padding: 14px 16px 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      /* Backend status pill */
+      .status-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 8px 10px;
+        border-radius: 8px;
+        background: var(--surface-elev);
+        border: 1px solid var(--border);
+        font-size: 12px;
+      }
+      .status-left {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        min-width: 0;
+      }
+      .status-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        flex-shrink: 0;
+        background: var(--muted);
+      }
+      .status-dot.ok { background: var(--ok); }
+      .status-dot.err { background: var(--danger); }
+      .status-text {
+        color: var(--text-dim);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      /* Drop zone */
+      .drop-zone {
+        border: 1.5px dashed var(--border);
+        border-radius: 10px;
+        padding: 14px 12px;
+        background: var(--bg);
+        text-align: center;
+        cursor: pointer;
+        transition: border-color 140ms ease, background 140ms ease;
+      }
+      .drop-zone:hover, .drop-zone.dragover {
+        border-color: var(--accent);
+        background: var(--accent-soft);
+      }
+      .drop-title {
+        font-weight: 600;
+        color: var(--text);
+        margin-bottom: 3px;
+      }
+      .drop-sub {
+        font-size: 11.5px;
+        color: var(--muted);
+        word-break: break-all;
+      }
+
+      /* Form controls */
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+      .field-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      label.field-label {
+        font-size: 12px;
+        color: var(--text-dim);
+        font-weight: 500;
+      }
+      .hint {
+        font-size: 11px;
+        color: var(--muted);
+      }
+      input[type="text"], select {
+        width: 100%;
+        height: 32px;
+        padding: 0 10px;
+        border-radius: 7px;
+        border: 1px solid var(--border-strong);
+        background: var(--ctrl-bg);
+        color: var(--text);
+        font: inherit;
+        outline: none;
+        transition: border-color 120ms ease, box-shadow 120ms ease, background 120ms ease;
+      }
+      input[type="text"]:hover, select:hover {
+        background: var(--ctrl-hover);
+      }
+      input[type="text"]:focus, select:focus {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 2px var(--accent-ring);
+      }
+      select {
+        appearance: none;
+        -webkit-appearance: none;
+        padding-right: 28px;
+        cursor: pointer;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238594ad' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+        background-repeat: no-repeat;
+        background-position: right 9px center;
+      }
+      select option {
+        background: var(--ctrl-bg);
+        color: var(--text);
+      }
+      input[type="range"] {
+        width: 100%;
+        accent-color: var(--accent);
+      }
+
+      /* Segmented preset toggle */
+      .seg {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 6px;
+      }
+      .seg button {
+        border: 1px solid var(--border);
+        background: var(--bg);
+        color: var(--text-dim);
+        border-radius: 8px;
+        padding: 7px 8px;
+        font: inherit;
+        cursor: pointer;
+        text-align: left;
+        transition: border-color 120ms ease, background 120ms ease;
+      }
+      .seg button.active {
+        border-color: var(--accent);
+        background: var(--accent-soft);
+        color: var(--text);
+      }
+      .seg button strong {
+        display: block;
+        font-size: 12.5px;
+      }
+      .seg button span {
+        display: block;
+        font-size: 11px;
+        color: var(--muted);
+      }
+
+      .toggle-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 4px 0;
+      }
+      .toggle-row input[type="checkbox"] {
+        width: 16px;
+        height: 16px;
+        accent-color: var(--accent);
+        cursor: pointer;
+      }
+
+      /* Buttons */
+      .btn {
+        height: 32px;
+        padding: 0 12px;
+        border-radius: 7px;
+        border: 1px solid var(--border);
+        background: var(--surface-elev);
+        color: var(--text);
+        font: inherit;
+        font-size: 12.5px;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        transition: background 120ms ease, border-color 120ms ease;
+      }
+      .btn:hover:not(:disabled) { background: var(--active); }
+      .btn:disabled { opacity: 0.48; cursor: not-allowed; }
+      .btn-primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #ffffff;
+        font-weight: 600;
+        height: 36px;
+      }
+      .btn-primary:hover:not(:disabled) {
+        background: var(--accent);
+        filter: brightness(1.08);
+      }
+      .btn-sm {
+        height: 26px;
+        padding: 0 9px;
+        font-size: 11.5px;
+      }
+      .btn-danger {
+        color: var(--danger);
+        border-color: var(--danger-border);
+      }
+
+      /* Progress card */
+      .job-card {
+        padding: 10px 12px;
+        border-radius: 9px;
+        background: var(--surface-elev);
+        border: 1px solid var(--border);
+        display: none;
+        flex-direction: column;
+        gap: 7px;
+      }
+      .job-card.visible { display: flex; }
+      .job-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 12px;
+      }
+      .progress-track {
+        height: 6px;
+        border-radius: 999px;
+        background: var(--bg);
+        overflow: hidden;
+      }
+      .progress-fill {
+        height: 100%;
+        width: 0%;
+        background: var(--accent);
+        transition: width 260ms ease;
+      }
+      .job-error {
+        font-size: 11.5px;
+        color: var(--danger);
+        word-break: break-word;
+      }
+
+      /* Right pane: Now Playing + Cover Library */
+      main.library-pane {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        background: var(--bg);
+      }
+      .now-playing {
+        margin: 12px 16px 0;
+        padding: 10px 14px;
+        border-radius: 10px;
+        background: var(--accent-soft);
+        border: 1px solid var(--accent);
+        display: none;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .now-playing.visible { display: flex; }
+      .np-meta {
+        min-width: 0;
+      }
+      .np-title {
+        font-weight: 600;
+        font-size: 13px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .np-sub {
+        font-size: 11.5px;
+        color: var(--text-dim);
+      }
+
+      .library-scroll {
+        flex: 1;
+        overflow-y: auto;
+        padding: 12px 16px 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .empty-state {
+        margin: auto;
+        text-align: center;
+        color: var(--muted);
+        max-width: 300px;
+        line-height: 1.7;
+      }
+      .cover-card {
+        padding: 11px 13px;
+        border-radius: 10px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .cover-card.playing {
+        border-color: var(--accent);
+        background: var(--surface-elev);
+      }
+      .cover-top {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .cover-title {
+        font-weight: 600;
+        font-size: 13.5px;
+        word-break: break-word;
+      }
+      .cover-badges {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+        margin-top: 3px;
+      }
+      .badge {
+        font-size: 10.5px;
+        padding: 1px 6px;
+        border-radius: 5px;
+        background: var(--surface-elev);
+        color: var(--muted);
+        border: 1px solid var(--divider);
+      }
+      .badge.hq {
+        color: var(--ok);
+        background: var(--ok-soft);
+        border-color: transparent;
+      }
+      .cover-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .toast {
+        position: fixed;
+        right: 16px;
+        bottom: 14px;
+        padding: 8px 12px;
+        border-radius: 8px;
+        background: var(--surface-elev);
+        border: 1px solid var(--border);
+        color: var(--text);
+        font-size: 12px;
+        opacity: 0;
+        pointer-events: none;
+        transform: translateY(6px);
+        transition: opacity 180ms ease, transform 180ms ease;
+      }
+      .toast.show {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="studio-pane">
+        <div class="pane-head">
+          <h1>あすみ翻唱台</h1>
+          <button class="btn btn-sm" id="btnProbe">检测后端</button>
+        </div>
+        <div class="studio-scroll">
+          <div class="status-bar">
+            <div class="status-left">
+              <span class="status-dot" id="statusDot"></span>
+              <span class="status-text" id="statusText">正在连接 Asumi-RVC…</span>
+            </div>
+          </div>
+
+          <div class="drop-zone" id="dropZone">
+            <div class="drop-title" id="dropTitle">点击选择歌曲，或将音频拖放到此处</div>
+            <div class="drop-sub" id="dropPath">支持 .mp3 / .m4a / .flac / .wav / .ogg / .aac</div>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="titleInput">曲目名称</label>
+            <input type="text" id="titleInput" placeholder="自动取自文件名，可自定义" />
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="modelSelect">声线模型</label>
+            <select id="modelSelect">
+              <option value="asumi.pth">asumi.pth</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label class="field-label">翻唱模式</label>
+            <div class="seg">
+              <button type="button" id="presetFast" class="active">
+                <strong>快速翻唱</strong>
+                <span>分离 + 混音直出</span>
+              </button>
+              <button type="button" id="presetHq">
+                <strong>精修校准</strong>
+                <span>音高校准 + 原唱细节修补</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="toggle-row">
+            <div>
+              <div class="field-label">自动适配整八度 (Auto Pitch)</div>
+              <div class="hint">男声自动 +12 / 女声保持 0，下方滑块叠加微调</div>
+            </div>
+            <input type="checkbox" id="autoPitchCheck" checked />
+          </div>
+
+          <div class="field" id="pitchField">
+            <div class="field-row">
+              <label class="field-label" id="pitchLabel" for="pitchRange">人工微调偏移（半音，叠加在自动八度上）</label>
+              <span class="hint" id="pitchVal">0.0</span>
+            </div>
+            <input type="range" id="pitchRange" min="-12" max="12" step="0.5" value="0" />
+            <div class="hint">觉得偏尖可拉负值（如 -1.5 / -2.0），配合伴奏同步变调保持同调</div>
+          </div>
+
+          <div class="toggle-row">
+            <div>
+              <div class="field-label">伴奏同步变调（防跑调）</div>
+              <div class="hint">非整八度微调时用 rubberband 同步升降伴奏</div>
+            </div>
+            <input type="checkbox" id="syncBgmCheck" checked />
+          </div>
+
+          <div class="field">
+            <div class="field-row">
+              <label class="field-label" for="maxF0Range">高音舒适上限 (Hz)</label>
+              <span class="hint" id="maxF0Val">460 Hz</span>
+            </div>
+            <input type="range" id="maxF0Range" min="320" max="560" step="10" value="460" />
+            <div class="hint">副歌 p90 超限时自动温和下压，压低可减轻尖锐感</div>
+          </div>
+
+          <div class="field">
+            <div class="field-row">
+              <label class="field-label" for="protectRange">高音柔和保护 (Protect)</label>
+              <span class="hint" id="protectVal">0.33</span>
+            </div>
+            <input type="range" id="protectRange" min="0" max="0.5" step="0.02" value="0.33" />
+          </div>
+
+          <div class="field">
+            <div class="field-row">
+              <label class="field-label" for="indexRange">音色还原度 (Index Rate)</label>
+              <span class="hint" id="indexVal">0.75</span>
+            </div>
+            <input type="range" id="indexRange" min="0" max="1" step="0.05" value="0.75" />
+          </div>
+
+          <div class="toggle-row">
+            <div>
+              <div class="field-label">自动分离伴奏</div>
+              <div class="hint">原曲为完整歌曲时开启；干声清唱可关闭</div>
+            </div>
+            <input type="checkbox" id="separateCheck" checked />
+          </div>
+
+          <div class="toggle-row">
+            <div>
+              <div class="field-label">完成后立即让あすみ演唱</div>
+              <div class="hint">自动戴上耳机、对口型并同步桌面歌词</div>
+            </div>
+            <input type="checkbox" id="autoPlayCheck" checked />
+          </div>
+
+          <button class="btn btn-primary" id="btnStart">开始翻唱</button>
+
+          <div class="job-card" id="jobCard">
+            <div class="job-head">
+              <strong id="jobStage">准备中…</strong>
+              <button class="btn btn-sm btn-danger" id="btnCancel">取消</button>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" id="jobFill"></div>
+            </div>
+            <div class="hint" id="jobPitchInfo" style="display:none;"></div>
+            <div class="job-error" id="jobError" style="display:none;"></div>
+          </div>
+        </div>
+      </aside>
+
+      <main class="library-pane">
+        <div class="pane-head">
+          <h2 id="libHeading">翻唱曲库</h2>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button class="btn btn-sm" id="btnCompressLib" style="display:none;">压缩旧 WAV</button>
+            <button class="btn btn-sm" id="btnOpenDir">打开曲库目录</button>
+          </div>
+        </div>
+
+        <div class="now-playing" id="nowPlaying">
+          <div class="np-meta">
+            <div class="np-title" id="npTitle">正在演唱…</div>
+            <div class="np-sub" id="npSub">0:00 / 0:00</div>
+          </div>
+          <button class="btn btn-sm btn-danger" id="btnStop">停止演唱</button>
+        </div>
+
+        <div class="library-scroll" id="libraryList">
+          <div class="empty-state">
+            还没有翻唱记录呢。<br />
+            在左侧选择一首歌曲，或直接把音频拖到桌宠あすみ身上，就能开始制作专属翻唱。
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <div class="toast" id="toast"></div>
+
+    <script>
+      const invoke = (cmd, args) => window.asumi.invoke(cmd, args);
+
+      const state = {
+        sourcePath: "",
+        quality: "fast",
+        rvcUrl: "",
+        library: [],
+        job: null,
+        playback: null,
+      };
+
+      const $ = (id) => document.getElementById(id);
+
+      let toastTimer = null;
+      function showToast(msg) {
+        const el = $("toast");
+        el.textContent = msg;
+        el.classList.add("show");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+      }
+
+      function fmtTime(sec) {
+        if (!Number.isFinite(sec) || sec < 0) return "0:00";
+        const total = Math.floor(sec);
+        const m = Math.floor(total / 60);
+        const s = total % 60;
+        return `${m}:${String(s).padStart(2, "0")}`;
+      }
+
+      function setSelectedFile(path) {
+        if (!path) return;
+        state.sourcePath = path;
+        const base = path.split(/[\\/]/).pop() || path;
+        const stem = base.replace(/\.[^.]+$/, "");
+        $("dropTitle").textContent = base;
+        $("dropPath").textContent = path;
+        if (!$("titleInput").value.trim() || $("titleInput").dataset.auto === "1") {
+          $("titleInput").value = stem;
+          $("titleInput").dataset.auto = "1";
+        }
+      }
+
+      function setQuality(q) {
+        state.quality = q === "hq" ? "hq" : "fast";
+        $("presetFast").classList.toggle("active", state.quality === "fast");
+        $("presetHq").classList.toggle("active", state.quality === "hq");
+      }
+
+      function updatePitchVisibility() {
+        const auto = $("autoPitchCheck").checked;
+        $("pitchLabel").textContent = auto
+          ? "人工微调偏移（半音，叠加在自动八度上）"
+          : "手动固定变调（半音）";
+      }
+
+      async function probeBackend() {
+        $("statusDot").className = "status-dot";
+        $("statusText").textContent = `正在检测 ${state.rvcUrl || "Asumi-RVC"}…`;
+        try {
+          const res = await invoke("sing_probe_backend", { url: state.rvcUrl || null });
+          $("statusDot").className = "status-dot " + (res.ok ? "ok" : "err");
+          $("statusText").textContent = res.ok ? `${res.message} · ${res.url}` : res.message;
+          if (res.ok && Array.isArray(res.models) && res.models.length > 0) {
+            const sel = $("modelSelect");
+            const prev = sel.value;
+            sel.innerHTML = "";
+            for (const m of res.models) {
+              const opt = document.createElement("option");
+              opt.value = m;
+              opt.textContent = m;
+              sel.appendChild(opt);
+            }
+            if (res.models.includes(prev)) {
+              sel.value = prev;
+            } else if (res.defaultModel && res.models.includes(res.defaultModel)) {
+              sel.value = res.defaultModel;
+            }
+          }
+        } catch (err) {
+          $("statusDot").className = "status-dot err";
+          $("statusText").textContent = `检测失败：${err}`;
+        }
+      }
+
+      function renderJob(job) {
+        state.job = job;
+        const card = $("jobCard");
+        const hasError = !!(job && job.error);
+        const show = !!(job && (job.running || hasError));
+        card.classList.toggle("visible", show);
+        $("btnStart").disabled = !!(job && job.running);
+        $("btnCancel").style.display = job && job.running ? "inline-flex" : "none";
+        if (!show) return;
+        $("jobStage").textContent = job.running
+          ? `${job.title} · ${job.stage} (${job.progress}%)`
+          : `${job.title} · ${job.stage}`;
+        $("jobFill").style.width = `${Math.max(0, Math.min(100, job.progress || 0))}%`;
+        if (job.pitchInfo) {
+          $("jobPitchInfo").style.display = "block";
+          $("jobPitchInfo").textContent = job.pitchInfo;
+        } else {
+          $("jobPitchInfo").style.display = "none";
+        }
+        if (hasError) {
+          $("jobError").style.display = "block";
+          $("jobError").textContent = job.error;
+        } else {
+          $("jobError").style.display = "none";
+        }
+      }
+
+      function renderPlayback(pb) {
+        state.playback = pb;
+        const bar = $("nowPlaying");
+        if (!pb || !pb.playing) {
+          bar.classList.remove("visible");
+          return;
+        }
+        bar.classList.add("visible");
+        $("npTitle").textContent = `♪ ${pb.title}${pb.vocalOnly ? "（纯人声）" : ""}`;
+        $("npSub").textContent = `${fmtTime(pb.elapsedSecs)} / ${fmtTime(pb.durationSecs)} · 桌宠演唱中`;
+      }
+
+      function renderLibrary(list) {
+        state.library = list || [];
+        $("libHeading").textContent = `翻唱曲库 (${state.library.length})`;
+        const hasWav = state.library.some(
+          (item) =>
+            String(item.finalWav || "").toLowerCase().endsWith(".wav") ||
+            String(item.vocalWav || "").toLowerCase().endsWith(".wav")
+        );
+        $("btnCompressLib").style.display = hasWav ? "inline-flex" : "none";
+        const root = $("libraryList");
+        if (state.library.length === 0) {
+          root.innerHTML = `<div class="empty-state">还没有翻唱记录呢。<br />在左侧选择一首歌曲，或直接把音频拖到桌宠あすみ身上，就能开始制作专属翻唱。</div>`;
+          return;
+        }
+        const playingId = state.playback && state.playback.playing ? state.playback.coverId : null;
+        root.innerHTML = "";
+        for (const item of state.library) {
+          const card = document.createElement("div");
+          card.className = "cover-card" + (item.id === playingId ? " playing" : "");
+
+          const top = document.createElement("div");
+          top.className = "cover-top";
+
+          const left = document.createElement("div");
+          const title = document.createElement("div");
+          title.className = "cover-title";
+          title.textContent = item.title;
+          left.appendChild(title);
+
+          const badges = document.createElement("div");
+          badges.className = "cover-badges";
+          const qBadge = document.createElement("span");
+          qBadge.className = "badge" + (item.quality === "hq" ? " hq" : "");
+          qBadge.textContent = item.quality === "hq" ? "精修校准" : "快速翻唱";
+          badges.appendChild(qBadge);
+
+          const mBadge = document.createElement("span");
+          mBadge.className = "badge";
+          mBadge.textContent = item.model;
+          badges.appendChild(mBadge);
+
+          if (item.durationSecs > 0) {
+            const dBadge = document.createElement("span");
+            dBadge.className = "badge";
+            dBadge.textContent = fmtTime(item.durationSecs);
+            badges.appendChild(dBadge);
+          }
+
+          const extMatch = String(item.finalWav || "").match(/\.([^.]+)$/);
+          if (extMatch) {
+            const fBadge = document.createElement("span");
+            fBadge.className = "badge";
+            fBadge.textContent = extMatch[1].toUpperCase();
+            badges.appendChild(fBadge);
+          }
+          left.appendChild(badges);
+          top.appendChild(left);
+          card.appendChild(top);
+
+          const actions = document.createElement("div");
+          actions.className = "cover-actions";
+
+          const btnPlay = document.createElement("button");
+          btnPlay.className = "btn btn-sm";
+          btnPlay.textContent = item.id === playingId ? "重新演唱" : "让あすみ演唱";
+          btnPlay.onclick = async () => {
+            try {
+              await invoke("sing_play", { id: item.id, vocalOnly: false });
+              await refreshState();
+            } catch (e) {
+              showToast(`播放失败：${e}`);
+            }
+          };
+          actions.appendChild(btnPlay);
+
+          if (item.vocalWav) {
+            const btnVocal = document.createElement("button");
+            btnVocal.className = "btn btn-sm";
+            btnVocal.textContent = "纯人声";
+            btnVocal.onclick = async () => {
+              try {
+                await invoke("sing_play", { id: item.id, vocalOnly: true });
+                await refreshState();
+              } catch (e) {
+                showToast(`播放失败：${e}`);
+              }
+            };
+            actions.appendChild(btnVocal);
+          }
+
+          const btnExport = document.createElement("button");
+          btnExport.className = "btn btn-sm";
+          btnExport.textContent = "导出音频";
+          btnExport.onclick = async () => {
+            try {
+              const saved = await invoke("sing_export_cover", { id: item.id, vocalOnly: false });
+              if (saved) showToast(`已导出到 ${saved}`);
+            } catch (e) {
+              showToast(`导出失败：${e}`);
+            }
+          };
+          actions.appendChild(btnExport);
+
+          const btnDel = document.createElement("button");
+          btnDel.className = "btn btn-sm btn-danger";
+          btnDel.textContent = "删除";
+          btnDel.onclick = async () => {
+            try {
+              await invoke("sing_delete_cover", { id: item.id });
+              await refreshState();
+            } catch (e) {
+              showToast(`删除失败：${e}`);
+            }
+          };
+          actions.appendChild(btnDel);
+
+          card.appendChild(actions);
+          root.appendChild(card);
+        }
+      }
+
+      async function refreshState() {
+        try {
+          const data = await invoke("sing_bootstrap");
+          if (data.theme) document.documentElement.dataset.theme = data.theme;
+          state.rvcUrl = data.rvcUrl || "";
+          renderJob(data.job);
+          renderPlayback(data.playback);
+          renderLibrary(data.library);
+        } catch (err) {
+          console.error(err);
+        }
+      }
+
+      async function bootstrap() {
+        const data = await invoke("sing_bootstrap");
+        if (data.theme) document.documentElement.dataset.theme = data.theme;
+        state.rvcUrl = data.rvcUrl || "";
+        if (data.rvcModel) {
+          $("modelSelect").innerHTML = `<option value="${data.rvcModel}">${data.rvcModel}</option>`;
+          $("modelSelect").value = data.rvcModel;
+        }
+        setQuality(data.rvcQuality || "fast");
+        $("autoPitchCheck").checked = data.rvcAutoPitch !== false;
+        $("pitchRange").value = String(data.rvcPitch ?? 0);
+        $("pitchVal").textContent = String(data.rvcPitch ?? 0);
+        $("indexRange").value = String(data.rvcIndexRate ?? 0.75);
+        $("indexVal").textContent = Number(data.rvcIndexRate ?? 0.75).toFixed(2);
+        $("separateCheck").checked = data.rvcSeparate !== false;
+        updatePitchVisibility();
+
+        renderJob(data.job);
+        renderPlayback(data.playback);
+        renderLibrary(data.library);
+
+        if (window.__ASUMI_INITIAL_AUDIO) {
+          setSelectedFile(window.__ASUMI_INITIAL_AUDIO);
+        }
+        probeBackend();
+      }
+
+      // Wire events
+      $("btnProbe").onclick = probeBackend;
+      $("btnCompressLib").onclick = async () => {
+        const btn = $("btnCompressLib");
+        btn.disabled = true;
+        btn.textContent = "压缩中…";
+        try {
+          const res = await invoke("sing_compress_library");
+          if (res && res.busy) {
+            showToast("后台正在压缩旧 WAV，请稍候…");
+          } else {
+            const mb = ((res && res.savedBytes) || 0) / (1024 * 1024);
+            const cnt = (res && res.converted) || 0;
+            showToast(
+              cnt > 0
+                ? `已压缩 ${cnt} 个音频文件，节省 ${mb.toFixed(1)} MB`
+                : "当前曲库已全部为压缩格式"
+            );
+          }
+          await refreshState();
+        } catch (e) {
+          showToast(`压缩失败：${e}`);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "压缩旧 WAV";
+        }
+      };
+      $("btnOpenDir").onclick = () => invoke("sing_open_covers_dir").catch((e) => showToast(String(e)));
+      $("btnStop").onclick = () => invoke("sing_stop").then(refreshState);
+      $("btnCancel").onclick = () => invoke("sing_cancel_job").then(refreshState);
+      $("presetFast").onclick = () => setQuality("fast");
+      $("presetHq").onclick = () => setQuality("hq");
+      $("autoPitchCheck").onchange = updatePitchVisibility;
+      $("pitchRange").oninput = () => {
+        const v = Number($("pitchRange").value) || 0;
+        $("pitchVal").textContent = (v > 0 ? "+" : "") + v.toFixed(1);
+      };
+      $("maxF0Range").oninput = () => { $("maxF0Val").textContent = `${$("maxF0Range").value} Hz`; };
+      $("protectRange").oninput = () => { $("protectVal").textContent = Number($("protectRange").value).toFixed(2); };
+      $("indexRange").oninput = () => { $("indexVal").textContent = Number($("indexRange").value).toFixed(2); };
+      $("titleInput").oninput = () => { $("titleInput").dataset.auto = "0"; };
+
+      $("dropZone").onclick = async () => {
+        try {
+          const picked = await invoke("sing_pick_audio");
+          if (picked) setSelectedFile(picked);
+        } catch (e) {
+          showToast(`选择文件失败：${e}`);
+        }
+      };
+
+      $("btnStart").onclick = async () => {
+        if (!state.sourcePath) {
+          showToast("请先选择一首歌曲音频文件");
+          return;
+        }
+        try {
+          const res = await invoke("sing_start_convert", {
+            req: {
+              sourcePath: state.sourcePath,
+              title: $("titleInput").value.trim() || null,
+              model: $("modelSelect").value || null,
+              pitch: Number($("pitchRange").value) || 0,
+              autoPitch: $("autoPitchCheck").checked,
+              syncBgmPitch: $("syncBgmCheck").checked,
+              maxF0Hz: Number($("maxF0Range").value) || 460,
+              protect: Number($("protectRange").value),
+              indexRate: Number($("indexRange").value),
+              separate: $("separateCheck").checked,
+              quality: state.quality,
+              autoPlay: $("autoPlayCheck").checked,
+              force: false,
+            },
+          });
+          if (res && res.status === "cached") {
+            showToast("命中本地翻唱缓存，已直接加载！");
+          } else {
+            showToast("已提交至 Asumi-RVC，开始制作翻唱…");
+          }
+          await refreshState();
+        } catch (e) {
+          showToast(`提交失败：${e}`);
+        }
+      };
+
+      window.__asumiSingRefresh = () => refreshState();
+      window.__asumiSingLoadFile = (path) => {
+        setSelectedFile(path);
+        refreshState();
+      };
+
+      bootstrap();
+    </script>
+  </body>
+</html>

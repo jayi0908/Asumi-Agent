@@ -954,6 +954,42 @@ fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "asumi_sing",
+            "description": "让あすみ通过 Asumi-RVC 对本地歌曲进行 AI 翻唱、播放已完成的翻唱曲库、查询进度/后端状态或停止演唱。注意：あすみ演唱期间请保持静默、不要调用 asumi_say，避免 TTS 盖过歌声。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["sing", "play", "stop", "list", "status"],
+                        "description": "操作类型：sing（转换并自动演唱，命中缓存时秒播）、play（播放翻唱曲库中的已有曲目）、stop（停止演唱）、list（列出已保存翻唱）、status（查看 Asumi-RVC 后端与当前任务/播放状态）"
+                    },
+                    "source": {
+                        "type": "string",
+                        "description": "（sing/play 时必填）音频绝对路径、asumi_audio_list 中的曲目名，或翻唱曲库中的封面 ID / 歌名"
+                    },
+                    "quality": {
+                        "type": "string",
+                        "enum": ["fast", "hq"],
+                        "description": "（可选，sing 生效）fast 快速翻唱 或 hq 精修校准；省略则跟随设置默认值"
+                    },
+                    "pitch": {
+                        "type": "integer",
+                        "description": "（可选，sing 生效）手动升降半音（-24..24），需配合 auto_pitch=false"
+                    },
+                    "auto_pitch": {
+                        "type": "boolean",
+                        "description": "（可选，sing 生效）是否自动适配あすみ歌唱音域"
+                    },
+                    "vocal_only": {
+                        "type": "boolean",
+                        "description": "（可选，play 生效）是否仅播放纯人声轨，默认 false"
+                    }
+                },
+                "required": ["action"]
+            }
+        },
+        {
             "name": "asumi_appearance",
             "description": "切换あすみ桌宠的服装、姿态、表情或脸红差分。服装支持 uniform（千玉学园校服）、headphone（校服·猫耳耳机）、casual（连帽私服）、hoodie（猫耳兜帽私服）、auto（恢复时段自动换装）。",
             "inputSchema": {
@@ -1011,6 +1047,7 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value) -> Value {
         "asumi_music" => tool_music(app),
         "asumi_music_analyze" => tool_music_analyze(app, args),
         "asumi_music_note" => tool_music_note(app, args),
+        "asumi_sing" => tool_sing(app, args),
         "asumi_appearance" => tool_appearance(app, args),
         other => json!({
             "isError": true,
@@ -2086,6 +2123,176 @@ fn capture_screen_png(args: &Value) -> Result<(Vec<u8>, u32, u32), String> {
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn capture_screen_png(_args: &Value) -> Result<(Vec<u8>, u32, u32), String> {
     Err("screen capture is only implemented for macOS and Windows".into())
+}
+
+fn tool_sing(app: &AppHandle, args: &Value) -> Value {
+    let action = args
+        .get("action")
+        .and_then(|v| v.as_str())
+        .unwrap_or("status")
+        .trim();
+
+    match action {
+        "list" => {
+            let covers = crate::sing::list_covers();
+            if covers.is_empty() {
+                return text_result(
+                    "翻唱曲库目前为空。可以把本地音频路径传给 asumi_sing(action=\"sing\", source=...) 或在「あすみ翻唱台」中制作。",
+                    false,
+                );
+            }
+            let lines: Vec<String> = covers
+                .iter()
+                .map(|c| {
+                    let mins = (c.duration_secs / 60.0).floor() as u64;
+                    let secs = (c.duration_secs.round() as u64) % 60;
+                    format!(
+                        "- {} | id={} | {} | {} | {}:{:02}",
+                        c.title, c.id, c.quality, c.model, mins, secs
+                    )
+                })
+                .collect();
+            text_result(
+                &format!(
+                    "あすみ翻唱曲库（共 {} 首）：\n{}",
+                    covers.len(),
+                    lines.join("\n")
+                ),
+                false,
+            )
+        }
+        "status" => {
+            let cfg = settings::get();
+            let health = crate::sing::rvc_health(&cfg.rvc_url);
+            let job = crate::sing::current_job_state();
+            let pb = crate::sing::current_playback_state();
+            let payload = json!({
+                "backend": health,
+                "job": job,
+                "playback": pb,
+                "coverCount": crate::sing::list_covers().len(),
+            });
+            text_result(&serde_json::to_string_pretty(&payload).unwrap_or_default(), false)
+        }
+        "stop" => {
+            crate::sing::stop(app);
+            text_result("已停止あすみ的翻唱演唱。", false)
+        }
+        "play" => {
+            let source = args
+                .get("source")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            if source.is_empty() {
+                return text_result("action=\"play\" 需要提供 source（翻唱曲库中的歌名或 id）", true);
+            }
+            let vocal_only = args
+                .get("vocal_only")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            match crate::sing::play_cover(app, source, vocal_only) {
+                Ok(cover) => text_result(
+                    &format!(
+                        "正在桌宠上为先輩演唱「{}」{}。演唱期间请保持静默、不要调用 asumi_say。",
+                        cover.title,
+                        if vocal_only { "（纯人声）" } else { "" }
+                    ),
+                    false,
+                ),
+                Err(err) => text_result(&err, true),
+            }
+        }
+        "sing" => {
+            let source = args
+                .get("source")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            if source.is_empty() {
+                return text_result(
+                    "action=\"sing\" 需要提供 source（音频文件路径、本地曲目名或已有翻唱名）",
+                    true,
+                );
+            }
+            let expanded = crate::paths::expand_tilde(source);
+            let resolved_path = if expanded.is_file() {
+                Some(expanded.to_string_lossy().to_string())
+            } else if let Some(track) = audio::resolve_track(source) {
+                Some(track.path)
+            } else if let Some(cover) = crate::sing::find_cover(source) {
+                let vocal_only = args
+                    .get("vocal_only")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                return match crate::sing::play_cover(app, &cover.id, vocal_only) {
+                    Ok(c) => text_result(
+                        &format!(
+                            "命中已有翻唱「{}」，已直接开始演唱。演唱期间请保持静默、不要调用 asumi_say。",
+                            c.title
+                        ),
+                        false,
+                    ),
+                    Err(e) => text_result(&e, true),
+                };
+            } else {
+                None
+            };
+
+            let Some(path_str) = resolved_path else {
+                return text_result(&format!("找不到音频文件或曲目：「{source}」"), true);
+            };
+
+            let req = crate::sing::ConvertRequest {
+                source_path: path_str,
+                title: None,
+                model: None,
+                pitch: args.get("pitch").and_then(|v| v.as_f64()).map(|n| n as f32),
+                auto_pitch: args.get("auto_pitch").and_then(|v| v.as_bool()),
+                sync_bgm_pitch: args.get("sync_bgm_pitch").and_then(|v| v.as_bool()),
+                max_f0_hz: args.get("max_f0_hz").and_then(|v| v.as_f64()).map(|n| n as f32),
+                protect: args.get("protect").and_then(|v| v.as_f64()).map(|n| n as f32),
+                index_rate: None,
+                separate: None,
+                quality: args
+                    .get("quality")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string),
+                auto_play: true,
+                force: false,
+            };
+
+            match crate::sing::start_cover_job(app.clone(), req) {
+                Ok(res) => {
+                    if res.get("status").and_then(|v| v.as_str()) == Some("cached") {
+                        let title = res
+                            .pointer("/cover/title")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or(source);
+                        text_result(
+                            &format!(
+                                "命中本地翻唱缓存「{title}」，あすみ已戴上耳机开始演唱！演唱期间请保持静默、不要调用 asumi_say。"
+                            ),
+                            false,
+                        )
+                    } else {
+                        let title = res
+                            .get("title")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or(source);
+                        text_result(
+                            &format!(
+                                "已提交「{title}」至 Asumi-RVC 后台制作翻唱，完成后会自动开始演唱（可用 asumi_sing(action=\"status\") 查询进度）。"
+                            ),
+                            false,
+                        )
+                    }
+                }
+                Err(err) => text_result(&err, true),
+            }
+        }
+        other => text_result(&format!("不支持的 action：{other}"), true),
+    }
 }
 
 /// Encode bytes as canonical RFC 4648 base64 (no whitespace).

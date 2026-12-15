@@ -159,6 +159,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let refresh_sprite = menu::refresh_sprite_item(app)?;
     let controls = menu::pet_controls_submenu(app)?;
     let audio_menu = menu::audio_submenu(app)?;
+    let (open_sing, stop_sing) = menu::sing_items(app)?;
     let focus_menu = menu::focus_submenu(app)?;
 
     MenuBuilder::new(app)
@@ -177,6 +178,8 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&appearance)
         .item(&controls)
         .item(&audio_menu)
+        .item(&open_sing)
+        .item(&stop_sing)
         .item(&focus_menu)
         .item(&PredefinedMenuItem::separator(app)?)
         .item(&settings_item)
