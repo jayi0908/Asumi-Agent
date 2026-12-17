@@ -566,6 +566,25 @@ pub(crate) fn patch_agy_mcp_config_json(raw: &str, port: u16) -> Result<String, 
     Ok(format!("{formatted}\n"))
 }
 
+fn parse_pkg_semver(dir: &Path) -> Option<(u64, u64, u64)> {
+    let raw = std::fs::read_to_string(dir.join("package.json")).ok()?;
+    let doc: Value = serde_json::from_str(&raw).ok()?;
+    let ver = doc.get("version")?.as_str()?.trim();
+    let core = ver.split('-').next().unwrap_or(ver);
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    let patch = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    Some((major, minor, patch))
+}
+
+fn plugin_dest_is_newer(src_dir: &Path, dst_dir: &Path) -> bool {
+    match (parse_pkg_semver(src_dir), parse_pkg_semver(dst_dir)) {
+        (Some(src), Some(dst)) => dst > src,
+        _ => false,
+    }
+}
+
 fn sync_dsh_home(label: &str, dsh_home: &Path, is_dshu: bool, port: u16) -> Value {
     let skills_src = crate::paths::resolve_resource("integrations/dsh/skills");
     let theme_src = crate::paths::resolve_resource("integrations/dsh-asumi-theme");
@@ -592,7 +611,12 @@ fn sync_dsh_home(label: &str, dsh_home: &Path, is_dshu: bool, port: u16) -> Valu
 
         if theme_src.is_dir() {
             let theme_dest = profile_dir.join("node_modules").join("dsh-asumi-theme");
-            match sync_dir_recursive(&theme_src, &theme_dest) {
+            let sync_res = if plugin_dest_is_newer(&theme_src, &theme_dest) {
+                Ok(0)
+            } else {
+                sync_dir_recursive(&theme_src, &theme_dest)
+            };
+            match sync_res {
                 Ok(_) => {
                     let theme_assets = theme_dest.join("assets");
                     let _ = std::fs::create_dir_all(&theme_assets);
@@ -621,7 +645,12 @@ fn sync_dsh_home(label: &str, dsh_home: &Path, is_dshu: bool, port: u16) -> Valu
             let regen_dest = profile_dir
                 .join("node_modules")
                 .join("asumi-plugin-regenerate");
-            match sync_dir_recursive(&regen_src, &regen_dest) {
+            let sync_res = if plugin_dest_is_newer(&regen_src, &regen_dest) {
+                Ok(0)
+            } else {
+                sync_dir_recursive(&regen_src, &regen_dest)
+            };
+            match sync_res {
                 Ok(_) => {
                     bundles_to_register.push("asumi-plugin-regenerate");
                     plugins_installed.push("asumi-plugin-regenerate".to_string());
@@ -966,5 +995,29 @@ mod tests {
             parsed_mcp["mcpServers"]["asumi"]["url"],
             "http://127.0.0.1:3099/mcp"
         );
+    }
+
+    #[test]
+    fn does_not_downgrade_newer_installed_workbench_plugin() {
+        let base = std::env::temp_dir().join(format!(
+            "asumi-skills-ver-test-{}",
+            std::process::id()
+        ));
+        let src = base.join("src");
+        let dst = base.join("dst");
+        let _ = std::fs::create_dir_all(&src);
+        let _ = std::fs::create_dir_all(&dst);
+
+        std::fs::write(src.join("package.json"), r#"{"name":"p","version":"0.1.0"}"#).unwrap();
+        std::fs::write(dst.join("package.json"), r#"{"name":"p","version":"0.1.1"}"#).unwrap();
+        assert!(plugin_dest_is_newer(&src, &dst));
+
+        std::fs::write(src.join("package.json"), r#"{"name":"p","version":"0.1.1"}"#).unwrap();
+        assert!(!plugin_dest_is_newer(&src, &dst));
+
+        std::fs::write(src.join("package.json"), r#"{"name":"p","version":"0.2.0"}"#).unwrap();
+        assert!(!plugin_dest_is_newer(&src, &dst));
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

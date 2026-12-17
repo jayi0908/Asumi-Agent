@@ -341,7 +341,10 @@ html[data-theme="dark"] .asumi-theme-bg-veil {
    \`[data-composer-card]\`, \`[data-composer-dock]\`), because Chromium turns them into
    containing blocks for \`position: fixed\` descendants (clipping Windows's fixed
    sidebar toggle button or fixed popovers). Always attach blur to childless \`::before\`. */
-[class*="_frame"] {
+[class*="_frame"],
+[data-rightbar-col],
+[class*="_sidebarCol"] > :is([class$="_root"], [class*="_root "]),
+[class*="_sidebarCol"] > [data-slot="sidebar"] > :is([class$="_root"], [class*="_root "]) {
   background: transparent !important;
 }
 
@@ -350,10 +353,18 @@ html[data-theme="dark"] .asumi-theme-bg-veil {
 }
 
 [class*="_mainPanel"],
-[class*="_root"]:has(> [data-conversation-content]),
+[class*="_centerCol"] :is([class$="_root"], [class*="_root "])[data-phase],
+[class*="_centerCol"] :is([class$="_root"], [class*="_root "]):has([data-conversation-content]),
+[class*="_mainPanel"][data-global-panel] > :is([class$="_page"], [class*="_page "]),
+[class*="_mainPanel"][data-global-panel] > [data-slot="main"] > :is([class$="_page"], [class*="_page "]),
 [data-conversation-content],
 [data-conversation-scroll] {
   background: transparent !important;
+}
+
+/* Hide default full-pane ASCII whale watermark on home screen when Asumi CG wallpaper is active */
+body:has(.asumi-theme-backdrop:not([data-portrait="off"])) canvas[data-home-whale] {
+  display: none !important;
 }
 
 /* Floating code previews / undocked panels: crisp frost border (0.92–0.94 fill via tokens) */

@@ -1,9 +1,9 @@
 {
   "name": "dsh-asumi-theme",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "錦 あすみ winter snow theme plugin for DeepSeek Harness / DSHU: frost-blue & indigo glass palette, procedural snowfall & aurora backdrop, and live Asumi Desktop companion bridge.",
-  "license": "GPL-2.0",
+  "license": "AGPL-3.0",
   "type": "module",
   "main": "src/host/index.js",
   "exports": {
